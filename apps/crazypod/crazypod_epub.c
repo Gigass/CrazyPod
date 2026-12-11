@@ -112,6 +112,12 @@ static char prepared_path[MAX_PATH];
 static uint32_t prepared_source_size;
 static uint32_t prepared_source_mtime;
 static bool prepared_valid;
+static bool prepared_is_directory;
+static char prepared_chapter_dir[MAX_PATH];
+static char prepared_extract_root[MAX_PATH];
+static bool chapter_extracted[EPUB_CHAPTER_MAX];
+static uint32_t chapter_text_sizes[EPUB_CHAPTER_MAX];
+static int background_cursor;
 
 static bool source_is_directory_book(const char *epub_path)
 {
@@ -132,6 +138,8 @@ void crazypod_epub_forget_cached_state(void)
     cached_directory_valid = false;
     cached_fingerprint_valid = false;
     prepared_valid = false;
+    background_cursor = 0;
+    memset(chapter_extracted, 0, sizeof(chapter_extracted));
     crazypod_epub_cache_reset_directory();
 }
 
@@ -594,21 +602,42 @@ static void parse_navigation(const char *root,
         crazypod_epub_token_contains(navigation->properties, "nav"));
 }
 
-static bool build_epub_text(const char *root, const char *opf_path,
-                            const char *temporary)
+/*
+ * Lazy chapter architecture.
+ *
+ * The old design extracted every chapter into one text
+ * file before showing the first page. For a 301-chapter
+ * complete-series book that is 301 FAT directory lookups,
+ * ~16 MB of writes and an fsync on a mechanical disk,
+ * all synchronous: on the device it froze on the loading
+ * page's first frame, every time, because an interrupted
+ * extraction never landed a usable cache.
+ *
+ * Now prepare only parses the package (container, OPF
+ * spine, navigation titles) and records chapter source
+ * paths. Reader offsets are virtual:
+ * chapter * CRAZYPOD_EPUB_CHAPTER_STRIDE + local offset,
+ * so they never depend on other chapters' extracted
+ * sizes. Opening extracts the current chapter onward
+ * until ~20 pages are ready; a main-loop slice then
+ * extracts one more chapter per tick in the background.
+ * Reaching unprepared content extracts that chapter
+ * first (priority path). Extracted chapters are cached
+ * as one small file each, so re-opening is instant and
+ * an interrupted background pass resumes where it left.
+ */
+static bool parse_spine(const char *root, const char *opf_path)
 {
     char opf_directory[MAX_PATH];
     const char *cursor;
-    int output_fd;
-    bool wrote = false;
-    uint32_t output_offset = 0;
-    int chapters_done = 0;
-    int last_percent = 72;
 
     epub_chapter_count = 0;
     memset(epub_chapters, 0, sizeof(epub_chapters));
     memset(chapter_title_from_navigation, 0,
            sizeof(chapter_title_from_navigation));
+    memset(chapter_extracted, 0, sizeof(chapter_extracted));
+    memset(chapter_text_sizes, 0, sizeof(chapter_text_sizes));
+    background_cursor = 0;
     navigation_chapter_hint = 0;
     if(!read_text_file(opf_path))
         return false;
@@ -616,11 +645,9 @@ static bool build_epub_text(const char *root, const char *opf_path,
     crazypod_epub_directory_of(
         opf_directory, sizeof(opf_directory), opf_path);
     parse_package_details(root, opf_directory);
-    output_fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if(output_fd < 0)
-        return false;
     cursor = epub_xml;
-    while((cursor = crazypod_epub_find_start_tag(
+    while(epub_chapter_count < EPUB_CHAPTER_MAX &&
+          (cursor = crazypod_epub_find_start_tag(
                cursor, "itemref")) != NULL) {
         const char *end = strchr(cursor, '>');
         char id[64];
@@ -641,76 +668,39 @@ static bool build_epub_text(const char *root, const char *opf_path,
                crazypod_epub_resolve_href(
                    chapter, sizeof(chapter), root,
                    opf_directory, item->href)) {
-                uint32_t chapter_offset;
-                uint32_t chapter_written = 0;
-                bool appended;
+                struct crazypod_epub_cache_chapter *entry =
+                    &epub_chapters[epub_chapter_count];
 
-                /* Track the offset ourselves instead of an
-                 * lseek per chapter. */
-                chapter_offset = output_offset + (wrote ? 2 : 0);
-                appended = crazypod_epub_html_append_text(
-                    chapter, output_fd, wrote, &chapter_written);
-                output_offset += chapter_written;
-                if(appended) {
-                    if(epub_chapter_count < EPUB_CHAPTER_MAX) {
-                        struct crazypod_epub_cache_chapter
-                            *entry = &epub_chapters[
-                                epub_chapter_count++];
-
-                        entry->offset = chapter_offset;
-                        snprintf(
-                            chapter_paths[epub_chapter_count - 1],
-                            sizeof(chapter_paths[0]),
-                            "%s", chapter);
-                        /*
-                         * Navigation titles overwrite these
-                         * below, so only fall back to opening
-                         * each chapter file for its <title>
-                         * when navigation has no title for it.
-                         * That removes 301 extra opens for a
-                         * complete-series book with an NCX.
-                         */
-                        chapter_title_from_href(
-                            entry->title, sizeof(entry->title),
-                            item->href);
-                    }
-                    wrote = true;
-                    ++chapters_done;
-                    /*
-                     * Keep the progress screen alive during
-                     * the long extraction. Reporting only on
-                     * a percent change bounds redraws to the
-                     * 72-87 range; before, the screen sat at
-                     * 72% for the whole build and looked
-                     * frozen, so the book was restarted and
-                     * the cache never landed.
-                     */
-                    if(manifest_readable_count > 0) {
-                        int percent = 72 + chapters_done * 15 /
-                            manifest_readable_count;
-
-                        if(percent > 87)
-                            percent = 87;
-                        if(percent > last_percent) {
-                            last_percent = percent;
-                            report_prepare_progress(
-                                percent,
-                                CP_TR("Building readable text"));
-                        }
-                    }
-                }
+                entry->offset = (uint32_t)epub_chapter_count *
+                    CRAZYPOD_EPUB_CHAPTER_STRIDE;
+                snprintf(chapter_paths[epub_chapter_count],
+                         sizeof(chapter_paths[0]),
+                         "%s", chapter);
+                chapter_title_from_href(
+                    entry->title, sizeof(entry->title),
+                    item->href);
+                ++epub_chapter_count;
             }
         }
         cursor = end + 1;
     }
-    if(wrote) {
+    if(epub_chapter_count == 0)
+        return false;
+    parse_navigation(root, opf_directory);
+    /*
+     * Opening every chapter file for its <title> is the
+     * kind of 301-open scan this design exists to avoid.
+     * Navigation titles cover real books; only small
+     * books without navigation pay the fallback.
+     */
+    if(epub_chapter_count <= 32) {
         int i;
 
-        parse_navigation(root, opf_directory);
         for(i = 0; i < epub_chapter_count; ++i) {
             char html_title[96];
 
-            if(chapter_title_from_navigation[i])
+            if(chapter_title_from_navigation[i] ||
+               !prepared_is_directory)
                 continue;
             if(chapter_title_from_html(
                    html_title, sizeof(html_title),
@@ -720,15 +710,279 @@ static bool build_epub_text(const char *root, const char *opf_path,
                          "%s", html_title);
         }
     }
-    if(fsync(output_fd) < 0)
-        wrote = false;
-    close(output_fd);
-    return wrote;
+    return true;
 }
 
-static bool prepare_epub_resources(const char *epub_path,
-                                   const char *extract_root,
-                                   const char *opf_path)
+static bool chapter_cache_path(
+    int chapter, char *path, size_t size)
+{
+    int result = snprintf(
+        path, size, "%s/ch%03d.txt",
+        prepared_chapter_dir, chapter);
+
+    return result >= 0 && (size_t)result < size;
+}
+
+static uint32_t existing_file_size(const char *path)
+{
+    int fd = open(path, O_RDONLY);
+    off_t size;
+
+    if(fd < 0)
+        return 0;
+    size = filesize(fd);
+    close(fd);
+    return size > 0 ? (uint32_t)size : 0;
+}
+
+bool crazypod_epub_ensure_chapter(
+    int chapter, char *text_path, size_t text_path_size,
+    uint32_t *text_size)
+{
+    static char cache_path[MAX_PATH];
+    static char temporary[MAX_PATH];
+    static char source_path[MAX_PATH];
+    uint32_t written = 0;
+    int output_fd;
+    bool ok;
+
+    if(!prepared_valid || chapter < 0 ||
+       chapter >= epub_chapter_count ||
+       !chapter_cache_path(
+           chapter, cache_path, sizeof(cache_path)))
+        return false;
+    if(!chapter_extracted[chapter]) {
+        uint32_t size = existing_file_size(cache_path);
+
+        if(size > 0) {
+            chapter_extracted[chapter] = true;
+            chapter_text_sizes[chapter] = size;
+        }
+    }
+    if(chapter_extracted[chapter]) {
+        if(text_path != NULL && text_path_size > 0)
+            snprintf(text_path, text_path_size,
+                     "%s", cache_path);
+        if(text_size != NULL)
+            *text_size = chapter_text_sizes[chapter];
+        return true;
+    }
+    snprintf(source_path, sizeof(source_path),
+             "%s", chapter_paths[chapter]);
+    if(!prepared_is_directory) {
+        char entry[MAX_PATH];
+
+        if(!crazypod_epub_extraction_archive_name(
+               entry, sizeof(entry),
+               prepared_extract_root, source_path) ||
+           !crazypod_epub_extraction_entry(
+               prepared_path, prepared_extract_root, entry))
+            return false;
+    }
+    mkdir(prepared_chapter_dir);
+    if(snprintf(temporary, sizeof(temporary),
+                "%s.tmp", cache_path) >=
+       (int)sizeof(temporary))
+        return false;
+    output_fd = open(
+        temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(output_fd < 0)
+        return false;
+    ok = crazypod_epub_html_append_text(
+        source_path, output_fd, false, &written);
+    if(ok && written == 0) {
+        /* Image-only cover pages extract to nothing;
+         * keep a one-byte chapter so it caches and the
+         * reader turns past it instead of failing. */
+        ok = write(output_fd, "\n", 1) == 1;
+        written = 1;
+    }
+    close(output_fd);
+    if(!prepared_is_directory)
+        remove(source_path);
+    if(!ok ||
+       rename(temporary, cache_path) < 0) {
+        remove(temporary);
+        return false;
+    }
+    /* No fsync: the chapter cache is rebuildable, and a
+     * sync per chapter is exactly the HDD stall the lazy
+     * design avoids. A torn file fails size checks and
+     * is re-extracted. */
+    chapter_extracted[chapter] = true;
+    chapter_text_sizes[chapter] = written;
+    if(text_path != NULL && text_path_size > 0)
+        snprintf(text_path, text_path_size,
+                 "%s", cache_path);
+    if(text_size != NULL)
+        *text_size = written;
+    return true;
+}
+
+bool crazypod_epub_ensure_range(
+    uint32_t offset, uint32_t byte_count)
+{
+    int chapter = (int)(offset /
+        CRAZYPOD_EPUB_CHAPTER_STRIDE);
+    uint32_t local = offset %
+        CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    uint32_t ready = 0;
+
+    if(!prepared_valid || epub_chapter_count == 0)
+        return false;
+    if(chapter >= epub_chapter_count)
+        chapter = epub_chapter_count - 1;
+    while(chapter < epub_chapter_count &&
+          ready < byte_count) {
+        uint32_t size = 0;
+
+        if(!crazypod_epub_ensure_chapter(
+               chapter, NULL, 0, &size))
+            return ready > 0;
+        ready += size > local ? size - local : 0;
+        local = 0;
+        ++chapter;
+        report_prepare_progress(
+            72 + (ready >= byte_count
+                      ? 20
+                      : (int)(ready * 20 / byte_count)),
+            CP_TR("Preparing first pages"));
+    }
+    return true;
+}
+
+bool crazypod_epub_background_pending(void)
+{
+    return prepared_valid &&
+        background_cursor < epub_chapter_count;
+}
+
+bool crazypod_epub_background_step(void)
+{
+    int checks = 0;
+
+    if(!crazypod_epub_background_pending())
+        return false;
+    /* Skip chapters an earlier session already cached,
+     * but bound the stat burst per slice. */
+    while(background_cursor < epub_chapter_count &&
+          checks < 16) {
+        char path[MAX_PATH];
+        uint32_t size;
+
+        if(chapter_extracted[background_cursor]) {
+            ++background_cursor;
+            continue;
+        }
+        if(!chapter_cache_path(
+               background_cursor, path, sizeof(path)))
+            return false;
+        size = existing_file_size(path);
+        ++checks;
+        if(size == 0)
+            break;
+        chapter_extracted[background_cursor] = true;
+        chapter_text_sizes[background_cursor] = size;
+        ++background_cursor;
+    }
+    if(background_cursor >= epub_chapter_count)
+        return false;
+    if(checks >= 16)
+        return true;
+    /* One chapter per slice: the caller runs this from
+     * the main loop between input handling, so a slice
+     * must stay short. A failed chapter is skipped so
+     * one bad file cannot stall the whole pass. */
+    (void)crazypod_epub_ensure_chapter(
+        background_cursor, NULL, 0, NULL);
+    chapter_extracted[background_cursor] = true;
+    ++background_cursor;
+    return background_cursor < epub_chapter_count;
+}
+
+static bool save_chapter_paths(const char *metadata_path)
+{
+    static char path[MAX_PATH];
+    int fd;
+    int i;
+    bool ok = true;
+
+    if(snprintf(path, sizeof(path), "%s.paths",
+                metadata_path) >= (int)sizeof(path))
+        return false;
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0)
+        return false;
+    for(i = 0; i < epub_chapter_count && ok; ++i) {
+        size_t length = strlen(chapter_paths[i]);
+
+        ok = write(fd, chapter_paths[i], length) ==
+                 (ssize_t)length &&
+             write(fd, "\n", 1) == 1;
+    }
+    close(fd);
+    return ok;
+}
+
+static bool load_chapter_paths(
+    const char *metadata_path, int expected_count)
+{
+    static char path[MAX_PATH];
+    static char buffer[8192];
+    int fd;
+    int count = 0;
+    size_t used = 0;
+    ssize_t read_count;
+
+    if(snprintf(path, sizeof(path), "%s.paths",
+                metadata_path) >= (int)sizeof(path))
+        return false;
+    fd = open(path, O_RDONLY);
+    if(fd < 0)
+        return false;
+    memset(chapter_extracted, 0, sizeof(chapter_extracted));
+    memset(chapter_text_sizes, 0, sizeof(chapter_text_sizes));
+    background_cursor = 0;
+    while((read_count = read(
+               fd, buffer + used,
+               sizeof(buffer) - used)) > 0) {
+        size_t start = 0;
+        size_t i;
+
+        used += (size_t)read_count;
+        for(i = 0; i < used; ++i) {
+            if(buffer[i] != '\n')
+                continue;
+            if(count >= expected_count ||
+               count >= EPUB_CHAPTER_MAX ||
+               i - start >= sizeof(chapter_paths[0])) {
+                close(fd);
+                return false;
+            }
+            memcpy(chapter_paths[count], buffer + start,
+                   i - start);
+            chapter_paths[count][i - start] = '\0';
+            ++count;
+            start = i + 1;
+        }
+        if(start > 0) {
+            memmove(buffer, buffer + start, used - start);
+            used -= start;
+        }
+        if(used == sizeof(buffer)) {
+            close(fd);
+            return false;
+        }
+    }
+    close(fd);
+    return count == expected_count;
+}
+
+/* Zip books: pull only navigation + cover up front.
+ * Chapter XHTML is extracted per chapter on demand. */
+static bool prepare_package_resources(
+    const char *epub_path, const char *extract_root,
+    const char *opf_path)
 {
     char opf_directory[MAX_PATH];
     int count = 0;
@@ -737,18 +991,19 @@ static bool prepare_epub_resources(const char *epub_path,
     if(!read_text_file(opf_path))
         return false;
     parse_manifest();
-    crazypod_epub_directory_of(opf_directory, sizeof(opf_directory), opf_path);
+    crazypod_epub_directory_of(
+        opf_directory, sizeof(opf_directory), opf_path);
     parse_package_details(extract_root, opf_directory);
-
-    for(i = 0; i < manifest_count && count < EPUB_EXTRACT_MAX; ++i) {
+    for(i = 0; i < manifest_count &&
+         count < EPUB_EXTRACT_MAX; ++i) {
         char resolved[MAX_PATH];
 
-        if(!manifest[i].readable &&
-           !manifest[i].navigation)
+        if(!manifest[i].navigation)
             continue;
-        if(crazypod_epub_resolve_href(resolved, sizeof(resolved),
-                        extract_root, opf_directory,
-                        manifest[i].href) &&
+        if(crazypod_epub_resolve_href(
+               resolved, sizeof(resolved),
+               extract_root, opf_directory,
+               manifest[i].href) &&
            crazypod_epub_extraction_archive_name(
                epub_extract_entries[count], MAX_PATH,
                extract_root, resolved))
@@ -760,24 +1015,22 @@ static bool prepare_epub_resources(const char *epub_path,
            epub_extract_entries[count], MAX_PATH,
            extract_root, epub_cover_source))
         ++count;
-    if(count == 0 ||
-       !crazypod_epub_extraction_entries(
-           epub_path, extract_root,
-           epub_extract_entries, count))
-        return false;
+    if(count > 0)
+        (void)crazypod_epub_extraction_entries(
+            epub_path, extract_root,
+            epub_extract_entries, count);
+    if(epub_cover_source[0] != '\0' &&
+       !crazypod_epub_cover_is_image(epub_cover_source)) {
+        char cover_entry[MAX_PATH];
 
-    if(epub_cover_source[0] != '\0') {
-        if(!crazypod_epub_cover_is_image(epub_cover_source)) {
-            char cover_entry[MAX_PATH];
-            if(crazypod_epub_cover_resolve_document(
-                   extract_root, epub_cover_source,
-                   sizeof(epub_cover_source)) &&
-               crazypod_epub_extraction_archive_name(
-                   cover_entry, sizeof(cover_entry),
-                   extract_root, epub_cover_source))
-                crazypod_epub_extraction_entry(
-                    epub_path, extract_root, cover_entry);
-        }
+        if(crazypod_epub_cover_resolve_document(
+               extract_root, epub_cover_source,
+               sizeof(epub_cover_source)) &&
+           crazypod_epub_extraction_archive_name(
+               cover_entry, sizeof(cover_entry),
+               extract_root, epub_cover_source))
+            crazypod_epub_extraction_entry(
+                epub_path, extract_root, cover_entry);
     }
     return true;
 }
@@ -901,12 +1154,10 @@ bool crazypod_epub_prepare(const char *epub_path,
     uint32_t hash = crazypod_epub_cache_path_hash(epub_path);
     static char opf_path[MAX_PATH];
     static char opf_entry[MAX_PATH];
-    int fd;
-    off_t size;
     bool directory_book = source_is_directory_book(epub_path);
-    const char *root = directory_book ? epub_path : paths.extract_root;
+    const char *root = directory_book ? epub_path
+                                      : paths.extract_root;
     bool success = false;
-    bool text_renamed = false;
 
     if(directory_book) {
         source_size = directory_fingerprint(epub_path, source_size);
@@ -914,43 +1165,54 @@ bool crazypod_epub_prepare(const char *epub_path,
     }
     report_prepare_progress(5, CP_TR("Checking book cache"));
     crazypod_epub_cache_paths(epub_path, &paths);
-    snprintf(text_path, text_path_size, "%s", paths.text);
-    /*
-     * The chapter table for this exact book is already in
-     * memory (chapter list, re-opening the reader): do not
-     * re-read and re-checksum the metadata record from disk
-     * every time. USB invalidation forgets this state.
-     */
+    if(text_path != NULL && text_path_size > 0)
+        snprintf(text_path, text_path_size, "%s", paths.text);
     if(prepared_valid && epub_chapter_count > 0 &&
        prepared_source_size == source_size &&
        prepared_source_mtime == source_mtime &&
        strcmp(prepared_path, epub_path) == 0) {
         if(text_size != NULL)
-            *text_size = cache_book.text_size;
+            *text_size = (uint32_t)epub_chapter_count *
+                CRAZYPOD_EPUB_CHAPTER_STRIDE;
         report_prepare_progress(100, CP_TR("Book ready"));
         return true;
     }
+    prepared_is_directory = directory_book;
+    snprintf(prepared_chapter_dir,
+             sizeof(prepared_chapter_dir),
+             "%s", paths.chapter_dir);
+    snprintf(prepared_extract_root,
+             sizeof(prepared_extract_root),
+             "%s", paths.extract_root);
     crazypod_epub_cache_ensure_directory();
+    /*
+     * Fast path: chapter table + source paths from the
+     * metadata cache. No package parse, no extraction;
+     * chapters extract lazily from here.
+     */
     if(crazypod_epub_cache_load_book(
            epub_path, source_size, source_mtime, paths.text,
-           paths.metadata, &cache_book)) {
+           paths.metadata, &cache_book) &&
+       cache_book.chapter_count > 0 &&
+       load_chapter_paths(
+           paths.metadata, (int)cache_book.chapter_count)) {
         epub_chapter_count = (int)cache_book.chapter_count;
-        memcpy(epub_chapters, cache_book.chapters, sizeof(epub_chapters));
-        snprintf(epub_title, sizeof(epub_title), "%s", cache_book.title);
-        snprintf(epub_author, sizeof(epub_author), "%s", cache_book.author);
+        memcpy(epub_chapters, cache_book.chapters,
+               sizeof(epub_chapters));
+        snprintf(epub_title, sizeof(epub_title),
+                 "%s", cache_book.title);
+        snprintf(epub_author, sizeof(epub_author),
+                 "%s", cache_book.author);
         snprintf(epub_cover_source, sizeof(epub_cover_source),
                  "%s", cache_book.cover_path);
-        if(text_size != NULL)
-            *text_size = cache_book.text_size;
         remember_prepared(epub_path, source_size, source_mtime);
+        if(text_size != NULL)
+            *text_size = (uint32_t)epub_chapter_count *
+                CRAZYPOD_EPUB_CHAPTER_STRIDE;
         report_prepare_progress(100, CP_TR("Book ready"));
         return true;
     }
     prepared_valid = false;
-
-    report_prepare_progress(12, CP_TR("Clearing temporary files"));
-    if(!directory_book)
-        crazypod_epub_extraction_remove_tree(paths.extract_root);
     report_prepare_progress(15, CP_TR("Opening EPUB package"));
     if(!directory_book) {
         mkdir(paths.extract_root);
@@ -969,36 +1231,22 @@ bool crazypod_epub_prepare(const char *epub_path,
         !crazypod_epub_extraction_entry(
             epub_path, paths.extract_root, opf_entry)))
         goto done;
-    report_prepare_progress(45, CP_TR("Extracting reading order"));
     if(!directory_book &&
-       !prepare_epub_resources(
+       !prepare_package_resources(
            epub_path, paths.extract_root, opf_path))
         goto done;
-    report_prepare_progress(72, CP_TR("Building readable text"));
-    if(!build_epub_text(root, opf_path, paths.temporary))
+    report_prepare_progress(45, CP_TR("Reading chapter list"));
+    if(!parse_spine(root, opf_path))
         goto done;
-    report_prepare_progress(88, CP_TR("Saving reading cache"));
-    fd = open(paths.temporary, O_RDONLY);
-    if(fd < 0)
-        goto done;
-    size = filesize(fd);
-    close(fd);
-    if(size <= 0 || rename(paths.temporary, text_path) < 0)
-        goto done;
-    text_renamed = true;
-
+    report_prepare_progress(60, CP_TR("Saving chapter list"));
     memset(&cache_book, 0, sizeof(cache_book));
-    cache_book.text_size = (uint32_t)size;
+    cache_book.text_size = (uint32_t)epub_chapter_count *
+        CRAZYPOD_EPUB_CHAPTER_STRIDE;
     cache_book.chapter_count = (uint32_t)epub_chapter_count;
     snprintf(cache_book.title, sizeof(cache_book.title),
              "%s", epub_title);
     snprintf(cache_book.author, sizeof(cache_book.author),
              "%s", epub_author);
-    /*
-     * Probing already persisted the cover for this exact
-     * source key; copying it again (plus fsync) on first
-     * open is wasted disk work.
-     */
     if(!(crazypod_epub_cache_load_info(
              epub_path, source_size, source_mtime,
              paths.info, &info) &&
@@ -1011,14 +1259,17 @@ bool crazypod_epub_prepare(const char *epub_path,
             hash, root, epub_cover_source,
             cache_book.cover_path,
             sizeof(cache_book.cover_path));
-    memcpy(cache_book.chapters, epub_chapters, sizeof(cache_book.chapters));
-    success = crazypod_epub_cache_save_book(
-        epub_path, source_size, source_mtime, paths.metadata, &cache_book);
-    if(success)
-        remember_prepared(epub_path, source_size, source_mtime);
-    if(success && text_size != NULL)
-        *text_size = cache_book.text_size;
+    memcpy(cache_book.chapters, epub_chapters,
+           sizeof(cache_book.chapters));
+    mkdir(paths.chapter_dir);
+    success = save_chapter_paths(paths.metadata) &&
+        crazypod_epub_cache_save_book(
+            epub_path, source_size, source_mtime,
+            paths.metadata, &cache_book);
     if(success) {
+        remember_prepared(epub_path, source_size, source_mtime);
+        if(text_size != NULL)
+            *text_size = cache_book.text_size;
         memset(&info, 0, sizeof(info));
         snprintf(info.title, sizeof(info.title),
                  "%s", cache_book.title);
@@ -1027,23 +1278,14 @@ bool crazypod_epub_prepare(const char *epub_path,
         snprintf(info.cover_path, sizeof(info.cover_path),
                  "%s", cache_book.cover_path);
         crazypod_epub_cache_save_info(
-            epub_path, source_size, source_mtime, paths.info, &info);
+            epub_path, source_size, source_mtime,
+            paths.info, &info);
     }
 
 done:
     report_prepare_progress(
-        94,
-        success ? CP_TR("Cleaning temporary files")
-                : CP_TR("Cleaning failed import"));
-    if(!text_renamed)
-        remove(paths.temporary);
-    /* Never remove a directory book: root is the user's
-     * own folder, not a temporary extraction tree. */
-    if(!directory_book)
-        crazypod_epub_extraction_remove_tree(paths.extract_root);
-    report_prepare_progress(
         100,
-        success ? CP_TR("Book cache ready")
+        success ? CP_TR("Book ready")
                 : CP_TR("Could not prepare book"));
     return success;
 }
@@ -1095,9 +1337,19 @@ void crazypod_epub_book_info(char *title, size_t title_size,
 
 void crazypod_epub_remove_cache(const char *epub_path)
 {
+    struct crazypod_epub_cache_paths paths;
+    char paths_file[MAX_PATH];
+
     if(prepared_valid &&
        strcmp(prepared_path, epub_path) == 0)
         prepared_valid = false;
+    crazypod_epub_cache_paths(epub_path, &paths);
+    crazypod_epub_extraction_remove_tree(paths.chapter_dir);
+    crazypod_epub_extraction_remove_tree(paths.extract_root);
+    if(snprintf(paths_file, sizeof(paths_file),
+                "%s.paths", paths.metadata) <
+       (int)sizeof(paths_file))
+        remove(paths_file);
     crazypod_epub_cache_remove(epub_path);
 }
 

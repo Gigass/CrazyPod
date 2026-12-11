@@ -178,8 +178,27 @@ static bool test_directory_book(const char *root, const char *book)
     if(!crazypod_epub_prepare(
            book, 0, 0, text_path, sizeof(text_path),
            &text_size) ||
-       text_size == 0 || !file_exists(text_path) ||
+       text_size == 0 ||
        crazypod_epub_chapter_count() != 2)
+        return false;
+    /* Lazy: prepare must not extract chapter text yet;
+     * ensure_range extracts the first pages on demand. */
+    if(crazypod_epub_background_pending() != true ||
+       !crazypod_epub_ensure_range(0, 20 * 1024))
+        return false;
+    {
+        char chapter_text[MAX_PATH];
+        uint32_t chapter_size = 0;
+
+        if(!crazypod_epub_ensure_chapter(
+               0, chapter_text, sizeof(chapter_text),
+               &chapter_size) ||
+           chapter_size == 0 || !file_exists(chapter_text))
+            return false;
+    }
+    while(crazypod_epub_background_step())
+        ;
+    if(crazypod_epub_background_pending())
         return false;
     /* Reading must never delete the user's book folder. */
     return file_exists(chapter) &&
@@ -190,7 +209,6 @@ int main(int argc, char **argv)
 {
     char opf_path[MAX_PATH];
     char output_path[MAX_PATH];
-    int output;
     off_t output_size;
     int i;
 
@@ -217,16 +235,31 @@ int main(int argc, char **argv)
         fprintf(stderr, "container parse failed\n");
         return 1;
     }
-    if(!build_epub_text(argv[1], opf_path, output_path)) {
+    prepared_is_directory = true;
+    if(!parse_spine(argv[1], opf_path)) {
         fprintf(stderr, "package/spine parse failed\n");
         return 1;
     }
-    output = open(output_path, O_RDONLY);
-    if(output < 0)
-        return 1;
-    output_size = filesize(output);
-    close(output);
-    remove(output_path);
+    output_size = 0;
+    {
+        int chapter;
+
+        snprintf(prepared_chapter_dir,
+                 sizeof(prepared_chapter_dir),
+                 "%s/.crazypod-chapters", argv[1]);
+        mkdir(prepared_chapter_dir);
+        prepared_valid = true;
+        for(chapter = 0; chapter < epub_chapter_count;
+             ++chapter) {
+            uint32_t chapter_size = 0;
+
+            if(crazypod_epub_ensure_chapter(
+                   chapter, output_path, sizeof(output_path),
+                   &chapter_size))
+                output_size += chapter_size;
+        }
+        prepared_valid = false;
+    }
     if(output_size <= 0 || epub_chapter_count <= 0) {
         fprintf(stderr, "empty reading output\n");
         return 1;
@@ -274,13 +307,18 @@ int main(int argc, char **argv)
                cached_text, sizeof(cached_text),
                &cached_text_size) ||
            cached_text_size == 0 ||
-           !file_exists(cached_text) ||
            progress_calls == 0 ||
            progress_last != 100 ||
            !saw_stage) {
             fprintf(stderr, "selective reading cache failed\n");
             return 1;
         }
+        if(!crazypod_epub_ensure_range(0, 20 * 1024)) {
+            fprintf(stderr, "first pages extraction failed\n");
+            return 1;
+        }
+        while(crazypod_epub_background_step())
+            ;
         crazypod_epub_text_path(
             argv[2], resolved_text, sizeof(resolved_text));
         if(strcmp(cached_text, resolved_text) != 0) {

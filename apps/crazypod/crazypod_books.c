@@ -1036,6 +1036,9 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     size_t source_count;
     size_t consumed;
     bool source_is_gbk = false;
+    uint32_t epub_local_offset = 0;
+    uint32_t epub_chapter_base = 0;
+    uint32_t epub_chapter_size = 0;
     ssize_t count;
     int max_lines;
     int max_line_units;
@@ -1053,7 +1056,17 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                      crazypod_books_font_size() == 2 ? 37 : 41;
     source_path = book->path;
     if(book->format == CRAZYPOD_BOOK_EPUB) {
-        if(book->content_size == 0) {
+        /*
+         * Virtual offsets: chapter * stride + local offset.
+         * Ensure that chapter's text exists (priority
+         * extraction when flipping into unprepared
+         * content), then read inside its cache file.
+         */
+        int chapter;
+        uint32_t chapter_size = 0;
+
+        if(active_epub_index != index ||
+           book->content_size == 0) {
             if(!crazypod_epub_prepare(
                    book->path, book->size, book->mtime,
                    epub_path, sizeof(epub_path),
@@ -1062,12 +1075,37 @@ bool crazypod_book_read_page(int index, uint32_t offset,
             active_epub_index = index;
             (void)books_catalog_save();
         }
-        else
-            crazypod_epub_text_path(
-                book->path, epub_path, sizeof(epub_path));
+        if(offset >= book->content_size)
+            offset = 0;
+        chapter = (int)(offset /
+            CRAZYPOD_EPUB_CHAPTER_STRIDE);
+        if(!crazypod_epub_ensure_chapter(
+               chapter, epub_path, sizeof(epub_path),
+               &chapter_size))
+            return false;
+        if(offset % CRAZYPOD_EPUB_CHAPTER_STRIDE >=
+           chapter_size) {
+            /* Past this chapter's end: next chapter. */
+            if(chapter + 1 >= crazypod_epub_chapter_count())
+                return false;
+            ++chapter;
+            offset = (uint32_t)chapter *
+                CRAZYPOD_EPUB_CHAPTER_STRIDE;
+            if(!crazypod_epub_ensure_chapter(
+                   chapter, epub_path, sizeof(epub_path),
+                   &chapter_size))
+                return false;
+        }
         source_path = epub_path;
+        /* Read at the local offset; next_offset is
+         * translated back below. */
+        epub_local_offset = offset %
+            CRAZYPOD_EPUB_CHAPTER_STRIDE;
+        epub_chapter_base = (uint32_t)chapter *
+            CRAZYPOD_EPUB_CHAPTER_STRIDE;
+        epub_chapter_size = chapter_size;
     }
-    if(offset >= book->content_size)
+    else if(offset >= book->content_size)
         offset = 0;
     if(page_fd >= 0 && page_fd_index == index &&
        strcmp(page_fd_path, source_path) == 0) {
@@ -1096,7 +1134,10 @@ bool crazypod_book_read_page(int index, uint32_t offset,
         if(!source_is_gbk && book_utf8_bom[index] && offset < 3)
             offset = 3;
     }
-    if(lseek(fd, offset, SEEK_SET) < 0) {
+    if(lseek(fd,
+             book->format == CRAZYPOD_BOOK_EPUB
+                 ? (off_t)epub_local_offset : (off_t)offset,
+             SEEK_SET) < 0) {
         close_page_fd();
         return false;
     }
@@ -1124,8 +1165,19 @@ bool crazypod_book_read_page(int index, uint32_t offset,
         utf8, utf8_count, page_input, source_count, source_is_gbk,
         book->format == CRAZYPOD_BOOK_MARKDOWN, text, size,
         max_lines, max_line_units);
-    if(next_offset != NULL)
-        *next_offset = offset + (uint32_t)consumed;
+    if(next_offset != NULL) {
+        if(book->format == CRAZYPOD_BOOK_EPUB) {
+            uint32_t local_next = epub_local_offset +
+                (uint32_t)consumed;
+
+            *next_offset = local_next >= epub_chapter_size
+                ? epub_chapter_base +
+                      CRAZYPOD_EPUB_CHAPTER_STRIDE
+                : epub_chapter_base + local_next;
+        }
+        else
+            *next_offset = offset + (uint32_t)consumed;
+    }
     return true;
 }
 
@@ -1298,6 +1350,50 @@ bool crazypod_book_prepare_with_progress(
     result = prepare_epub_book(index);
     crazypod_epub_set_progress_callback(NULL, NULL);
     return result;
+}
+
+bool crazypod_book_prepare_at(
+    int index, uint32_t offset,
+    crazypod_book_progress_callback callback, void *context)
+{
+    struct crazypod_book *book =
+        index >= 0 && index < book_count ? &books[index] : NULL;
+    struct book_prepare_progress_bridge bridge = {
+        .callback = callback,
+        .context = context,
+    };
+
+    if(book == NULL)
+        return false;
+    if(book->format != CRAZYPOD_BOOK_EPUB)
+        return crazypod_book_probe(index);
+    if(!crazypod_book_prepare_with_progress(
+           index, callback, context))
+        return false;
+    if(offset >= book->content_size)
+        offset = 0;
+    /*
+     * First pages first: extract from the reading
+     * position until about 20 pages are ready, then let
+     * the background pass take over. A page is roughly
+     * 700-1000 bytes here; 20 KB covers it with margin.
+     */
+    crazypod_epub_set_progress_callback(
+        callback != NULL ? book_prepare_epub_progress : NULL,
+        callback != NULL ? &bridge : NULL);
+    (void)crazypod_epub_ensure_range(offset, 20 * 1024);
+    crazypod_epub_set_progress_callback(NULL, NULL);
+    return true;
+}
+
+bool crazypod_books_background_step(void)
+{
+    return crazypod_epub_background_step();
+}
+
+bool crazypod_books_background_pending(void)
+{
+    return crazypod_epub_background_pending();
 }
 
 int crazypod_book_chapter_count(int index)

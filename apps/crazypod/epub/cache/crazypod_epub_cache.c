@@ -13,8 +13,8 @@
 
 #define EPUB_CACHE_MAGIC 0x43504550u
 #define EPUB_INFO_MAGIC 0x43504549u
-/* Version 5: chapter table grew from 128 to 256 entries. */
-#define EPUB_CACHE_VERSION 5u
+/* Version 6: lazy per-chapter text cache, 384 chapters. */
+#define EPUB_CACHE_VERSION 6u
 
 struct epub_cache_disk {
     uint32_t magic;
@@ -172,6 +172,8 @@ void crazypod_epub_cache_paths(
              EPUB_CACHE_DIRECTORY "/%08lx.epub", hash);
     snprintf(paths->probe_root, sizeof(paths->probe_root),
              EPUB_CACHE_DIRECTORY "/%08lx.probe", hash);
+    snprintf(paths->chapter_dir, sizeof(paths->chapter_dir),
+             EPUB_CACHE_DIRECTORY "/%08lx.chapters", hash);
 }
 
 bool crazypod_epub_cache_load_book(
@@ -182,6 +184,8 @@ bool crazypod_epub_cache_load_book(
     int fd = open(metadata_path, O_RDONLY);
     bool valid;
 
+    (void)text_path;
+
     if(fd < 0)
         return false;
     valid = read_exact(fd, &cache_disk, sizeof(cache_disk)) &&
@@ -191,8 +195,7 @@ bool crazypod_epub_cache_load_book(
         cache_disk.source_mtime == source_mtime &&
         strcmp(cache_disk.source_path, source_path) == 0 &&
         cache_disk.chapter_count <= CRAZYPOD_EPUB_CHAPTER_MAX &&
-        cache_disk.checksum == cache_checksum(&cache_disk) &&
-        file_exists(text_path);
+        cache_disk.checksum == cache_checksum(&cache_disk);
     close(fd);
     if(!valid)
         return false;

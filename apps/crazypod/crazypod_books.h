@@ -71,6 +71,13 @@ bool crazypod_book_is_prepared(int index);
 bool crazypod_book_prepare(int index);
 bool crazypod_book_prepare_with_progress(
     int index, crazypod_book_progress_callback callback, void *context);
+/* Prepare plus extract the first ~20 pages from offset. */
+bool crazypod_book_prepare_at(
+    int index, uint32_t offset,
+    crazypod_book_progress_callback callback, void *context);
+/* Background extraction slice; true while work remains. */
+bool crazypod_books_background_step(void);
+bool crazypod_books_background_pending(void);
 int crazypod_book_chapter_count(int index);
 bool crazypod_book_chapter_get(int index, int chapter,
                                char *title, size_t title_size,

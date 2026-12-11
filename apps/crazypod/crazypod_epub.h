@@ -5,6 +5,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Virtual reader offsets: chapter * stride + offset in
+ * that chapter's extracted text. Chapters extract lazily,
+ * so offsets must not depend on other chapters' sizes. */
+#define CRAZYPOD_EPUB_CHAPTER_STRIDE (4u * 1024u * 1024u)
+
 typedef void (*crazypod_epub_progress_callback)(
     int percent, const char *stage, void *context);
 
@@ -22,6 +27,19 @@ bool crazypod_epub_prepare(const char *epub_path,
                            char *text_path,
                            size_t text_path_size,
                            uint32_t *text_size);
+/* Extract one chapter's text if needed (priority path when
+ * the reader reaches unprepared content). */
+bool crazypod_epub_ensure_chapter(
+    int chapter, char *text_path, size_t text_path_size,
+    uint32_t *text_size);
+/* Extract chapters from the one containing offset until at
+ * least byte_count readable bytes follow it (first pages). */
+bool crazypod_epub_ensure_range(
+    uint32_t offset, uint32_t byte_count);
+/* One background slice: extract the next pending chapter.
+ * Returns true while more chapters remain. */
+bool crazypod_epub_background_step(void);
+bool crazypod_epub_background_pending(void);
 void crazypod_epub_text_path(const char *epub_path,
                              char *text_path,
                              size_t text_path_size);

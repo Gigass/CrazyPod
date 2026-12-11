@@ -33,7 +33,7 @@ void crazypod_books_screen_render_reader(
     uint32_t total = book != NULL && book->content_size > 0
         ? book->content_size : book != NULL ? book->size : 0;
     unsigned percent = total > 0
-        ? page_offset * 100u / total : 0;
+        ? (unsigned)((uint64_t)page_offset * 100u / total) : 0;
 
     page = crazypod_ui_widget_box(content, 0, 0, 320, 240, 0,
                     page_color, LV_OPA_COVER);

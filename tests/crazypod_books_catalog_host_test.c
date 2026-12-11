@@ -247,6 +247,36 @@ bool crazypod_epub_prepare(
     return true;
 }
 
+bool crazypod_epub_ensure_chapter(
+    int chapter, char *text_path, size_t text_path_size,
+    uint32_t *text_size)
+{
+    (void)chapter;
+    if(text_path_size > 0)
+        snprintf(text_path, text_path_size, "/cache/book.txt");
+    if(text_size != NULL)
+        *text_size = 900;
+    return true;
+}
+
+bool crazypod_epub_ensure_range(
+    uint32_t offset, uint32_t byte_count)
+{
+    (void)offset;
+    (void)byte_count;
+    return true;
+}
+
+bool crazypod_epub_background_step(void)
+{
+    return false;
+}
+
+bool crazypod_epub_background_pending(void)
+{
+    return false;
+}
+
 void crazypod_epub_text_path(
     const char *path, char *text_path, size_t text_path_size)
 {

@@ -430,7 +430,7 @@ void crazypod_books_preview_render(
             snprintf(detail_text, sizeof(detail_text),
                      CP_FMT("%lu%% read%s"),
                      (unsigned long)(
-                         book->progress * 100u / total),
+                         (uint32_t)((uint64_t)book->progress * 100u / total)),
                      book->favorite ? CP_FMT(" · Favorite") : "");
             detail = detail_text;
         }

@@ -213,7 +213,7 @@ bool crazypod_books_workflow_prepare_book(int index)
      * list rendering, where it froze the previous frame. */
     render_loading(
         book, CP_TR("Preparing Book"),
-        CP_TR("First open creates a local reading cache"));
+        CP_TR("Preparing the first pages"));
     ready = crazypod_book_prepare_with_progress(
         index, update_progress, NULL);
     update_progress(
@@ -248,11 +248,14 @@ void crazypod_books_workflow_begin_reader(
     if(show_progress)
         render_loading(
             book, CP_TR("Preparing Book"),
-            CP_TR("First open creates a local reading cache"));
+            CP_TR("Preparing the first pages"));
+    /* Prepare the chapter list plus the first ~20 pages
+     * from the reading position; the rest extracts in
+     * the background while reading. */
     ready = show_progress
-        ? crazypod_book_prepare_with_progress(
-              index, update_progress, NULL)
-        : crazypod_book_prepare(index);
+        ? crazypod_book_prepare_at(
+              index, offset, update_progress, NULL)
+        : crazypod_book_prepare_at(index, offset, NULL, NULL);
     book = crazypod_book_get(index);
     if(book == NULL)
         return;

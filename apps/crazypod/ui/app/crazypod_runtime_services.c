@@ -100,6 +100,11 @@ static int runtime_wait_ticks(long now)
 
     if(crazypod_miniapps_feature_rescan_pending())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
+    /* Keep background book extraction slices flowing
+     * without pinning the CPU: wake at media cadence,
+     * extract one chapter, handle input in between. */
+    if(crazypod_books_feature_background_pending())
+        return CRAZYPOD_MEDIA_WAIT_TICKS;
     if(crazypod_lock_screen_is_locked()) {
         if(crazypod_lock_screen_motion_active())
             return CRAZYPOD_FRAME_WAIT_TICKS;
@@ -233,6 +238,8 @@ void crazypod_runtime_services_tick(
         now, locked ||
              crazypod_system_prompts_storage_active());
     crazypod_route_actions_service_notes();
+    if(!locked)
+        crazypod_books_feature_service_background();
     if(!locked && routed && crazypod_organizer_feature_service(
            state->route, now, HZ) &&
        !crazypod_choice_coordinator_visible())

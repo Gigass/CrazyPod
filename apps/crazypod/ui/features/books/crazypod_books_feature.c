@@ -151,8 +151,8 @@ bool crazypod_books_feature_item_detail(
                      sizeof(books_detail_buffer),
                      "%s · %d%%", book->title,
                      book->content_size == 0 ? 0
-                         : (int)(book->progress * 100u /
-                                 book->content_size));
+                         : (int)((uint32_t)((uint64_t)book->progress * 100u /
+                                 book->content_size)));
             *detail = books_detail_buffer;
             return true;
         }
@@ -192,8 +192,8 @@ bool crazypod_books_feature_item_detail(
         snprintf(books_detail_buffer, sizeof(books_detail_buffer),
                  "%s · %d%%", book->author,
                  book->content_size == 0 ? 0
-                     : (int)(book->progress * 100u /
-                             book->content_size));
+                     : (int)((uint32_t)((uint64_t)book->progress * 100u /
+                             book->content_size)));
         *detail = books_detail_buffer;
         return true;
     }
@@ -482,6 +482,16 @@ bool crazypod_books_feature_service_reader(
     reader_view.toolbar_visible = false;
     reader_view.toolbar_hide_tick = 0;
     return true;
+}
+
+void crazypod_books_feature_service_background(void)
+{
+    (void)crazypod_books_background_step();
+}
+
+bool crazypod_books_feature_background_pending(void)
+{
+    return crazypod_books_background_pending();
 }
 
 void crazypod_books_feature_flush_progress(void)
