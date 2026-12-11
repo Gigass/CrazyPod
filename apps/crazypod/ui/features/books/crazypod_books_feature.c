@@ -494,6 +494,11 @@ void crazypod_books_feature_service_background(void)
         (void)crazypod_books_background_step();
 }
 
+bool crazypod_books_feature_opening_pending(void)
+{
+    return crazypod_books_workflow_opening_pending();
+}
+
 bool crazypod_books_feature_background_pending(void)
 {
     return crazypod_books_workflow_opening_pending() ||
@@ -597,6 +602,7 @@ void crazypod_books_feature_configure_runtime(
         .set_status_palette = host->set_status_palette,
         .status_foreground = host->status_foreground,
         .present = host->present,
+        .finish_transition = host->finish_transition,
         .render_route = host->render_route,
         .push_reader = host->push_reader,
         .now = host->now,

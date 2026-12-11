@@ -25,6 +25,7 @@ struct crazypod_books_runtime_host {
         uint32_t foreground, uint32_t background);
     void (*status_foreground)(void);
     void (*present)(void);
+    void (*finish_transition)(void);
     void (*render_route)(bool transition);
     void (*push_reader)(int book_index);
     long (*now)(void);
@@ -60,6 +61,7 @@ bool crazypod_books_feature_service_reader(
 void crazypod_books_feature_flush_progress(void);
 /* Background chapter extraction slice (main loop). */
 void crazypod_books_feature_service_background(void);
+bool crazypod_books_feature_opening_pending(void);
 bool crazypod_books_feature_background_pending(void);
 const uint32_t *crazypod_books_feature_page_colors(void);
 const uint32_t *crazypod_books_feature_ink_colors(void);

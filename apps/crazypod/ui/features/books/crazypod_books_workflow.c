@@ -59,6 +59,14 @@ static void render_loading(
     lv_obj_t *label;
     lv_obj_t *track;
 
+    /* A scene-transition snapshot overlay sits above the
+     * product content. If its final present was refused,
+     * it can cover this loading page indefinitely while
+     * opening slices keep running underneath -- the panel
+     * stays on the transition's first strip. Finish any
+     * transition before rendering the loading page. */
+    if(workflow_host.finish_transition != NULL)
+        workflow_host.finish_transition();
     lv_obj_clean(workflow_host.parent);
     lv_obj_set_style_bg_color(
         workflow_host.parent, lv_color_hex(page_color), 0);
@@ -309,7 +317,15 @@ static void opening_finish(void)
     background_last_tick =
         workflow_host.now != NULL ? workflow_host.now() : 0;
     opening_log("push-reader", opening_index);
+    opening_log("reader-render-begin", opening_index);
     workflow_host.push_reader(opening_index);
+    /* The reader first frame must reach the panel now,
+     * not queue behind a refused synchronized submit or
+     * a scene-transition overlay waiting on the present
+     * sequence. Drain pending + deferred frames. */
+    workflow_host.present();
+    opening_log("reader-presented", opening_index);
+    opening_log("first-frame-done", opening_index);
 }
 
 bool crazypod_books_workflow_background_due(void)
@@ -384,7 +400,13 @@ void crazypod_books_workflow_begin_reader(
        crazypod_book_is_prepared(index)) {
         /* Fast path: already prepared (or plain text);
          * open synchronously as before. */
-        bool ready = crazypod_book_prepare_at(
+        bool ready;
+
+        opening_started_tick =
+            workflow_host.now != NULL ? workflow_host.now() : 0;
+        remove("/.crazypod/books-open.log");
+        opening_log("begin", index);
+        ready = crazypod_book_prepare_at(
             index, offset, NULL, NULL);
 
         book = crazypod_book_get(index);
@@ -403,7 +425,11 @@ void crazypod_books_workflow_begin_reader(
                     : CP_TR("Unable to open this book."));
         else
             crazypod_book_set_progress(index, offset);
+        opening_log("reader-render-begin", index);
         workflow_host.push_reader(index);
+        workflow_host.present();
+        opening_log("reader-presented", index);
+        opening_log("first-frame-done", index);
         return;
     }
     opening_index = index;

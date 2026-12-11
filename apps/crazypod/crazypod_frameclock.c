@@ -424,9 +424,16 @@ void crazypod_present_tick(void)
         return;
 
     /* Full-screen updates bypass the software frame clock. The LCD driver
-       still waits for TE/FMARK when hardware synchronization is available. */
+       still waits for TE/FMARK when hardware synchronization is available.
+       Force the drain: if frame sync is unavailable, the exact-full
+       submit can refuse every retry, leaving the present sequence
+       stuck and a scene-transition overlay covering the new page
+       forever (the reader first frame froze this way while
+       background work kept running). The forced path falls back
+       to two unsynchronized halves; a possible tear beats a
+       permanently frozen panel. */
     if(crazypod_present_is_full()) {
-        crazypod_present_now();
+        crazypod_present_flush();
         crazypod_frameclock_reset(&present_clock, now);
         return;
     }

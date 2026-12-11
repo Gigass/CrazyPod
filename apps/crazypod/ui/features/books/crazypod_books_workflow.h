@@ -14,6 +14,7 @@ struct crazypod_books_workflow_host {
     void (*set_status_palette)(uint32_t foreground, uint32_t background);
     void (*status_foreground)(void);
     void (*present)(void);
+    void (*finish_transition)(void);
     void (*render_route)(bool transition);
     void (*push_reader)(int book_index);
     long (*now)(void);

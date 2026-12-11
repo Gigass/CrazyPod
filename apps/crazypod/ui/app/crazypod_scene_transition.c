@@ -232,11 +232,23 @@ bool crazypod_scene_transition_owns_framebuffer(void)
 
 void crazypod_scene_transition_service(void)
 {
-    if(!transition.finishing ||
-       (int32_t)(crazypod_present_sequence() -
+    if(!transition.finishing)
+        return;
+    /* The overlay must not outlive its final frame. If the
+     * queued full present was refused by frame sync, the
+     * present sequence never reaches finish_sequence and
+     * the snapshot overlay would cover the new page
+     * forever; drain it (with the unsynchronized fallback)
+     * before checking the sequence. */
+    crazypod_present_flush();
+    if((int32_t)(crazypod_present_sequence() -
                  transition.finish_sequence) < 0)
         return;
     destroy_overlay();
+    /* Reveal the real page underneath in the same frame. */
+    lv_refr_now(NULL);
+    crazypod_present_queue_full();
+    crazypod_present_flush();
 }
 
 void crazypod_scene_transition_finish(void)
@@ -249,6 +261,7 @@ void crazypod_scene_transition_finish(void)
     if(redraw) {
         lv_refr_now(NULL);
         crazypod_present_queue_full();
+        crazypod_present_flush();
     }
 }
 

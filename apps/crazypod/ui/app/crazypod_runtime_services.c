@@ -30,6 +30,7 @@
 #include "../shell/crazypod_system_prompts.h"
 #include "crazypod_route_actions.h"
 #include "crazypod_choice_coordinator.h"
+#include "crazypod_scene_transition.h"
 #include "crazypod_miniapp_repro.h"
 #include "crazypod_runtime_services.h"
 #include "crazypod_screen_off_policy.h"
@@ -238,7 +239,16 @@ void crazypod_runtime_services_tick(
         now, locked ||
              crazypod_system_prompts_storage_active());
     crazypod_route_actions_service_notes();
-    if(!locked)
+    /* Background chapter extraction must never starve a
+     * scene transition's first/final frames: one slice can
+     * take a noticeable fraction of a second on the HDD,
+     * and this tick runs before the LVGL timer and the
+     * present tick. Opening slices still run (the loading
+     * page depends on them); only the post-open background
+     * pass waits out the ~340 ms transition. */
+    if(!locked &&
+       (crazypod_books_feature_opening_pending() ||
+        !crazypod_scene_transition_active()))
         crazypod_books_feature_service_background();
     if(!locked && routed && crazypod_organizer_feature_service(
            state->route, now, HZ) &&

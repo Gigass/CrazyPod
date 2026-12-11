@@ -32,6 +32,7 @@
 #include "crazypod_playback.h"
 #include "crazypod_route_actions.h"
 #include "crazypod_route_renderer.h"
+#include "crazypod_scene_transition.h"
 
 static struct crazypod_composition_host host;
 
@@ -282,6 +283,7 @@ void crazypod_composition_configure(
         /* Loading/progress frames must drain onto the
          * panel, not queue behind a synchronized band. */
         .present = crazypod_present_flush,
+        .finish_transition = crazypod_scene_transition_finish,
         .render_route = new_host->render,
         .push_reader = books_push_reader,
         .now = new_host->now,

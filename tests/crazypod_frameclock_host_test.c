@@ -291,7 +291,7 @@ static void test_failed_home_sync_retries_without_consuming_frame(void)
     assert(diagnostics.sync_submit_failures == 1);
 }
 
-static void test_failed_full_sync_retries_without_consuming_frame(void)
+static void test_failed_full_sync_falls_back_for_reader_frame(void)
 {
     struct crazypod_present_diagnostics diagnostics;
     uint32_t sequence;
@@ -300,24 +300,27 @@ static void test_failed_full_sync_retries_without_consuming_frame(void)
     crazypod_present_init(0);
     sequence = crazypod_present_sequence();
     lcd_sync_submit_succeeds = false;
+    /* Reader first frame after push-reader: a refused
+     * exact-full submit must not retry forever. On device
+     * frame sync can become unavailable, so every retry
+     * refuses, the present sequence never advances, and
+     * the scene-transition overlay covers the reader
+     * while background extraction keeps running. The
+     * tick must fall back to two unsynchronized halves
+     * and advance the sequence in the same frame. */
     crazypod_present_queue_full();
     crazypod_present_tick();
 
-    assert(lcd_calls == 1);
-    assert(crazypod_present_sequence() == sequence);
-    crazypod_present_get_diagnostics(&diagnostics);
-    assert(diagnostics.presents == 0);
-    assert(diagnostics.sync_submit_failures == 1);
-
-    lcd_sync_submit_succeeds = true;
-    test_current_tick = 2;
-    crazypod_present_tick();
-    assert(lcd_calls == 2);
+    assert(lcd_calls == 3);
+    assert(lcd_y == LCD_HEIGHT / 2);
     assert(crazypod_present_sequence() == sequence + 1);
     crazypod_present_get_diagnostics(&diagnostics);
     assert(diagnostics.presents == 1);
     assert(diagnostics.full_presents == 1);
-    assert(diagnostics.sync_submit_failures == 1);
+
+    test_current_tick = 2;
+    crazypod_present_tick();
+    assert(lcd_calls == 3);
 }
 
 static void test_home_touch_defers_ordinary_lvgl_until_release(void)
@@ -431,7 +434,7 @@ int main(void)
     test_full_frame_cannot_discard_home_sync();
     test_fullscreen_owner_discards_stale_partial_requests();
     test_failed_home_sync_retries_without_consuming_frame();
-    test_failed_full_sync_retries_without_consuming_frame();
+    test_failed_full_sync_falls_back_for_reader_frame();
     test_home_touch_defers_ordinary_lvgl_until_release();
     test_home_name_strip_rides_icon_band_frame();
     test_present_flush_drains_deferred_full_frame();
