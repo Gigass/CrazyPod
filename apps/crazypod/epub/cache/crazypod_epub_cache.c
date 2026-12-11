@@ -119,7 +119,12 @@ static bool save_record(
         if(fd < 0)
             return false;
     }
-    success = write_exact(fd, record, record_size) && fsync(fd) >= 0;
+    /* No fsync: metadata/info records are rebuildable
+     * caches guarded by a checksum, and each fsync on
+     * the mechanical disk stalled book opening for
+     * seconds. A torn record fails its checksum and
+     * the package is re-parsed. */
+    success = write_exact(fd, record, record_size);
     close(fd);
     if(!success || rename(temporary, path) < 0) {
         remove(temporary);

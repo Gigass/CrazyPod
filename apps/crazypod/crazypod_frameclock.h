@@ -71,6 +71,11 @@ void crazypod_present_queue_full(void);
 void crazypod_present_take_fullscreen_ownership(void);
 /* Commit an already-rendered queued frame before a synchronous operation. */
 void crazypod_present_now(void);
+/* Drain pending + deferred frames onto the panel, falling
+ * back to unsynchronized pushes when a TE-synchronized
+ * submit refuses. For loading pages that must be visible
+ * before synchronous work slices. */
+void crazypod_present_flush(void);
 void crazypod_present_tick(void);
 uint32_t crazypod_present_sequence(void);
 long crazypod_present_last_tick(void);

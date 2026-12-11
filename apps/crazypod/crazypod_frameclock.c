@@ -293,7 +293,7 @@ static bool crazypod_present_is_full(void)
         present_y2 == LCD_HEIGHT - 1;
 }
 
-void crazypod_present_now(void)
+static void submit_pending_present(bool force)
 {
     uint32_t duration_us;
     uint32_t started_us;
@@ -323,6 +323,32 @@ void crazypod_present_now(void)
         lcd_update_rect(present_x1, present_y1,
                         present_x2 - present_x1 + 1,
                         present_y2 - present_y1 + 1);
+    if(!submitted && force) {
+        /*
+         * A caller that must get this frame on the panel
+         * (the book loading page before a synchronous
+         * slice) cannot leave it queued behind a failed
+         * TE-synchronized submit: the deferred full frame
+         * would never be promoted while the UI thread is
+         * busy, freezing the panel on whatever strip was
+         * last pushed. Push unsynchronized instead; a
+         * possible tear beats a frozen screen. Halves
+         * avoid the exact-full path, which is the one
+         * that waits for a frame edge and can refuse.
+         */
+        if(full) {
+            lcd_update_rect(0, 0, LCD_WIDTH, LCD_HEIGHT / 2);
+            lcd_update_rect(
+                0, LCD_HEIGHT / 2,
+                LCD_WIDTH, LCD_HEIGHT - LCD_HEIGHT / 2);
+        }
+        else
+            lcd_update_rect(
+                present_x1, present_y1,
+                present_x2 - present_x1 + 1,
+                present_y2 - present_y1 + 1);
+        submitted = true;
+    }
     duration_us = crazypod_monotonic_usec() - started_us;
     if(!submitted) {
         ++present_diagnostics.sync_submit_failures;
@@ -353,6 +379,29 @@ void crazypod_present_now(void)
         0xffffffffu);
 #endif
     promote_deferred_present();
+}
+
+void crazypod_present_now(void)
+{
+    submit_pending_present(false);
+}
+
+void crazypod_present_flush(void)
+{
+    int guard;
+
+    /*
+     * Drain the pending frame and anything deferred
+     * behind it (a synchronized band can own the first
+     * submit while a full loading frame waits in the
+     * deferred slot). One present_now only pushes the
+     * band and promotes the full frame; without draining,
+     * a following synchronous slice froze the panel on
+     * the band strip. Bounded: each submit consumes one
+     * queued frame and promotion happens at most once.
+     */
+    for(guard = 0; guard < 4 && present_pending; ++guard)
+        submit_pending_present(true);
 }
 
 void crazypod_present_tick(void)

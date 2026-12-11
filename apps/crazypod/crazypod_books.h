@@ -75,6 +75,10 @@ bool crazypod_book_prepare_with_progress(
 bool crazypod_book_prepare_at(
     int index, uint32_t offset,
     crazypod_book_progress_callback callback, void *context);
+/* One first-pages extraction slice (one chapter), for
+ * the asynchronous opening flow. */
+bool crazypod_book_first_pages_step(
+    uint32_t offset, uint32_t *ready_bytes, bool *done);
 /* Background extraction slice; true while work remains. */
 bool crazypod_books_background_step(void);
 bool crazypod_books_background_pending(void);

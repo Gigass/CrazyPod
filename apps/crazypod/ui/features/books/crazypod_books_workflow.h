@@ -16,6 +16,7 @@ struct crazypod_books_workflow_host {
     void (*present)(void);
     void (*render_route)(bool transition);
     void (*push_reader)(int book_index);
+    long (*now)(void);
 };
 
 void crazypod_books_workflow_configure(
@@ -27,5 +28,10 @@ void crazypod_books_workflow_apply_font_size(int value);
 bool crazypod_books_workflow_prepare_book(int index);
 void crazypod_books_workflow_begin_reader(
     int index, uint32_t offset);
+/* Asynchronous opening slices, driven from the runtime
+ * tick so the loading page stays live between slices. */
+void crazypod_books_workflow_service_opening(void);
+bool crazypod_books_workflow_opening_pending(void);
+bool crazypod_books_workflow_background_due(void);
 
 #endif

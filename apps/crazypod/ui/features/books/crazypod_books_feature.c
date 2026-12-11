@@ -486,12 +486,18 @@ bool crazypod_books_feature_service_reader(
 
 void crazypod_books_feature_service_background(void)
 {
-    (void)crazypod_books_background_step();
+    if(crazypod_books_workflow_opening_pending()) {
+        crazypod_books_workflow_service_opening();
+        return;
+    }
+    if(crazypod_books_workflow_background_due())
+        (void)crazypod_books_background_step();
 }
 
 bool crazypod_books_feature_background_pending(void)
 {
-    return crazypod_books_background_pending();
+    return crazypod_books_workflow_opening_pending() ||
+        crazypod_books_background_pending();
 }
 
 void crazypod_books_feature_flush_progress(void)
@@ -593,6 +599,7 @@ void crazypod_books_feature_configure_runtime(
         .present = host->present,
         .render_route = host->render_route,
         .push_reader = host->push_reader,
+        .now = host->now,
     };
 
     crazypod_books_workflow_configure(&internal);

@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "file.h"
+
 #include "../../../crazypod_books.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_book_session.h"
@@ -17,6 +19,13 @@ static bool metadata_ready;
 static lv_obj_t *progress_fill;
 static lv_obj_t *progress_label;
 static lv_obj_t *percent_label;
+enum opening_stage {
+    OPENING_IDLE = 0,
+    OPENING_METADATA,
+    OPENING_FIRST_PAGES,
+};
+
+static enum opening_stage opening_stage;
 
 void crazypod_books_workflow_configure(
     const struct crazypod_books_workflow_host *host)
@@ -36,6 +45,7 @@ void crazypod_books_workflow_reset_view(void)
 void crazypod_books_workflow_invalidate_metadata(void)
 {
     metadata_ready = false;
+    opening_stage = OPENING_IDLE;
     crazypod_book_session_reset();
 }
 
@@ -106,16 +116,12 @@ static void render_loading(
     lv_obj_set_pos(label, 20, 181);
     workflow_host.status_foreground();
     lv_refr_now(NULL);
-    workflow_host.present();
-    /*
-     * Present again: if a synchronized animation band owned
-     * the panel, the full loading frame was deferred behind
-     * it and the first present only pushed that band (a
-     * small parchment strip) and promoted the deferred
-     * frame. Without this second present, the synchronous
-     * book preparation that follows froze the screen on
-     * that strip -- "a little yellow, then stuck".
-     */
+    /* The host present drains pending + deferred frames:
+     * a synchronized band can own the first submit while
+     * this full loading frame waits deferred, and one
+     * plain present only pushed the band strip, freezing
+     * the panel on "a little yellow" for the whole
+     * synchronous preparation that followed. */
     workflow_host.present();
 }
 
@@ -142,7 +148,6 @@ static void update_progress(
     snprintf(value, sizeof(value), CP_FMT("%d%%"), percent);
     CP_LV_LABEL_SET_TEXT(percent_label, value);
     lv_refr_now(NULL);
-    workflow_host.present();
     workflow_host.present();
 }
 
@@ -222,68 +227,198 @@ bool crazypod_books_workflow_prepare_book(int index)
     return ready;
 }
 
-void crazypod_books_workflow_begin_reader(
-    int index, uint32_t offset)
+/*
+ * Asynchronous opening.
+ *
+ * Device evidence (cache timestamps): opening a
+ * complete-series directory book took ~14 s of
+ * synchronous work (cover copy, package parse, metadata
+ * save, then chapter extraction batches ~2 s apart)
+ * while the panel stayed on the loading page's first
+ * strip. Even lazy extraction is far too much
+ * synchronous HDD work for one UI-thread call.
+ *
+ * So begin_reader only renders the loading page (and
+ * flushes it onto the panel) and returns. The runtime
+ * tick then runs one slice at a time: package metadata,
+ * then one chapter per tick toward the first pages,
+ * updating progress between slices. The main loop keeps
+ * presenting and handling input throughout, so the
+ * loading page is visibly alive and the first screen
+ * arrives in seconds instead of freezing.
+ */
+static int opening_index;
+static uint32_t opening_offset;
+static bool opening_ready;
+static long opening_started_tick;
+static long background_last_tick;
+
+static void opening_log(const char *stage, long value)
 {
-    const struct crazypod_book *book;
-    bool show_progress;
-    bool ready;
+    char line[96];
+    int fd;
+    int length;
+
+    if(workflow_host.now == NULL)
+        return;
+    fd = open("/.crazypod/books-open.log",
+              O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if(fd < 0)
+        return;
+    length = snprintf(
+        line, sizeof(line), "%ld %s %ld\n",
+        workflow_host.now() - opening_started_tick,
+        stage, value);
+    if(length > 0)
+        (void)write(fd, line, (size_t)length);
+    close(fd);
+}
+
+static void opening_finish(void)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(opening_index);
+    uint32_t offset = opening_offset;
     bool loaded = false;
 
-    book = crazypod_book_get(index);
-    if(book == NULL)
-        return;
-    /*
-     * Show the loading page for every EPUB that is not
-     * already prepared in memory, not only when
-     * content_size is 0. A catalog content_size says the
-     * book was extracted once; it does not prove the cache
-     * still matches (fingerprint/mtime/USB), and a cache
-     * miss here used to extract synchronously with no
-     * progress screen at all, freezing on a half-drawn frame.
-     */
-    show_progress =
-        book->format == CRAZYPOD_BOOK_EPUB &&
-        !crazypod_book_is_prepared(index);
-    if(show_progress)
-        render_loading(
-            book, CP_TR("Preparing Book"),
-            CP_TR("Preparing the first pages"));
-    /* Prepare the chapter list plus the first ~20 pages
-     * from the reading position; the rest extracts in
-     * the background while reading. */
-    ready = show_progress
-        ? crazypod_book_prepare_at(
-              index, offset, update_progress, NULL)
-        : crazypod_book_prepare_at(index, offset, NULL, NULL);
-    book = crazypod_book_get(index);
+    opening_stage = OPENING_IDLE;
     if(book == NULL)
         return;
     if(book->content_size > 0 && offset >= book->content_size)
         offset = 0;
-    crazypod_book_session_begin(index);
-    if(show_progress)
-        update_progress(
-            94, ready ? CP_TR("Loading first page")
-                      : CP_TR("Preparing error details"), NULL);
-    if(ready)
-        loaded = crazypod_book_session_load(index, offset);
+    crazypod_book_session_begin(opening_index);
+    update_progress(
+        94, opening_ready ? CP_TR("Loading first page")
+                          : CP_TR("Preparing error details"),
+        NULL);
+    if(opening_ready)
+        loaded = crazypod_book_session_load(
+            opening_index, offset);
+    opening_log("first-page", loaded ? 1 : 0);
     if(!loaded) {
         crazypod_book_session_set_error(
             book->format == CRAZYPOD_BOOK_EPUB
                 ? CP_TR("This EPUB is damaged, encrypted, or unsupported.")
                 : CP_TR("Unable to open this book."));
     }
-    else {
-        if(show_progress)
-            update_progress(98, CP_TR("Saving reading position"), NULL);
-        crazypod_book_set_progress(index, offset);
-    }
-    if(show_progress)
+    else
+        crazypod_book_set_progress(opening_index, offset);
+    update_progress(
+        100, loaded ? CP_TR("Opening reader")
+                    : CP_TR("Showing book error"), NULL);
+    background_last_tick =
+        workflow_host.now != NULL ? workflow_host.now() : 0;
+    opening_log("push-reader", opening_index);
+    workflow_host.push_reader(opening_index);
+}
+
+bool crazypod_books_workflow_background_due(void)
+{
+    long now;
+
+    if(workflow_host.now == NULL)
+        return true;
+    now = workflow_host.now();
+    /* One chapter slice can take a noticeable fraction
+     * of a second on the mechanical disk. Pace slices
+     * half a second apart so page turns and wheel input
+     * always get the main loop back between slices;
+     * reaching unprepared content still extracts that
+     * chapter immediately on the priority path. */
+    if(background_last_tick != 0 &&
+       now - background_last_tick < 50)
+        return false;
+    background_last_tick = now;
+    return true;
+}
+
+bool crazypod_books_workflow_opening_pending(void)
+{
+    return opening_stage != OPENING_IDLE;
+}
+
+void crazypod_books_workflow_service_opening(void)
+{
+    uint32_t ready_bytes = 0;
+    bool done = false;
+    int percent;
+
+    if(opening_stage == OPENING_METADATA) {
+        opening_ready = crazypod_book_prepare_with_progress(
+            opening_index, update_progress, NULL);
+        opening_log("metadata", opening_ready ? 1 : 0);
+        if(!opening_ready) {
+            opening_finish();
+            return;
+        }
+        opening_stage = OPENING_FIRST_PAGES;
         update_progress(
-            100, loaded ? CP_TR("Opening reader")
-                        : CP_TR("Showing book error"), NULL);
-    workflow_host.push_reader(index);
+            72, CP_TR("Preparing first pages"), NULL);
+        return;
+    }
+    if(opening_stage != OPENING_FIRST_PAGES)
+        return;
+    (void)crazypod_book_first_pages_step(
+        opening_offset, &ready_bytes, &done);
+    opening_log("chapter-slice", (long)ready_bytes);
+    percent = 72 + (ready_bytes >= 2048
+        ? 20 : (int)(ready_bytes * 20 / 2048));
+    update_progress(
+        percent, CP_TR("Preparing first pages"), NULL);
+    if(done)
+        opening_finish();
+}
+
+void crazypod_books_workflow_begin_reader(
+    int index, uint32_t offset)
+{
+    const struct crazypod_book *book;
+    bool loaded = false;
+
+    if(opening_stage != OPENING_IDLE)
+        return;
+    book = crazypod_book_get(index);
+    if(book == NULL)
+        return;
+    if(book->format != CRAZYPOD_BOOK_EPUB ||
+       crazypod_book_is_prepared(index)) {
+        /* Fast path: already prepared (or plain text);
+         * open synchronously as before. */
+        bool ready = crazypod_book_prepare_at(
+            index, offset, NULL, NULL);
+
+        book = crazypod_book_get(index);
+        if(book == NULL)
+            return;
+        if(book->content_size > 0 &&
+           offset >= book->content_size)
+            offset = 0;
+        crazypod_book_session_begin(index);
+        if(ready)
+            loaded = crazypod_book_session_load(index, offset);
+        if(!loaded)
+            crazypod_book_session_set_error(
+                book->format == CRAZYPOD_BOOK_EPUB
+                    ? CP_TR("This EPUB is damaged, encrypted, or unsupported.")
+                    : CP_TR("Unable to open this book."));
+        else
+            crazypod_book_set_progress(index, offset);
+        workflow_host.push_reader(index);
+        return;
+    }
+    opening_index = index;
+    opening_offset = offset;
+    opening_ready = false;
+    opening_started_tick =
+        workflow_host.now != NULL ? workflow_host.now() : 0;
+    remove("/.crazypod/books-open.log");
+    opening_log("begin", index);
+    render_loading(
+        book, CP_TR("Preparing Book"),
+        CP_TR("Preparing the first pages"));
+    opening_log("loading-presented", 0);
+    update_progress(5, CP_TR("Checking book cache"), NULL);
+    opening_stage = OPENING_METADATA;
 }
 
 #endif

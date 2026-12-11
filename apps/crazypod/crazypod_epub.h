@@ -36,6 +36,14 @@ bool crazypod_epub_ensure_chapter(
  * least byte_count readable bytes follow it (first pages). */
 bool crazypod_epub_ensure_range(
     uint32_t offset, uint32_t byte_count);
+/* One slice of ensure_range: extract a single chapter
+ * toward byte_count readable bytes from offset, so the
+ * caller can yield to the UI between chapters. Sets
+ * *done when enough is ready (or chapters run out).
+ * A new offset restarts the slice state. */
+bool crazypod_epub_first_pages_step(
+    uint32_t offset, uint32_t byte_count,
+    uint32_t *ready_bytes, bool *done);
 /* One background slice: extract the next pending chapter.
  * Returns true while more chapters remain. */
 bool crazypod_epub_background_step(void);

@@ -27,6 +27,7 @@ struct crazypod_books_runtime_host {
     void (*present)(void);
     void (*render_route)(bool transition);
     void (*push_reader)(int book_index);
+    long (*now)(void);
 };
 
 struct crazypod_books_confirmation_result {

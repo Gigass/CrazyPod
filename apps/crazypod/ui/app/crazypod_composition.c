@@ -279,9 +279,12 @@ void crazypod_composition_configure(
             crazypod_books_feature_ink_colors(),
         .set_status_palette = books_palette,
         .status_foreground = books_foreground,
-        .present = crazypod_present_now,
+        /* Loading/progress frames must drain onto the
+         * panel, not queue behind a synchronized band. */
+        .present = crazypod_present_flush,
         .render_route = new_host->render,
         .push_reader = books_push_reader,
+        .now = new_host->now,
     };
     const struct crazypod_music_library_host music = {
         .parent = crazypod_shell_product_content(),

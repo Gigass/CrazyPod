@@ -1386,6 +1386,18 @@ bool crazypod_book_prepare_at(
     return true;
 }
 
+bool crazypod_book_first_pages_step(
+    uint32_t offset, uint32_t *ready_bytes, bool *done)
+{
+    /* About three pages of text is enough to show the
+     * first screen; front matter is many tiny chapters,
+     * and extracting 20 KB of it synchronously took ten
+     * chapters on a complete-series book. The background
+     * pass extracts the rest while reading. */
+    return crazypod_epub_first_pages_step(
+        offset, 2048, ready_bytes, done);
+}
+
 bool crazypod_books_background_step(void)
 {
     return crazypod_epub_background_step();

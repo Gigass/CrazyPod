@@ -387,6 +387,38 @@ static void test_home_name_strip_rides_icon_band_frame(void)
     assert(lcd_y == 150);
 }
 
+static void test_present_flush_drains_deferred_full_frame(void)
+{
+    reset_lcd();
+    crazypod_present_init(0);
+
+    /* Synchronized band owns the first submit; the full
+     * loading frame waits deferred. One flush must push
+     * both, or a synchronous slice freezes the panel on
+     * the band strip. */
+    crazypod_present_queue_home_rect(0, 40, LCD_WIDTH, 103);
+    crazypod_present_queue_full();
+    crazypod_present_flush();
+    assert(lcd_calls == 2);
+    assert(lcd_width == LCD_WIDTH);
+    assert(lcd_height == LCD_HEIGHT);
+    crazypod_present_flush();
+    assert(lcd_calls == 2);
+
+    /* A refused synchronized submit falls back to an
+     * unsynchronized push instead of leaving the frame
+     * queued forever. */
+    reset_lcd();
+    crazypod_present_init(0);
+    lcd_sync_submit_succeeds = false;
+    crazypod_present_queue_full();
+    crazypod_present_flush();
+    assert(lcd_calls == 3);
+    assert(lcd_y == LCD_HEIGHT / 2);
+    crazypod_present_flush();
+    assert(lcd_calls == 3);
+}
+
 int main(void)
 {
     test_frameclock_cadence();
@@ -402,5 +434,6 @@ int main(void)
     test_failed_full_sync_retries_without_consuming_frame();
     test_home_touch_defers_ordinary_lvgl_until_release();
     test_home_name_strip_rides_icon_band_frame();
+    test_present_flush_drains_deferred_full_frame();
     return 0;
 }

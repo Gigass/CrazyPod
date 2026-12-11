@@ -267,6 +267,18 @@ bool crazypod_epub_ensure_range(
     return true;
 }
 
+bool crazypod_epub_first_pages_step(
+    uint32_t offset, uint32_t byte_count,
+    uint32_t *ready_bytes, bool *done)
+{
+    (void)offset;
+    if(ready_bytes != NULL)
+        *ready_bytes = byte_count;
+    if(done != NULL)
+        *done = true;
+    return true;
+}
+
 bool crazypod_epub_background_step(void)
 {
     return false;

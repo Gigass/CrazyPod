@@ -851,6 +851,65 @@ bool crazypod_epub_ensure_range(
     return true;
 }
 
+bool crazypod_epub_first_pages_step(
+    uint32_t offset, uint32_t byte_count,
+    uint32_t *ready_bytes, bool *done)
+{
+    static uint32_t slice_offset;
+    static int slice_chapter;
+    static int slice_extracted;
+    static uint32_t slice_ready;
+    static bool slice_active;
+    uint32_t local;
+    uint32_t size = 0;
+
+    if(done != NULL)
+        *done = false;
+    if(!prepared_valid || epub_chapter_count == 0) {
+        if(done != NULL)
+            *done = true;
+        return false;
+    }
+    if(!slice_active || slice_offset != offset) {
+        slice_offset = offset;
+        slice_chapter = (int)(offset /
+            CRAZYPOD_EPUB_CHAPTER_STRIDE);
+        if(slice_chapter >= epub_chapter_count)
+            slice_chapter = epub_chapter_count - 1;
+        slice_extracted = 0;
+        slice_ready = 0;
+        slice_active = true;
+    }
+    local = slice_extracted == 0
+        ? offset % CRAZYPOD_EPUB_CHAPTER_STRIDE : 0;
+    if(slice_ready < byte_count &&
+       slice_chapter < epub_chapter_count &&
+       slice_extracted < 6) {
+        if(!crazypod_epub_ensure_chapter(
+               slice_chapter, NULL, 0, &size)) {
+            slice_active = false;
+            if(done != NULL)
+                *done = true;
+            if(ready_bytes != NULL)
+                *ready_bytes = slice_ready;
+            return slice_ready > 0;
+        }
+        slice_ready += size > local ? size - local : 0;
+        ++slice_chapter;
+        ++slice_extracted;
+    }
+    if(ready_bytes != NULL)
+        *ready_bytes = slice_ready;
+    if(slice_ready >= byte_count ||
+       slice_chapter >= epub_chapter_count ||
+       slice_extracted >= 6) {
+        slice_active = false;
+        if(done != NULL)
+            *done = true;
+    }
+    return true;
+}
+
 bool crazypod_epub_background_pending(void)
 {
     return prepared_valid &&

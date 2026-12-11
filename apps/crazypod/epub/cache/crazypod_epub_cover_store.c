@@ -62,7 +62,10 @@ static bool copy_file(const char *source, const char *destination)
         if(!write_exact(output, copy_buffer, (size_t)count))
             goto done;
     }
-    if(count < 0 || fsync(output) < 0)
+    /* No fsync: the persisted cover is a rebuildable
+     * cache, and syncing a 145 KB copy on the mechanical
+     * disk stalled opening for seconds. */
+    if(count < 0)
         goto done;
     success = true;
 
