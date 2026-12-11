@@ -32,6 +32,8 @@ void crazypod_epub_book_info(char *title, size_t title_size,
                              char *author, size_t author_size,
                              char *cover_path, size_t cover_path_size);
 void crazypod_epub_remove_cache(const char *epub_path);
+/* Drop in-memory directory/prepared caches (after USB). */
+void crazypod_epub_forget_cached_state(void);
 bool crazypod_epub_directory_is_book(const char *epub_path);
 bool crazypod_epub_remove_directory_book(const char *epub_path);
 

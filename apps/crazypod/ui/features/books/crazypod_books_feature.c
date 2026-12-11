@@ -374,6 +374,8 @@ bool crazypod_books_feature_activate(
         host->operation_failed();
         break;
     case CRAZYPOD_BOOKS_ACTION_PUSH:
+        if(action.route == BOOKS_ROUTE_CHAPTERS)
+            crazypod_books_workflow_prepare_book(action.group);
         host->push(action.route, action.group);
         break;
     case CRAZYPOD_BOOKS_ACTION_POP:

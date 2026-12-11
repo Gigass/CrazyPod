@@ -10,6 +10,8 @@
 
 #define CATALOG_PATH "/.crazypod/books/catalog.bin"
 #define CATALOG_TEMP "/.crazypod/books/catalog.tmp"
+#define LIBRARY_PATH "/.crazypod/books/library.bin"
+#define LIBRARY_TEMP "/.crazypod/books/library.tmp"
 
 struct test_file {
     unsigned char data[2048];
@@ -29,6 +31,10 @@ struct crazypod_books_test_directory {
 
 static struct test_file catalog;
 static struct test_file temporary;
+static struct test_file library;
+static struct test_file library_temporary;
+static int probe_call_count;
+static int fsync_call_count;
 static struct open_file handles[4];
 static struct crazypod_books_test_directory books_directory;
 static struct DIRENT book_entry;
@@ -40,6 +46,10 @@ static struct test_file *test_file_at(const char *path)
         return &catalog;
     if(strcmp(path, CATALOG_TEMP) == 0)
         return &temporary;
+    if(strcmp(path, LIBRARY_PATH) == 0)
+        return &library;
+    if(strcmp(path, LIBRARY_TEMP) == 0)
+        return &library_temporary;
     return NULL;
 }
 
@@ -111,6 +121,7 @@ int books_test_close(int fd)
 int books_test_fsync(int fd)
 {
     (void)fd;
+    ++fsync_call_count;
     return 0;
 }
 
@@ -216,6 +227,7 @@ bool crazypod_epub_probe(
     (void)author_size;
     (void)cover;
     (void)cover_size;
+    ++probe_call_count;
     return false;
 }
 
@@ -276,6 +288,10 @@ void crazypod_epub_remove_cache(const char *path)
     (void)path;
 }
 
+void crazypod_epub_forget_cached_state(void)
+{
+}
+
 bool crazypod_epub_directory_is_book(const char *path)
 {
     return strcmp(path, "/Books/Series.epub") == 0;
@@ -302,6 +318,27 @@ int main(void)
                   "/Books/Series.epub") == 0);
     assert(crazypod_book_prepare(0));
     assert(crazypod_book_get(0)->content_size == 900);
+    assert(crazypod_book_is_prepared(0));
+
+    /* Rescan keeps the extracted size for the same book. */
+    crazypod_books_scan();
+    assert(crazypod_book_get(0)->content_size == 900);
+    assert(crazypod_book_prepare(0));
+
+    /* Page turns only mark progress dirty; flush persists. */
+    fsync_call_count = 0;
+    assert(crazypod_book_set_progress(0, 42));
+    assert(crazypod_books_progress_dirty());
+    assert(!library.exists && fsync_call_count == 0);
+    assert(crazypod_books_flush_progress());
+    assert(!crazypod_books_progress_dirty());
+    assert(library.exists && fsync_call_count == 1);
+
+    /* A failed probe is cached, not retried per render. */
+    probe_call_count = 0;
+    assert(!crazypod_book_probe(1));
+    assert(!crazypod_book_probe(1));
+    assert(probe_call_count == 1);
 
     directory_open_count = 0;
     crazypod_books_init();

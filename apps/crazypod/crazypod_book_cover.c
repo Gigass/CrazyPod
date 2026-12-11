@@ -22,6 +22,7 @@
 struct book_cover_slot {
     uint32_t key;
     bool valid;
+    bool failed;
     lv_image_dsc_t descriptor;
     fb_data pixels[BOOK_COVER_WIDTH * BOOK_COVER_HEIGHT];
 };
@@ -140,8 +141,13 @@ const lv_image_dsc_t *crazypod_book_cover_get(
         book->size ^ (book->mtime * 16777619u) ^
         ((uint32_t)max_width << 16) ^ (uint32_t)max_height;
     for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
-        if(cover_slots[i].valid && cover_slots[i].key == key)
+        if(cover_slots[i].key == key && cover_slots[i].valid)
             return &cover_slots[i].descriptor;
+        /* A cover that failed to decode (including PNG,
+         * which the decoder does not support) must not be
+         * retried on every list render. */
+        if(cover_slots[i].key == key && cover_slots[i].failed)
+            return NULL;
     }
 
     slot = &cover_slots[next_cover_slot];
@@ -150,24 +156,16 @@ const lv_image_dsc_t *crazypod_book_cover_get(
     if(slot->valid)
         lv_image_cache_drop(&slot->descriptor);
     slot->valid = false;
-    if(!decode_cover(
-           book->cover_path, slot, max_width, max_height))
-        return NULL;
+    slot->failed = false;
     slot->key = key;
+    if(!decode_cover(
+           book->cover_path, slot, max_width, max_height)) {
+        slot->failed = true;
+        return NULL;
+    }
     slot->valid = true;
     return &slot->descriptor;
 }
 
-void crazypod_book_cover_reset(void)
-{
-    int i;
-
-    for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
-        if(cover_slots[i].valid)
-            lv_image_cache_drop(&cover_slots[i].descriptor);
-    }
-    memset(cover_slots, 0, sizeof(cover_slots));
-    next_cover_slot = 0;
-}
 
 #endif

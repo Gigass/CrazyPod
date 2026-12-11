@@ -10,6 +10,21 @@ const char *crazypod_l10n_text(const char *text)
 
 #include "../apps/crazypod/crazypod_epub.c"
 
+static bool write_exact(int fd, const void *buffer, size_t size)
+{
+    const unsigned char *cursor = buffer;
+
+    while(size > 0) {
+        ssize_t count = write(fd, cursor, size);
+
+        if(count <= 0)
+            return false;
+        cursor += count;
+        size -= (size_t)count;
+    }
+    return true;
+}
+
 static int progress_calls;
 static int progress_last;
 
@@ -103,7 +118,8 @@ static bool test_html_layout(const char *root)
     close(input);
     result = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(result < 0 ||
-       !crazypod_epub_html_append_text(input_path, result)) {
+       !crazypod_epub_html_append_text(input_path, result,
+                                      false, NULL)) {
         if(result >= 0)
             close(result);
         remove(input_path);

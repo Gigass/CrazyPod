@@ -80,6 +80,28 @@ static int book_count;
 static bool books_scan_loaded;
 static bool books_scan_dirty;
 static int active_epub_index = -1;
+static bool progress_dirty;
+static bool books_state_directory_ready;
+/* One open page file, reused across page turns instead of
+ * an open/close (FAT directory walk) for every page. */
+static int page_fd = -1;
+static int page_fd_index = -1;
+static char page_fd_path[MAX_PATH];
+/* content_size snapshot across a rescan, keyed by path. */
+static uint32_t scan_snapshot_hash[BOOKS_MAX];
+static uint32_t scan_snapshot_size[BOOKS_MAX];
+static uint32_t scan_snapshot_mtime[BOOKS_MAX];
+static uint32_t scan_snapshot_content[BOOKS_MAX];
+static int scan_snapshot_count;
+
+static void close_page_fd(void)
+{
+    if(page_fd >= 0)
+        close(page_fd);
+    page_fd = -1;
+    page_fd_index = -1;
+    page_fd_path[0] = '\0';
+}
 static struct books_state_disk persisted;
 static unsigned char page_input[BOOK_PAGE_INPUT_SIZE];
 static unsigned char page_utf8[BOOK_PAGE_INPUT_SIZE * 3 + 1];
@@ -438,18 +460,40 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
     return source_input;
 }
 
+static void ensure_books_state_directory(void)
+{
+    if(books_state_directory_ready)
+        return;
+    mkdir("/.crazypod");
+    mkdir(BOOKS_STATE_DIRECTORY);
+    books_state_directory_ready = true;
+}
+
+static int open_state_temp(const char *path)
+{
+    int fd;
+
+    ensure_books_state_directory();
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0) {
+        /* Directory may have been removed over USB. */
+        books_state_directory_ready = false;
+        ensure_books_state_directory();
+        fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    }
+    return fd;
+}
+
 static bool state_save(void)
 {
     int fd;
     bool success;
 
-    mkdir("/.crazypod");
-    mkdir(BOOKS_STATE_DIRECTORY);
     persisted.magic = BOOKS_MAGIC;
     persisted.version = BOOKS_VERSION;
     persisted.size = sizeof(persisted);
     persisted.checksum = state_checksum(&persisted);
-    fd = open(BOOKS_STATE_TEMP, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = open_state_temp(BOOKS_STATE_TEMP);
     if(fd < 0)
         return false;
     success = write_exact(fd, &persisted, sizeof(persisted));
@@ -460,7 +504,18 @@ static bool state_save(void)
         remove(BOOKS_STATE_TEMP);
         return false;
     }
+    progress_dirty = false;
     return true;
+}
+
+bool crazypod_books_progress_dirty(void)
+{
+    return progress_dirty;
+}
+
+bool crazypod_books_flush_progress(void)
+{
+    return !progress_dirty || state_save();
 }
 
 static const char *extension(const char *path)
@@ -555,6 +610,24 @@ static void add_book(const char *path, const struct dirinfo *info,
     book->content_size =
         format == CRAZYPOD_BOOK_EPUB ? 0 : book->size;
     book->mtime = info->mtime > 0 ? (uint32_t)info->mtime : 0;
+    if(format == CRAZYPOD_BOOK_EPUB) {
+        int i;
+
+        /*
+         * A rescan used to zero the extracted-text size the
+         * catalog had stored, so the next open looked like a
+         * first open. Restore it when path, size and mtime
+         * still match the book that was prepared before.
+         */
+        for(i = 0; i < scan_snapshot_count; ++i) {
+            if(scan_snapshot_hash[i] == path_hash(path) &&
+               scan_snapshot_size[i] == book->size &&
+               scan_snapshot_mtime[i] == book->mtime) {
+                book->content_size = scan_snapshot_content[i];
+                break;
+            }
+        }
+    }
     hash = path_hash(path);
     saved = saved_progress(hash);
     if(saved != NULL) {
@@ -615,10 +688,7 @@ static bool books_catalog_save(void)
     }
     header.checksum = hash;
 
-    mkdir("/.crazypod");
-    mkdir(BOOKS_STATE_DIRECTORY);
-    fd = open(BOOKS_CATALOG_TEMP,
-              O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = open_state_temp(BOOKS_CATALOG_TEMP);
     if(fd < 0)
         return false;
     success = write_exact(fd, &header, sizeof(header));
@@ -744,6 +814,9 @@ void crazypod_books_init(void)
     bool migrate_legacy = false;
     int fd;
 
+    close_page_fd();
+    progress_dirty = false;
+    scan_snapshot_count = 0;
     mkdir(BOOKS_DIRECTORY);
     reset_book_catalog();
     books_scan_loaded = false;
@@ -790,8 +863,26 @@ void crazypod_books_init(void)
 
 void crazypod_books_scan(void)
 {
+    int i;
+
+    close_page_fd();
+    scan_snapshot_count = 0;
+    for(i = 0; i < book_count && i < BOOKS_MAX; ++i) {
+        if(books[i].format != CRAZYPOD_BOOK_EPUB ||
+           books[i].content_size == 0)
+            continue;
+        scan_snapshot_hash[scan_snapshot_count] =
+            path_hash(books[i].path);
+        scan_snapshot_size[scan_snapshot_count] = books[i].size;
+        scan_snapshot_mtime[scan_snapshot_count] =
+            books[i].mtime;
+        scan_snapshot_content[scan_snapshot_count] =
+            books[i].content_size;
+        ++scan_snapshot_count;
+    }
     reset_book_catalog();
     scan_directory(BOOKS_DIRECTORY, 0);
+    scan_snapshot_count = 0;
     books_scan_loaded = true;
     books_scan_dirty = false;
     (void)books_catalog_save();
@@ -804,6 +895,13 @@ bool crazypod_books_scan_needed(void)
 
 void crazypod_books_invalidate_scan(void)
 {
+    /* USB is about to change the disk under us: persist any
+     * debounced reading progress and drop cached handles
+     * and in-memory EPUB state before it does. */
+    (void)crazypod_books_flush_progress();
+    close_page_fd();
+    crazypod_epub_forget_cached_state();
+    books_state_directory_ready = false;
     books_scan_dirty = true;
     remove(BOOKS_CATALOG_TEMP);
     remove(BOOKS_CATALOG_PATH);
@@ -967,9 +1065,20 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     }
     if(offset >= book->content_size)
         offset = 0;
-    fd = open(source_path, O_RDONLY);
-    if(fd < 0)
-        return false;
+    if(page_fd >= 0 && page_fd_index == index &&
+       strcmp(page_fd_path, source_path) == 0) {
+        fd = page_fd;
+    }
+    else {
+        close_page_fd();
+        fd = open(source_path, O_RDONLY);
+        if(fd < 0)
+            return false;
+        page_fd = fd;
+        page_fd_index = index;
+        snprintf(page_fd_path, sizeof(page_fd_path),
+                 "%s", source_path);
+    }
     if(book->format != CRAZYPOD_BOOK_EPUB) {
         if(book_text_encodings[index] == BOOK_TEXT_ENCODING_UNKNOWN) {
             book_text_encodings[index] =
@@ -984,12 +1093,12 @@ bool crazypod_book_read_page(int index, uint32_t offset,
             offset = 3;
     }
     if(lseek(fd, offset, SEEK_SET) < 0) {
-        if(fd >= 0)
-            close(fd);
+        close_page_fd();
         return false;
     }
     count = read(fd, page_input, sizeof(page_input));
-    close(fd);
+    if(count < 0)
+        close_page_fd();
     if(count <= 0)
         return false;
     source_count = (size_t)count;
@@ -1028,7 +1137,15 @@ bool crazypod_book_set_progress(int index, uint32_t offset)
     recent_sequences[index] = persisted.next_sequence++;
     entry->progress = offset;
     entry->recent_sequence = recent_sequences[index];
-    return state_save();
+    /*
+     * Debounced: a page turn used to rewrite and fsync the
+     * whole state file on the mechanical disk. The caller
+     * flushes on leaving the reader / screen-off / the
+     * periodic checkpoint; a crash loses only the last
+     * few seconds of progress.
+     */
+    progress_dirty = true;
+    return true;
 }
 
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
@@ -1096,6 +1213,8 @@ bool crazypod_book_probe(int index)
         return false;
     if(book->details_loaded)
         return true;
+    if(book->probe_failed)
+        return false;
     if(book->format != CRAZYPOD_BOOK_EPUB) {
         book->details_loaded = true;
         return true;
@@ -1105,12 +1224,29 @@ bool crazypod_book_probe(int index)
            book->path, book->size, book->mtime,
            title, sizeof(title),
            book->author, sizeof(book->author),
-           book->cover_path, sizeof(book->cover_path)))
+           book->cover_path, sizeof(book->cover_path))) {
+        /*
+         * Probing runs from list rendering; a damaged book
+         * must not re-parse its package on every frame.
+         * A rescan (new book objects) retries it.
+         */
+        book->probe_failed = true;
         return false;
+    }
     if(title[0] != '\0')
         snprintf(book->title, sizeof(book->title), "%s", title);
     book->details_loaded = true;
     return true;
+}
+
+bool crazypod_book_is_prepared(int index)
+{
+    const struct crazypod_book *book = crazypod_book_get(index);
+
+    return book != NULL &&
+        (book->format != CRAZYPOD_BOOK_EPUB ||
+         (active_epub_index == index &&
+          book->content_size > 0 && book->details_loaded));
 }
 
 bool crazypod_book_prepare(int index)
@@ -1206,6 +1342,7 @@ bool crazypod_book_delete(int index)
         return false;
     snprintf(path, sizeof(path), "%s", books[index].path);
     hash = path_hash(path);
+    close_page_fd();
     if(crazypod_epub_directory_is_book(path)) {
         if(!crazypod_epub_remove_directory_book(path))
             return false;

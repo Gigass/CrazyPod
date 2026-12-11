@@ -107,6 +107,16 @@ static void render_loading(
     workflow_host.status_foreground();
     lv_refr_now(NULL);
     workflow_host.present();
+    /*
+     * Present again: if a synchronized animation band owned
+     * the panel, the full loading frame was deferred behind
+     * it and the first present only pushed that band (a
+     * small parchment strip) and promoted the deferred
+     * frame. Without this second present, the synchronous
+     * book preparation that follows froze the screen on
+     * that strip -- "a little yellow, then stuck".
+     */
+    workflow_host.present();
 }
 
 static void update_progress(
@@ -132,6 +142,7 @@ static void update_progress(
     snprintf(value, sizeof(value), CP_FMT("%d%%"), percent);
     CP_LV_LABEL_SET_TEXT(percent_label, value);
     lv_refr_now(NULL);
+    workflow_host.present();
     workflow_host.present();
 }
 
@@ -187,6 +198,30 @@ void crazypod_books_workflow_apply_font_size(int value)
     workflow_host.render_route(false);
 }
 
+bool crazypod_books_workflow_prepare_book(int index)
+{
+    const struct crazypod_book *book = crazypod_book_get(index);
+    bool ready;
+
+    if(book == NULL)
+        return false;
+    if(book->format != CRAZYPOD_BOOK_EPUB ||
+       crazypod_book_is_prepared(index))
+        return crazypod_book_prepare(index);
+    /* Chapter browsing needs the extracted chapter table;
+     * prepare it behind the loading page instead of inside
+     * list rendering, where it froze the previous frame. */
+    render_loading(
+        book, CP_TR("Preparing Book"),
+        CP_TR("First open creates a local reading cache"));
+    ready = crazypod_book_prepare_with_progress(
+        index, update_progress, NULL);
+    update_progress(
+        100, ready ? CP_TR("Book ready")
+                   : CP_TR("Could not prepare book"), NULL);
+    return ready;
+}
+
 void crazypod_books_workflow_begin_reader(
     int index, uint32_t offset)
 {
@@ -198,9 +233,18 @@ void crazypod_books_workflow_begin_reader(
     book = crazypod_book_get(index);
     if(book == NULL)
         return;
+    /*
+     * Show the loading page for every EPUB that is not
+     * already prepared in memory, not only when
+     * content_size is 0. A catalog content_size says the
+     * book was extracted once; it does not prove the cache
+     * still matches (fingerprint/mtime/USB), and a cache
+     * miss here used to extract synchronously with no
+     * progress screen at all, freezing on a half-drawn frame.
+     */
     show_progress =
         book->format == CRAZYPOD_BOOK_EPUB &&
-        book->content_size == 0;
+        !crazypod_book_is_prepared(index);
     if(show_progress)
         render_loading(
             book, CP_TR("Preparing Book"),

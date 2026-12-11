@@ -48,6 +48,7 @@ struct crazypod_epub_cache_paths {
 
 uint32_t crazypod_epub_cache_path_hash(const char *path);
 void crazypod_epub_cache_ensure_directory(void);
+void crazypod_epub_cache_reset_directory(void);
 void crazypod_epub_cache_paths(
     const char *source_path, struct crazypod_epub_cache_paths *paths);
 bool crazypod_epub_cache_load_book(

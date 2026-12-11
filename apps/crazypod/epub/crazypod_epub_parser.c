@@ -240,12 +240,26 @@ bool crazypod_epub_extract_attribute(
     size_t name_length = strlen(name);
 
     while(cursor < end) {
-        const char *match = strstr(cursor, name);
+        const char *match = NULL;
+        const char *scan;
         const char *value;
         char quote;
         size_t length;
 
-        if(match == NULL || match >= end)
+        /*
+         * Search only inside this tag. An unbounded strstr
+         * scanned the rest of a ~76 KB package file for
+         * every attribute a manifest item did not have
+         * (e.g. properties), which made parsing a
+         * complete-series OPF quadratic on device.
+         */
+        for(scan = cursor; scan + name_length <= end; ++scan) {
+            if(memcmp(scan, name, name_length) == 0) {
+                match = scan;
+                break;
+            }
+        }
+        if(match == NULL)
             return false;
         if(match > start &&
            ((match[-1] >= 'A' && match[-1] <= 'Z') ||

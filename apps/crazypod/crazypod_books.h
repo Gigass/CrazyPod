@@ -28,6 +28,7 @@ struct crazypod_book {
     uint32_t bookmark;
     bool favorite;
     bool details_loaded;
+    bool probe_failed;
 };
 
 typedef void (*crazypod_book_progress_callback)(
@@ -49,9 +50,12 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                              char *text, size_t size,
                              uint32_t *next_offset);
 bool crazypod_book_set_progress(int index, uint32_t offset);
+bool crazypod_books_progress_dirty(void);
+bool crazypod_books_flush_progress(void);
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset);
 bool crazypod_book_toggle_favorite(int index);
 bool crazypod_book_probe(int index);
+bool crazypod_book_is_prepared(int index);
 bool crazypod_book_prepare(int index);
 bool crazypod_book_prepare_with_progress(
     int index, crazypod_book_progress_callback callback, void *context);

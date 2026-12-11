@@ -26,11 +26,12 @@ static bool write_exact(int fd, const void *buffer, size_t size)
 struct html_text_writer {
     int fd;
     size_t used;
+    size_t written;
     bool has_text;
     bool pending_space;
     bool failed;
     int pending_breaks;
-    char buffer[1024];
+    char buffer[8192];
 };
 
 static bool writer_flush(struct html_text_writer *writer)
@@ -42,6 +43,7 @@ static bool writer_flush(struct html_text_writer *writer)
         writer->failed = true;
         return false;
     }
+    writer->written += writer->used;
     writer->used = 0;
     return true;
 }
@@ -49,6 +51,14 @@ static bool writer_flush(struct html_text_writer *writer)
 static bool writer_raw(struct html_text_writer *writer,
                        const char *text, size_t size)
 {
+    if(writer->used == 0 && size >= sizeof(writer->buffer)) {
+        if(!write_exact(writer->fd, text, size)) {
+            writer->failed = true;
+            return false;
+        }
+        writer->written += size;
+        return true;
+    }
     while(size > 0) {
         size_t available = sizeof(writer->buffer) - writer->used;
         size_t count = size < available ? size : available;
@@ -247,8 +257,16 @@ static bool ascii_prefix_ignore_case(const char *text, const char *prefix)
 const char *crazypod_epub_html_find_ascii(const char *text,
                                           const char *needle)
 {
+    char first = needle[0];
+    char alternate = first;
+
+    if(first >= 'a' && first <= 'z')
+        alternate = (char)(first - 'a' + 'A');
+    else if(first >= 'A' && first <= 'Z')
+        alternate = (char)(first - 'A' + 'a');
     for(; *text != '\0'; ++text) {
-        if(ascii_prefix_ignore_case(text, needle))
+        if((*text == first || *text == alternate) &&
+           ascii_prefix_ignore_case(text, needle))
             return text;
     }
     return NULL;
@@ -275,9 +293,12 @@ bool crazypod_epub_html_copy_markup_text(char *output, size_t size,
             continue;
         }
         if(*start == '&') {
-            const char *semicolon = strchr(start, ';');
-            if(semicolon != NULL && semicolon < end &&
-               semicolon - start < 16) {
+            const char *semicolon = start + 1;
+
+            while(semicolon < end && semicolon - start < 16 &&
+                  *semicolon != ';')
+                ++semicolon;
+            if(semicolon < end && *semicolon == ';') {
                 char entity[16];
                 char decoded[4];
                 int decoded_size;
@@ -317,14 +338,17 @@ bool crazypod_epub_html_copy_markup_text(char *output, size_t size,
     return used > 0;
 }
 
-bool crazypod_epub_html_append_text(const char *path, int output_fd)
+bool crazypod_epub_html_append_text(
+    const char *path, int output_fd, bool separator_before,
+    uint32_t *written)
 {
-    char input[1024];
+    /* Static: an 8 KB read buffer plus the writer's 8 KB
+     * output buffer would strain the UI thread stack, and
+     * extraction is single-threaded. */
+    static char input[8192];
+    static struct html_text_writer writer;
     char tag[24];
     char entity[16];
-    struct html_text_writer writer = {
-        .fd = output_fd,
-    };
     int tag_length = 0;
     int entity_length = 0;
     int ignore_depth = 0;
@@ -334,12 +358,25 @@ bool crazypod_epub_html_append_text(const char *path, int output_fd)
     int fd = open(path, O_RDONLY);
     ssize_t count;
 
+    if(written != NULL)
+        *written = 0;
     if(fd < 0)
         return false;
+    memset(&writer, 0, sizeof(writer));
+    writer.fd = output_fd;
+    if(separator_before) {
+        /* Emit the chapter separator through the writer
+         * buffer instead of a separate 2-byte write to the
+         * disk for every chapter. */
+        writer.has_text = true;
+        writer.pending_breaks = 2;
+    }
     while((count = read(fd, input, sizeof(input))) > 0) {
-        ssize_t i;
-        for(i = 0; i < count; ++i) {
+        ssize_t i = 0;
+
+        while(i < count) {
             char value = input[i];
+
             if(in_tag) {
                 if(value == '>') {
                     tag[tag_length] = '\0';
@@ -368,29 +405,40 @@ bool crazypod_epub_html_append_text(const char *path, int output_fd)
                     else
                         tag[tag_length++] = value;
                 }
+                ++i;
                 continue;
             }
             if(value == '<') {
                 in_tag = true;
                 tag_length = 0;
                 tag_name_done = false;
+                ++i;
                 continue;
             }
-            if(ignore_depth > 0)
+            if(ignore_depth > 0) {
+                /* Skip ignored text up to the next tag. */
+                while(i < count && input[i] != '<')
+                    ++i;
                 continue;
+            }
             if(in_entity) {
                 if(value == ';') {
                     char decoded[4];
                     int decoded_size;
+
                     entity[entity_length] = '\0';
                     decoded_size =
-                        crazypod_epub_html_decode_entity(entity, decoded);
+                        crazypod_epub_html_decode_entity(
+                            entity, decoded);
                     if(decoded_size == 1 && decoded[0] == ' ')
                         writer_space(&writer);
                     else if(!writer_text(
                                 &writer, decoded,
                                 (size_t)decoded_size)) {
                         close(fd);
+                        if(written != NULL)
+                            *written =
+                                (uint32_t)writer.written;
                         return false;
                     }
                     in_entity = false;
@@ -398,26 +446,75 @@ bool crazypod_epub_html_append_text(const char *path, int output_fd)
                 }
                 else if(entity_length < (int)sizeof(entity) - 1)
                     entity[entity_length++] = value;
+                ++i;
                 continue;
             }
             if(value == '&') {
                 in_entity = true;
                 entity_length = 0;
+                ++i;
                 continue;
             }
             if(value == '\r' || value == '\n' ||
                value == '\t' || value == ' ') {
+                /* Collapse a whitespace run in one step;
+                 * writer_space is idempotent within it. */
                 writer_space(&writer);
+                while(i < count &&
+                      (input[i] == '\r' || input[i] == '\n' ||
+                       input[i] == '\t' || input[i] == ' '))
+                    ++i;
                 continue;
             }
-            if(!writer_text(&writer, &value, 1)) {
-                close(fd);
-                return false;
+            /*
+             * Plain text run: hand the whole run to the
+             * writer at once instead of one call per byte.
+             * A 301-chapter book is ~16 MB of text; the
+             * per-byte call chain dominated first-open time
+             * on the iPod's ARM CPU.
+             */
+            {
+                ssize_t start = i;
+
+                while(i < count) {
+                    char next = input[i];
+
+                    if(next == '<' || next == '&' ||
+                       next == '\r' || next == '\n' ||
+                       next == '\t' || next == ' ')
+                        break;
+                    ++i;
+                }
+                if(!writer_text(&writer, input + start,
+                                (size_t)(i - start))) {
+                    close(fd);
+                    if(written != NULL)
+                        *written = (uint32_t)writer.written;
+                    return false;
+                }
             }
         }
     }
     close(fd);
-    return count == 0 && writer_flush(&writer);
+    if(count == 0 && separator_before &&
+       writer.written == 0 && writer.used == 0) {
+        /* Empty chapter: the separator still belongs in
+         * the output, as the separate write did before. */
+        int breaks = writer.pending_breaks;
+
+        writer.pending_breaks = 0;
+        while(breaks-- > 0 &&
+              writer_raw(&writer, "\n", 1))
+            ;
+    }
+    if(count != 0 || !writer_flush(&writer)) {
+        if(written != NULL)
+            *written = (uint32_t)writer.written;
+        return false;
+    }
+    if(written != NULL)
+        *written = (uint32_t)writer.written;
+    return true;
 }
 
 #endif

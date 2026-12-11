@@ -112,8 +112,13 @@ static bool save_record(
        (int)sizeof(temporary))
         return false;
     fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if(fd < 0)
-        return false;
+    if(fd < 0) {
+        crazypod_epub_cache_reset_directory();
+        crazypod_epub_cache_ensure_directory();
+        fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if(fd < 0)
+            return false;
+    }
     success = write_exact(fd, record, record_size) && fsync(fd) >= 0;
     close(fd);
     if(!success || rename(temporary, path) < 0) {
@@ -128,10 +133,25 @@ uint32_t crazypod_epub_cache_path_hash(const char *path)
     return hash_bytes(2166136261u, path, strlen(path));
 }
 
+static bool cache_directory_ready;
+
 void crazypod_epub_cache_ensure_directory(void)
 {
+    /* Two mkdir calls on the FAT disk for every probe and
+     * prepare added up while scrolling the library; the
+     * directory only needs creating once per boot. */
+    if(cache_directory_ready)
+        return;
     mkdir(EPUB_CACHE_PARENT);
     mkdir(EPUB_CACHE_DIRECTORY);
+    cache_directory_ready = true;
+}
+
+void crazypod_epub_cache_reset_directory(void)
+{
+    /* USB or a failed save may have removed the directory
+     * underneath us; create it again on next use. */
+    cache_directory_ready = false;
 }
 
 void crazypod_epub_cache_paths(
