@@ -11,10 +11,15 @@
 #include "../presentation/crazypod_ui_menu_layout.h"
 #include "crazypod_menu_rows.h"
 
-#define VISIBLE_ROWS 6
-#define SCROLL_Y 66
-#define SCROLL_HEIGHT 164
+#define VISIBLE_ROWS_DARK 6
+#define VISIBLE_ROWS_LIGHT 5
+#define SCROLL_Y_DARK 66
+#define SCROLL_Y_LIGHT 64
+#define SCROLL_HEIGHT_DARK 164
+#define SCROLL_HEIGHT_LIGHT 168
 #define COLOR_PANEL 0x1B1B22
+#define COLOR_LIGHT_PANEL 0xFFFFFF
+#define COLOR_LIGHT_SELECTED 0xE4E4E8
 
 static uint32_t highlight_color(int color)
 {
@@ -25,17 +30,26 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
 {
     int count = crazypod_route_query_item_count(
         state, crazypod_music_search_query());
+    /* Same rule as the route renderer: music stays dark,
+     * every other app list is the wide light layout. The
+     * incremental refresh must use the same visible-row
+     * count as the full render or the selection window
+     * drifts away from the rows on screen. */
+    bool light =
+        (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING;
+    int visible_rows =
+        light ? VISIBLE_ROWS_LIGHT : VISIBLE_ROWS_DARK;
     int start;
     int row;
 
     if(!crazypod_menu_list_matches(state->route) || count <= 0)
         return;
     start = crazypod_ui_menu_window_start(
-        count, state->selected, VISIBLE_ROWS);
+        count, state->selected, visible_rows);
 
-    for(row = 0; row < VISIBLE_ROWS; ++row) {
+    for(row = 0; row < VISIBLE_ROWS_DARK; ++row) {
         int index = start + row;
-        bool visible = index < count;
+        bool visible = row < visible_rows && index < count;
         bool selected = visible && index == state->selected;
         enum crazypod_menu_icon icon = visible
             ? crazypod_route_query_item_icon(state, index)
@@ -52,24 +66,32 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
                 state, index, crazypod_music_search_query(),
                 crazypod_organizer_feature_stopwatch_running(),
                 crazypod_organizer_feature_workout_running()) : "",
-            selected,
+            visible ? crazypod_route_query_item_detail(
+                state, index) : "",
+            selected, light,
             selected ? 255 :
                 state->route == MUSIC_ROUTE_SEARCH ? 150 : 195,
-            COLOR_PANEL,
-            highlight_color(crazypod_appearance_get()->primary_color),
-            highlight_color(crazypod_appearance_get()->secondary_color),
-            crazypod_appearance_get()->highlight_style != 0,
+            light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+            light ? COLOR_LIGHT_SELECTED :
+                highlight_color(
+                    crazypod_appearance_get()->primary_color),
+            light ? COLOR_LIGHT_SELECTED :
+                highlight_color(
+                    crazypod_appearance_get()->secondary_color),
+            !light &&
+                crazypod_appearance_get()->highlight_style != 0,
             icon, selected ? 255 : 170,
             marker_text, selected ? 205 : 90);
     }
-    if(count > 1) {
-        int thumb_height = SCROLL_HEIGHT * VISIBLE_ROWS / count;
+    if(count > visible_rows) {
+        int thumb_height;
         int thumb_y;
 
-        if(thumb_height < 12)
-            thumb_height = 12;
-        thumb_y = SCROLL_Y + (SCROLL_HEIGHT - thumb_height) *
-            state->selected / (count - 1);
+        crazypod_ui_menu_scroll_thumb(
+            count, state->selected, visible_rows,
+            light ? SCROLL_Y_LIGHT : SCROLL_Y_DARK,
+            light ? SCROLL_HEIGHT_LIGHT : SCROLL_HEIGHT_DARK,
+            12, &thumb_y, &thumb_height);
         crazypod_menu_list_refresh_scroll(thumb_y, thumb_height);
     }
 }

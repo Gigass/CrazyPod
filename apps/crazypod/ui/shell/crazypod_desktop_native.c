@@ -189,6 +189,14 @@ void crazypod_desktop_native_preserve_modal_underlay(void)
         modal_underlay_descriptor.header.magic == LV_IMAGE_HEADER_MAGIC;
 }
 
+void crazypod_desktop_native_discard_modal_underlay(void)
+{
+    /* Light pages use a plain white page instead of the
+     * screenshot underlay; drop any preserved frame so a
+     * later dark modal cannot reuse a stale one. */
+    preserve_modal_underlay = false;
+}
+
 void crazypod_desktop_native_capture_flush(const lv_area_t *area)
 {
     fb_data *framebuffer;

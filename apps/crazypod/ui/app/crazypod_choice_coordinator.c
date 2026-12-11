@@ -427,6 +427,7 @@ static lv_obj_t *create_underlay(
         lv_obj_t *underlay;
 
         lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+        crazypod_desktop_native_discard_modal_underlay();
         underlay = crazypod_ui_widget_box(
             layer, 0, 0, LCD_WIDTH, LCD_HEIGHT, 0, 0xF4F4F6, 255);
         crazypod_ui_widget_light_layer_push(underlay);

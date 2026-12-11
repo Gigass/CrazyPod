@@ -13,6 +13,7 @@
 #include "../../platform/crazypod_platform_display.h"
 #include "crazypod_glass_panel.h"
 #include "crazypod_overlay_glass.h"
+#include "crazypod_ui_widgets.h"
 
 #define POPUP_MAX_WIDTH (LCD_WIDTH - 24)
 #define POPUP_MAX_HEIGHT (LCD_HEIGHT - 16)
@@ -76,9 +77,31 @@ static void prepare_panel_descriptor(
         &descriptor, render_pixels, width, height);
 }
 
+static lv_obj_t *light_panel(
+    lv_obj_t *parent, int x, int y, int width, int height)
+{
+    /* Light pages get a plain white page, never a glass
+     * panel sampled from the framebuffer: the screenshot
+     * backdrop is what left stale floating windows behind
+     * when the page underneath scrolled. */
+    lv_obj_t *panel = crazypod_ui_widget_box(
+        parent, x, y, width, height,
+        width >= LCD_WIDTH ? 0 : 14, 0xFFFFFF, LV_OPA_COVER);
+
+    if(width < LCD_WIDTH) {
+        lv_obj_set_style_border_width(panel, 1, 0);
+        lv_obj_set_style_border_color(
+            panel, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(panel, 14, 0);
+    }
+    return panel;
+}
+
 lv_obj_t *crazypod_overlay_glass_panel(
     lv_obj_t *parent, int x, int y, int width, int height)
 {
+    if(crazypod_ui_widget_light_mode())
+        return light_panel(parent, x, y, width, height);
     prepare_panel_descriptor(x, y, width, height, TINT_OPA);
     return crazypod_glass_panel_create(
         parent, x, y, width, height,
@@ -89,6 +112,8 @@ lv_obj_t *crazypod_overlay_glass_panel(
 lv_obj_t *crazypod_overlay_glass_headphone_panel(
     lv_obj_t *parent, int x, int y, int width, int height)
 {
+    if(crazypod_ui_widget_light_mode())
+        return light_panel(parent, x, y, width, height);
     prepare_panel_descriptor(
         x, y, width, height, HEADPHONE_TINT_OPA);
     return crazypod_glass_panel_create(

@@ -32,9 +32,12 @@
 #include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
+#include "../navigation/crazypod_render_scheduler.h"
 #include "../navigation/crazypod_route_query.h"
 #include "../shell/crazypod_desktop.h"
+#include "../presentation/crazypod_alpha_jump_hud.h"
 #include "../shell/crazypod_headphone_popup.h"
+#include "../shell/crazypod_home_actions.h"
 #include "../shell/crazypod_lock_screen.h"
 #include "../shell/crazypod_notification.h"
 #include "../shell/crazypod_shell.h"
@@ -1300,6 +1303,60 @@ bool crazypod_simulator_snapshot_prepare(
         host->begin_note_composer(0, false);
         host->push_route(NOTES_ROUTE_EXIT_ACTIONS, -1);
         host->activate_selected();
+    }
+    else if(strcmp(screen, "settings-menu") == 0)
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+    else if(sscanf(screen, "settings-menu-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+    }
+    else if(sscanf(screen, "settings-display-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_DISPLAY);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+    }
+    else if(sscanf(screen, "books-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+    }
+    else if(strcmp(screen, "settings-power-prompt") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        host->show_power_prompt();
+    }
+    else if(strcmp(screen, "settings-headphone") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_state_set_headphone_popup_style(
+            CRAZYPOD_HEADPHONE_POPUP_AIRPODS);
+        crazypod_headphone_popup_simulator_show();
+    }
+    else if(strcmp(screen, "settings-home-actions") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_home_actions_show();
+    }
+    else if(strcmp(screen, "settings-notification") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_notification_show_for(
+            CRAZYPOD_NOTIFICATION_SUCCESS,
+            CP_TR("Saved to Photos"), 5000);
+    }
+    else if(strcmp(screen, "settings-alpha-hud") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_alpha_jump_hud_show(
+            'S', current_tick, 10 * HZ);
     }
     else if(strcmp(screen, "books") == 0)
         host->open_app(CRAZYPOD_APP_BOOKS);

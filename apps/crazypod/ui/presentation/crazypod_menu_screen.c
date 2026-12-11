@@ -166,7 +166,7 @@ void crazypod_menu_screen_render(
         lv_obj_t *marker;
         const char *title;
         int text_x = 12;
-        int text_width = 120;
+        int text_width = wide ? 260 : 120;
 
         if(index >= count)
             break;
@@ -187,6 +187,7 @@ void crazypod_menu_screen_render(
             lv_obj_set_style_border_width(row_box, 0, 0);
             if(!selected)
                 lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
+            crazypod_menu_list_bind_bar(row, row_bar);
         }
         if(selected && !context->light_theme) {
             lv_obj_t *accent = make_box(
@@ -250,22 +251,20 @@ void crazypod_menu_screen_render(
         }
         crazypod_marquee_configure(label, selected);
 
-        if(wide && context->item_detail != NULL) {
-            const char *detail =
-                context->item_detail(state, index);
+        if(wide) {
+            const char *detail = context->item_detail != NULL
+                ? context->item_detail(state, index) : NULL;
+            lv_obj_t *sub = make_label(
+                row_box, detail != NULL ? detail : "",
+                context->detail_font != NULL
+                    ? context->detail_font
+                    : context->row_font,
+                context->text_color, selected ? 170 : 120);
 
-            if(detail != NULL && detail[0] != '\0') {
-                lv_obj_t *sub = make_label(
-                    row_box, detail,
-                    context->detail_font != NULL
-                        ? context->detail_font
-                        : context->row_font,
-                    context->text_color, selected ? 170 : 120);
-
-                lv_obj_set_width(sub, text_width);
-                lv_obj_set_pos(sub, text_x, 20);
-                lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
-            }
+            lv_obj_set_width(sub, text_width);
+            lv_obj_set_pos(sub, text_x, 20);
+            lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+            crazypod_menu_list_bind_detail(row, sub);
         }
         marker = make_label(row_box,
                             context->item_is_current(state, index)

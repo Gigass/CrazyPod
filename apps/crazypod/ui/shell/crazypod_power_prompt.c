@@ -21,6 +21,8 @@
 
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_PANEL 0x1B1B22
+#define COLOR_INK 0x141418
+#define COLOR_LIGHT_SELECTED 0xE4E4E8
 #define POWER_HOLD_FEEDBACK_DELAY_MS 200
 
 struct power_prompt_state {
@@ -32,6 +34,7 @@ struct power_prompt_state {
     lv_obj_t *markers[2];
     struct crazypod_hold_feedback hold_feedback;
     int selected;
+    bool light;
     bool play_holding;
     bool hold_teardown_pending;
     bool teardown_pending;
@@ -120,16 +123,22 @@ static void refresh_prompt(void)
 
         lv_obj_set_style_bg_color(
             prompt.rows[index],
-            lv_color_hex(selected ? COLOR_WHITE : COLOR_PANEL), 0);
+            lv_color_hex(prompt.light
+                ? COLOR_LIGHT_SELECTED
+                : (selected ? COLOR_WHITE : COLOR_PANEL)), 0);
         lv_obj_set_style_bg_opa(
             prompt.rows[index],
-            selected ? 34 : LV_OPA_TRANSP, 0);
+            selected ? (prompt.light ? LV_OPA_COVER : 34)
+                     : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
             prompt.rows[index], selected ? 1 : 0, 0);
         lv_obj_set_style_border_color(
-            prompt.rows[index], lv_color_hex(COLOR_WHITE), 0);
+            prompt.rows[index],
+            lv_color_hex(prompt.light ? COLOR_INK : COLOR_WHITE),
+            0);
         lv_obj_set_style_border_opa(
-            prompt.rows[index], selected ? 72 : 0, 0);
+            prompt.rows[index],
+            selected ? (prompt.light ? 140 : 72) : 0, 0);
         CP_LV_LABEL_SET_TEXT(
             prompt.markers[index],
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
@@ -201,6 +210,7 @@ void crazypod_power_prompt_show(void)
     int option_width;
     int maximum_label_width;
     int index;
+    uint32_t ink;
 
     clear_hold_feedback();
     if(prompt.parent == NULL || crazypod_power_prompt_visible() ||
@@ -209,13 +219,18 @@ void crazypod_power_prompt_show(void)
     if(prompt.callbacks.before_show != NULL)
         prompt.callbacks.before_show();
     prompt.selected = 0;
+    prompt.light = crazypod_ui_widget_light_mode();
+    ink = prompt.light ? COLOR_INK : COLOR_WHITE;
     prompt.root = make_box(
         prompt.parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
     lv_obj_remove_flag(prompt.root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(prompt.root);
-    (void)crazypod_desktop_native_create_modal_underlay(
-        prompt.root);
+    if(prompt.light)
+        crazypod_desktop_native_discard_modal_underlay();
+    else
+        (void)crazypod_desktop_native_create_modal_underlay(
+            prompt.root);
     content_width = crazypod_popup_text_width(
         CP_TR("Choose Action"), &lv_font_montserrat_12) +
         2 * option_inset;
@@ -255,6 +270,21 @@ void crazypod_power_prompt_show(void)
         crazypod_popup_clamp_width(
             content_width, 0, 236, LCD_WIDTH - 32),
         options_y + option_height + 11);
+    if(prompt.light) {
+        /* Full light page under the status bar, with the
+         * dialog content centered in it. */
+        int offset = (LCD_HEIGHT - 32 - geometry.height) / 2;
+
+        if(offset < 0)
+            offset = 0;
+        title_y += offset;
+        detail_y += offset;
+        options_y += offset;
+        geometry.x = 0;
+        geometry.y = 32;
+        geometry.width = LCD_WIDTH;
+        geometry.height = LCD_HEIGHT - 32;
+    }
     prompt.panel = prompt.callbacks.create_panel(
         prompt.root, geometry.x, geometry.y,
         geometry.width, geometry.height);
@@ -267,13 +297,13 @@ void crazypod_power_prompt_show(void)
         maximum_label_width = 1;
     title = make_label(
         prompt.panel, CP_TR("POWER"), &lv_font_montserrat_10,
-        COLOR_WHITE, 110);
+        ink, 110);
     lv_obj_set_width(title, geometry.width - 2 * option_inset);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, option_inset, title_y);
     detail = make_label(
         prompt.panel, CP_TR("Choose Action"), &lv_font_montserrat_12,
-        COLOR_WHITE, 235);
+        ink, 235);
     lv_obj_set_width(detail, geometry.width - 2 * option_inset);
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(detail, option_inset, detail_y);
@@ -296,10 +326,10 @@ void crazypod_power_prompt_show(void)
         prompt.rows[index] = make_box(
             prompt.panel, x, options_y,
             option_width, option_height, 9,
-            COLOR_WHITE, LV_OPA_TRANSP);
+            ink, LV_OPA_TRANSP);
         symbol = make_label(
             prompt.rows[index], symbols[index],
-            &lv_font_montserrat_12, COLOR_WHITE, 220);
+            &lv_font_montserrat_12, ink, 220);
         lv_obj_set_width(symbol, symbol_column_width);
         lv_obj_set_style_text_align(
             symbol, LV_TEXT_ALIGN_CENTER, 0);
@@ -307,7 +337,7 @@ void crazypod_power_prompt_show(void)
             symbol, group_x, CRAZYPOD_UI_ROW_LABEL_MARKER);
         label = make_label(
             prompt.rows[index], titles[index],
-            &lv_font_montserrat_10, COLOR_WHITE, 235);
+            &lv_font_montserrat_10, ink, 235);
         lv_obj_set_width(label, label_width);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);
@@ -317,7 +347,7 @@ void crazypod_power_prompt_show(void)
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
         prompt.markers[index] = make_label(
             prompt.rows[index], LV_SYMBOL_BULLET,
-            &lv_font_montserrat_8, COLOR_WHITE, 90);
+            &lv_font_montserrat_8, ink, 90);
         lv_obj_set_width(prompt.markers[index], marker_width);
         lv_obj_set_style_text_align(
             prompt.markers[index], LV_TEXT_ALIGN_CENTER, 0);

@@ -10,6 +10,7 @@
 #include "crazypod_notification.h"
 
 #define COLOR_WHITE 0xFFFFFF
+#define COLOR_INK 0x141418
 #define COLOR_INFO 0x58C7FA
 #define COLOR_SUCCESS 0x32D583
 #define COLOR_ERROR 0xFF5A67
@@ -89,6 +90,22 @@ void crazypod_notification_show_for(
         duration_ms = EXIT_DURATION_MS + 100;
     crazypod_notification_dismiss();
     accent = notification_color(kind);
+    if(crazypod_ui_widget_light_mode()) {
+        notification = crazypod_ui_widget_box(
+            lv_layer_top(), NOTIFICATION_X, NOTIFICATION_Y,
+            NOTIFICATION_WIDTH, NOTIFICATION_HEIGHT,
+            NOTIFICATION_RADIUS, COLOR_WHITE, LV_OPA_COVER);
+        lv_obj_set_style_border_width(notification, 1, 0);
+        lv_obj_set_style_border_color(
+            notification, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(notification, 16, 0);
+        lv_obj_set_style_shadow_width(notification, 12, 0);
+        lv_obj_set_style_shadow_offset_y(notification, 4, 0);
+        lv_obj_set_style_shadow_color(
+            notification, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_shadow_opa(notification, 36, 0);
+    }
+    else
     notification = crazypod_glass_slot_panel(
         CRAZYPOD_GLASS_SLOT_INFO_TOAST,
         crazypod_glass_slot_prepare_frame(
@@ -115,7 +132,8 @@ void crazypod_notification_show_for(
 
     label = crazypod_ui_widget_label(
         notification, message, &lv_font_montserrat_10,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_ui_widget_light_mode() ? COLOR_INK : COLOR_WHITE,
+        LV_OPA_COVER);
     font = lv_obj_get_style_text_font(label, 0);
     line_height = lv_font_get_line_height(font);
     lv_obj_set_pos(label, 46, (NOTIFICATION_HEIGHT - line_height) / 2);

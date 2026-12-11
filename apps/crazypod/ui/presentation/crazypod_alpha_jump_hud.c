@@ -8,6 +8,7 @@
 #include "crazypod_ui_widgets.h"
 
 #define COLOR_WHITE 0xFFFFFF
+#define COLOR_INK 0x141418
 #define HUD_BACKGROUND 0x080A10
 #define HUD_SIZE 78
 
@@ -43,19 +44,28 @@ static void create_hud(void)
         hud.parent, (320 - HUD_SIZE) / 2,
         (240 - HUD_SIZE) / 2,
         HUD_SIZE, HUD_SIZE, 18,
-        HUD_BACKGROUND, 232);
+        crazypod_ui_widget_light_mode()
+            ? COLOR_WHITE : HUD_BACKGROUND,
+        crazypod_ui_widget_light_mode() ? LV_OPA_COVER : 232);
     lv_obj_set_style_border_width(hud.root, 1, 0);
     lv_obj_set_style_border_color(
-        hud.root, lv_color_hex(COLOR_WHITE), 0);
-    lv_obj_set_style_border_opa(hud.root, 62, 0);
+        hud.root,
+        lv_color_hex(crazypod_ui_widget_light_mode()
+            ? 0x000000 : COLOR_WHITE), 0);
+    lv_obj_set_style_border_opa(
+        hud.root,
+        crazypod_ui_widget_light_mode() ? 16 : 62, 0);
     lv_obj_set_style_shadow_width(hud.root, 18, 0);
     lv_obj_set_style_shadow_color(
         hud.root, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(hud.root, 115, 0);
+    lv_obj_set_style_shadow_opa(
+        hud.root,
+        crazypod_ui_widget_light_mode() ? 36 : 115, 0);
     lv_obj_remove_flag(hud.root, LV_OBJ_FLAG_CLICKABLE);
     hud.label = crazypod_ui_widget_label(
         hud.root, "#", &lv_font_montserrat_48,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_ui_widget_light_mode() ? COLOR_INK : COLOR_WHITE,
+        LV_OPA_COVER);
     lv_obj_center(hud.label);
     lv_obj_remove_flag(hud.label, LV_OBJ_FLAG_CLICKABLE);
 }

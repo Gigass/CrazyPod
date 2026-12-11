@@ -17,10 +17,13 @@ void crazypod_menu_list_bind_row(int row, lv_obj_t *box,
                                  lv_obj_t *label, lv_obj_t *marker);
 void crazypod_menu_list_bind_icon(int row, lv_obj_t *circle,
                                   lv_obj_t *icon);
+void crazypod_menu_list_bind_bar(int row, lv_obj_t *bar);
+void crazypod_menu_list_bind_detail(int row, lv_obj_t *detail);
 void crazypod_menu_list_bind_scroll_thumb(lv_obj_t *thumb);
 
 void crazypod_menu_list_refresh_row(
-    int row, bool visible, const char *title, bool selected,
+    int row, bool visible, const char *title, const char *detail,
+    bool selected, bool light,
     lv_opa_t label_opa, uint32_t panel_color, uint32_t primary_color,
     uint32_t secondary_color, bool gradient,
     enum crazypod_menu_icon icon,
