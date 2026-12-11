@@ -796,6 +796,13 @@ void crazypod_ui_run(void)
     int simulator_snapshot_stage = 0;
 #endif
 
+    /* Platform init drops its boost before the UI thread
+     * starts, so icon/wallpaper loading, CRC work and LVGL
+     * page construction would otherwise run at the normal
+     * clock. set_cpu_boost() is guarded by cpu_is_boosted,
+     * so the later boost request stays a no-op and the
+     * counted cpu_boost() stays paired with one release. */
+    set_cpu_boost(true);
     lcd_set_viewport(NULL);
 #ifdef HAVE_SW_POWEROFF
     /* CrazyPod owns Play-hold poweroff instead of Rockbox's LCD path. */

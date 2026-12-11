@@ -41,7 +41,16 @@
 #define DEVICE_ENTRANCE_MS 360
 #define CONNECTION_MS 850
 #define CONNECTION_REVEAL_MS 320
-#define MOTION_END_MS \
+/* Last moving element per style. Over-ear settles when
+ * the reveal ends; AirPods keep the connection ripple
+ * (850 + 750); wired also runs the cable draw and a
+ * ripple shifted by the reveal, ending at 1920. Ending
+ * the timeline animation there stops per-frame surface
+ * invalidations for the rest of the hold. */
+#define OVER_EAR_MOTION_END_MS \
+    (CONNECTION_MS + CONNECTION_REVEAL_MS)
+#define AIRPODS_MOTION_END_MS (CONNECTION_MS + 750)
+#define WIRED_MOTION_END_MS \
     (CONNECTION_MS + CONNECTION_REVEAL_MS + 750)
 #define HOLD_END_MS 4000
 #define EXIT_MS 180
@@ -809,12 +818,23 @@ void crazypod_headphone_popup_dismiss(bool animated)
     lv_anim_start(&animation);
 }
 
+static int motion_end_ms(void)
+{
+    if(popup.style == CRAZYPOD_HEADPHONE_POPUP_OVER_EAR)
+        return OVER_EAR_MOTION_END_MS;
+    if(popup.style == CRAZYPOD_HEADPHONE_POPUP_AIRPODS)
+        return AIRPODS_MOTION_END_MS;
+    return WIRED_MOTION_END_MS;
+}
+
 static void timeline_completed(lv_anim_t *animation)
 {
     if(animation->var != popup.panel || popup.dismissing)
         return;
+    /* The hide timer absorbs the trimmed tail so the
+     * total on-screen hold stays HOLD_END_MS. */
     popup.hide_timer = lv_timer_create(
-        hide_timer_cb, HOLD_END_MS - MOTION_END_MS, NULL);
+        hide_timer_cb, HOLD_END_MS - motion_end_ms(), NULL);
     lv_timer_set_repeat_count(popup.hide_timer, 1);
 }
 
@@ -842,8 +862,8 @@ static void start_motion(void)
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, popup.panel);
     lv_anim_set_exec_cb(&animation, timeline_anim);
-    lv_anim_set_values(&animation, 0, MOTION_END_MS);
-    lv_anim_set_duration(&animation, MOTION_END_MS);
+    lv_anim_set_values(&animation, 0, motion_end_ms());
+    lv_anim_set_duration(&animation, motion_end_ms());
     lv_anim_set_path_cb(&animation, lv_anim_path_linear);
     lv_anim_set_completed_cb(&animation, timeline_completed);
     lv_anim_set_early_apply(&animation, true);

@@ -27,7 +27,9 @@ struct crazypod_now_playing_overlay_host {
         int width, int height, void *context);
     void (*notify)(const char *message, bool success);
     void (*teardown_complete)(void *context);
-    void (*render)(void *context);
+    /* Returns true when the route render actually ran,
+     * so dismiss can skip its intermediate refresh. */
+    bool (*render)(void *context);
     void *context;
 };
 

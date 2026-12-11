@@ -105,12 +105,14 @@ static lv_obj_t *now_overlay_underlay(
     return crazypod_desktop_native_create_modal_underlay(parent);
 }
 
-static void now_overlay_render(void *context)
+static bool now_overlay_render(void *context)
 {
     (void)context;
-    if(route_available() &&
-       current_route()->route == MUSIC_ROUTE_NOW_PLAYING)
-        host.render(false);
+    if(!route_available() ||
+       current_route()->route != MUSIC_ROUTE_NOW_PLAYING)
+        return false;
+    host.render(false);
+    return true;
 }
 
 static void now_overlay_teardown_complete(void *context)
