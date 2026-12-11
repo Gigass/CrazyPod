@@ -43,9 +43,10 @@ void crazypod_books_screen_render_reader(
             ? page_text : CP_TR("This book could not be decoded."),
         reader_font, ink_color,
         LV_OPA_COVER);
-    lv_obj_set_pos(label, 10, 36);
+    lv_obj_set_pos(label, 10, CRAZYPOD_READER_TEXT_Y);
     lv_obj_set_width(label, 300);
-    lv_obj_set_height(label, toolbar_visible ? 164 : 196);
+    lv_obj_set_height(label, toolbar_visible
+        ? CRAZYPOD_READER_TEXT_HEIGHT : 196);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     {
         static const int scales[] = { 224, 256, 256 };
@@ -58,14 +59,15 @@ void crazypod_books_screen_render_reader(
         lv_obj_set_style_transform_pivot_y(label, 0, 0);
         if(font_size == 0) {
             lv_obj_set_width(label, 343);
-            lv_obj_set_height(label, toolbar_visible ? 187 : 224);
+            lv_obj_set_height(label, toolbar_visible
+                ? CRAZYPOD_READER_SMALL_TEXT_HEIGHT : 224);
         }
     }
 
     if(!toolbar_visible)
         return;
     toolbar = crazypod_ui_widget_box(
-        page, 0, 206, 320, 34, 0,
+        page, 0, CRAZYPOD_READER_TOOLBAR_Y, 320, 34, 0,
         theme == 3 ? 0xFFFFFF : 0x000000,
         theme == 3 ? 24 : 15);
     label = crazypod_ui_widget_label(toolbar, LV_SYMBOL_LEFT,

@@ -1043,8 +1043,12 @@ bool crazypod_book_read_page(int index, uint32_t offset,
 
     if(text == NULL || size == 0 || book == NULL)
         return false;
-    max_lines = crazypod_books_font_size() == 0 ? 13 :
-                crazypod_books_font_size() == 2 ? 10 : 11;
+    /* Whole lines that fit in CRAZYPOD_READER_TEXT_HEIGHT
+     * above the visible toolbar: small 194/17, default
+     * 170/17, large 170/20 (label height / font line
+     * height). Lines beyond this go to the next page. */
+    max_lines = crazypod_books_font_size() == 0 ? 11 :
+                crazypod_books_font_size() == 2 ? 8 : 10;
     max_line_units = crazypod_books_font_size() == 0 ? 46 :
                      crazypod_books_font_size() == 2 ? 37 : 41;
     source_path = book->path;

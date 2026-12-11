@@ -9,6 +9,18 @@
 
 #define CRAZYPOD_BOOKMARK_NONE UINT32_MAX
 
+/* Reader page geometry, shared by pagination and rendering.
+ * Pagination must fit above the toolbar even while it is
+ * visible, so a whole line that does not fit moves to the
+ * next page instead of being clipped under the toolbar. */
+#define CRAZYPOD_READER_TEXT_Y 36
+#define CRAZYPOD_READER_TOOLBAR_Y 206
+#define CRAZYPOD_READER_TEXT_HEIGHT \
+    (CRAZYPOD_READER_TOOLBAR_Y - CRAZYPOD_READER_TEXT_Y)
+/* Small font renders at 224/256 scale, so its unscaled label
+ * height grows by the inverse to cover the same area. */
+#define CRAZYPOD_READER_SMALL_TEXT_HEIGHT 194
+
 enum crazypod_book_format {
     CRAZYPOD_BOOK_TXT,
     CRAZYPOD_BOOK_MARKDOWN,
