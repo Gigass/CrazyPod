@@ -1,0 +1,209 @@
+#!/bin/sh
+set -eu
+
+repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+test_root=$(mktemp -d)
+trap 'rm -rf "$test_root"' EXIT HUP INT TERM
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/crazypod_collation.c" \
+    "$repo_root/apps/crazypod/ui/features/organizer/crazypod_calendar_model.c" \
+    "$repo_root/apps/crazypod/ui/presentation/crazypod_ui_menu_layout.c" \
+    "$repo_root/apps/crazypod/ui/presentation/crazypod_scene_motion.c" \
+    "$repo_root/apps/crazypod/ui/presentation/crazypod_ui_text.c" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_alpha_jump.c" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_feature_dispatcher.c" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_navigation_command.c" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_route_registry.c" \
+    "$repo_root/tests/crazypod_ui_pure_host_test.c" \
+    -o "$test_root/crazypod_ui_pure_host_test"
+
+"$test_root/crazypod_ui_pure_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-books-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_books.c" \
+    "$repo_root/tests/crazypod_books_catalog_host_test.c" \
+    -o "$test_root/crazypod_books_catalog_host_test"
+
+"$test_root/crazypod_books_catalog_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-frameclock-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/crazypod_apps.c" \
+    "$repo_root/apps/crazypod/ui/features/settings/crazypod_settings_controller.c" \
+    "$repo_root/tests/crazypod_settings_reorder_host_test.c" \
+    -o "$test_root/crazypod_settings_reorder_host_test"
+
+"$test_root/crazypod_settings_reorder_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-lyrics-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_lyrics.c" \
+    "$repo_root/tests/crazypod_lyrics_host_test.c" \
+    -o "$test_root/crazypod_lyrics_host_test"
+
+"$test_root/crazypod_lyrics_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-notes-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_notes.c" \
+    "$repo_root/tests/crazypod_notes_host_test.c" \
+    -o "$test_root/crazypod_notes_host_test"
+
+"$test_root/crazypod_notes_host_test" "$test_root/notes"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-home-input-stubs" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_input_event.c" \
+    "$repo_root/apps/crazypod/ui/shell/crazypod_home_input.c" \
+    "$repo_root/tests/crazypod_home_input_host_test.c" \
+    -o "$test_root/crazypod_home_input_host_test"
+
+"$test_root/crazypod_home_input_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-home-input-stubs" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_remote_multitap.c" \
+    "$repo_root/tests/crazypod_remote_multitap_host_test.c" \
+    -o "$test_root/crazypod_remote_multitap_host_test"
+
+"$test_root/crazypod_remote_multitap_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-iap-stubs" \
+    -I"$repo_root/firmware/export" \
+    -I"$repo_root/apps/crazypod/accessory" \
+    "$repo_root/apps/crazypod/accessory/crazypod_iap_simple.c" \
+    "$repo_root/tests/crazypod_iap_simple_host_test.c" \
+    -o "$test_root/crazypod_iap_simple_host_test"
+
+"$test_root/crazypod_iap_simple_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-home-input-stubs" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/ui/navigation/crazypod_input_event.c" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_book_reader_input.c" \
+    "$repo_root/tests/crazypod_book_reader_input_host_test.c" \
+    -o "$test_root/crazypod_book_reader_input_host_test"
+
+"$test_root/crazypod_book_reader_input_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/ui/app/crazypod_screen_off_policy.c" \
+    "$repo_root/tests/crazypod_screen_off_policy_host_test.c" \
+    -o "$test_root/crazypod_screen_off_policy_host_test"
+
+"$test_root/crazypod_screen_off_policy_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_screen_recording_policy_host_test.c" \
+    -o "$test_root/crazypod_screen_recording_policy_host_test"
+
+"$test_root/crazypod_screen_recording_policy_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_audio_memory_policy.c" \
+    "$repo_root/tests/crazypod_audio_memory_policy_host_test.c" \
+    -o "$test_root/crazypod_audio_memory_policy_host_test"
+
+"$test_root/crazypod_audio_memory_policy_host_test"
+
+cc -std=gnu99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-buflib-stubs" \
+    -I"$repo_root/firmware/include" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/firmware/buflib_mempool.c" \
+    "$repo_root/apps/crazypod/crazypod_audio_memory_policy.c" \
+    "$repo_root/tests/crazypod_audio_memory_buflib_host_test.c" \
+    -o "$test_root/crazypod_audio_memory_buflib_host_test"
+
+"$test_root/crazypod_audio_memory_buflib_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-image-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_image.c" \
+    "$repo_root/tests/crazypod_image_host_test.c" \
+    -o "$test_root/crazypod_image_host_test"
+
+"$test_root/crazypod_image_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-playlist-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_core_alloc_host_stub.c" \
+    "$repo_root/apps/crazypod/crazypod_playlist.c" \
+    "$repo_root/tests/crazypod_playlist_host_test.c" \
+    -o "$test_root/crazypod_playlist_host_test"
+
+"$test_root/crazypod_playlist_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-playlist-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_core_alloc_host_stub.c" \
+    "$repo_root/apps/crazypod/crazypod_music_storage.c" \
+    "$repo_root/tests/crazypod_music_storage_host_test.c" \
+    -o "$test_root/crazypod_music_storage_host_test"
+
+"$test_root/crazypod_music_storage_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -DMAX_PATH=1024 \
+    -I"$repo_root/tests/miniapp-host-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_music_validation_host_test.c" \
+    -o "$test_root/crazypod_music_validation_host_test"
+
+"$test_root/crazypod_music_validation_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-frameclock-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_frameclock.c" \
+    "$repo_root/tests/crazypod_frameclock_host_test.c" \
+    -o "$test_root/crazypod_frameclock_host_test"
+
+"$test_root/crazypod_frameclock_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_coverflow_motion.c" \
+    "$repo_root/tests/crazypod_coverflow_motion_host_test.c" \
+    -o "$test_root/crazypod_coverflow_motion_host_test"
+
+"$test_root/crazypod_coverflow_motion_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-font-stubs" \
+    "$repo_root/tests/crazypod_runtime_font_host_test.c" \
+    -o "$test_root/crazypod_runtime_font_host_test"
+
+"$test_root/crazypod_runtime_font_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-frameclock-stubs" \
+    "$repo_root/tests/crazypod_render_scheduler_host_test.c" \
+    -o "$test_root/crazypod_render_scheduler_host_test"
+
+"$test_root/crazypod_render_scheduler_host_test"
+
+python3 "$repo_root/tests/test-crazypod-font-width-io.py"
+python3 "$repo_root/tests/test-crazypod-usb-disconnect.py"
+
+python3 "$repo_root/tests/test-crazypod-menu-icons.py"
+python3 "$repo_root/tests/test-crazypod-photo-cache-policy.py"
