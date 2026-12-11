@@ -50,7 +50,6 @@
 #include "crazypod_lcd.h"
 #include "crazypod_music.h"
 #include "crazypod_miniapp_input.h"
-#include "crazypod_miniapp_font.h"
 #include "crazypod_notes.h"
 #include "crazypod_organizer.h"
 #include "crazypod_playlist.h"
