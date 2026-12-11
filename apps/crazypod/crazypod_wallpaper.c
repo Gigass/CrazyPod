@@ -66,6 +66,7 @@ static lv_image_dsc_t custom_home_descriptor;
 static lv_image_dsc_t custom_menu_descriptor;
 static lv_image_dsc_t custom_lock_descriptor;
 static bool wallpaper_valid;
+static bool wallpaper_default_tried;
 static bool custom_home_valid;
 static bool custom_menu_valid;
 static bool custom_lock_valid;
@@ -322,6 +323,43 @@ static bool reload_target(
        strcmp(loaded_paths[target], path) == 0 &&
        target_valid(target) == loaded_result[target])
         return false;
+    if(path[0] != '\0') {
+        int other;
+
+        /* Another target already holds this exact path:
+         * clone its pixels instead of decoding (or
+         * store-loading) the same image again. The
+         * clone is still saved to this target's store
+         * so the fallback survives a reboot. Targets
+         * with a matching store entry keep their own
+         * stored pixels above, preserving per-target
+         * crops. */
+        for(other = 0; other < 3; ++other) {
+            if(other == (int)target ||
+               !loaded_path_valid[other] ||
+               !loaded_result[other] ||
+               strcmp(loaded_paths[other], path) != 0 ||
+               !target_valid(
+                   (enum crazypod_wallpaper_target)other) ||
+               crazypod_wallpaper_store_matches(target, path))
+                continue;
+            memcpy(pixels_for_target(target),
+                   pixels_for_target(
+                       (enum crazypod_wallpaper_target)other),
+                   WALLPAPER_PIXEL_BYTES);
+            result = crazypod_image_configure_rgb565(
+                descriptor_for_target(target),
+                pixels_for_target(target),
+                WALLPAPER_WIDTH, WALLPAPER_HEIGHT);
+            if(result)
+                (void)crazypod_wallpaper_store_save(
+                    target, path,
+                    pixels_for_target(target), NULL);
+            set_target_valid(target, result);
+            remember_loaded_path(target, path, result);
+            return true;
+        }
+    }
     result = path[0] != '\0' &&
         load_custom_wallpaper(
             target, path, pixels_for_target(target),
@@ -336,6 +374,13 @@ void crazypod_wallpaper_invalidate_cache(void)
     loaded_path_valid[CRAZYPOD_WALLPAPER_HOME] = false;
     loaded_path_valid[CRAZYPOD_WALLPAPER_MENU] = false;
     loaded_path_valid[CRAZYPOD_WALLPAPER_LOCK] = false;
+    /* The host may also have replaced the default
+     * wallpaper file; reload it lazily on next use
+     * and drop frosted regions rendered from it. */
+    wallpaper_valid = false;
+    wallpaper_default_tried = false;
+    release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
+    release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
 }
 
 void crazypod_wallpaper_reload_custom(void)
@@ -390,7 +435,14 @@ void crazypod_wallpaper_reload_custom(void)
         release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
 }
 
-void crazypod_wallpaper_init(void)
+/*
+ * The default wallpaper BMP is about 300 KB of disk
+ * reads at boot even when a custom wallpaper covers
+ * every surface. Load it on first use instead; the
+ * tried flag keeps a missing or invalid file from
+ * being re-probed on every frame.
+ */
+static void ensure_default_wallpaper(void)
 {
     uint8_t header[54];
     uint8_t row[WALLPAPER_SOURCE_ROW_BYTES];
@@ -401,13 +453,9 @@ void crazypod_wallpaper_init(void)
     int source_row;
     int fd;
 
-    wallpaper_valid = false;
-    custom_home_valid = false;
-    custom_menu_valid = false;
-    custom_lock_valid = false;
-    crazypod_wallpaper_invalidate_cache();
-    crazypod_wallpaper_reload_custom();
-
+    if(wallpaper_default_tried)
+        return;
+    wallpaper_default_tried = true;
     fd = open(WALLPAPER_PATH, O_RDONLY);
     if(fd < 0)
         return;
@@ -453,6 +501,17 @@ void crazypod_wallpaper_init(void)
         &wallpaper_descriptor, wallpaper_pixels,
         WALLPAPER_WIDTH, WALLPAPER_HEIGHT);
     wallpaper_valid = true;
+}
+
+void crazypod_wallpaper_init(void)
+{
+    wallpaper_valid = false;
+    wallpaper_default_tried = false;
+    custom_home_valid = false;
+    custom_menu_valid = false;
+    custom_lock_valid = false;
+    crazypod_wallpaper_invalidate_cache();
+    crazypod_wallpaper_reload_custom();
 }
 
 bool crazypod_wallpaper_select(
@@ -596,7 +655,7 @@ static void select_frosted_region_source(
         source->key = 1;
     }
     else if(custom_path[0] == '\0' && background == 0 &&
-            wallpaper_valid) {
+            (ensure_default_wallpaper(), wallpaper_valid)) {
         source->pixels = wallpaper_pixels;
         source->width = WALLPAPER_WIDTH;
         source->height = WALLPAPER_HEIGHT;
@@ -706,6 +765,7 @@ bool crazypod_wallpaper_prepare_frosted_lock_media(
 
 const lv_image_dsc_t *crazypod_default_wallpaper(void)
 {
+    ensure_default_wallpaper();
     return wallpaper_valid ? &wallpaper_descriptor : NULL;
 }
 

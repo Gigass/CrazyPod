@@ -52,6 +52,67 @@ static uint32_t crc_buffer(const void *buffer, size_t size)
     return ~crc_32r(buffer, (uint32_t)size, 0xffffffffu);
 }
 
+/*
+ * Session memo of the last state known to be the
+ * primary file for one app: rewriting identical
+ * content skips the temp write, fsync and both
+ * renames. Two independent hashes plus the size
+ * identify the content without a RAM copy of up to
+ * 1 MB. Updated by a successful write and by a
+ * successful primary read; a backup read clears it
+ * because the primary is then missing or corrupt, so
+ * writing the backup content back must really write.
+ * USB disconnect invalidates it, since the host may
+ * have replaced the file behind the same path.
+ */
+static struct {
+    char id[CRAZYPOD_MINIAPP_ID_SIZE];
+    uint32_t size;
+    uint32_t crc32;
+    uint32_t fnv;
+    bool valid;
+} state_memo;
+
+static uint32_t fnv_buffer(const void *buffer, size_t size)
+{
+    const uint8_t *bytes = buffer;
+    uint32_t hash = 2166136261u;
+    size_t index;
+
+    for(index = 0; index < size; ++index) {
+        hash ^= bytes[index];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static void state_memo_remember(
+    const char *id, const void *buffer, size_t size,
+    uint32_t crc32)
+{
+    snprintf(state_memo.id, sizeof(state_memo.id), "%s", id);
+    state_memo.size = (uint32_t)size;
+    state_memo.crc32 = crc32;
+    state_memo.fnv = fnv_buffer(buffer, size);
+    state_memo.valid = true;
+}
+
+static bool state_memo_matches(
+    const char *id, const void *buffer, size_t size,
+    uint32_t crc32)
+{
+    return state_memo.valid &&
+        strcmp(state_memo.id, id) == 0 &&
+        state_memo.size == size &&
+        state_memo.crc32 == crc32 &&
+        state_memo.fnv == fnv_buffer(buffer, size);
+}
+
+void crazypod_miniapp_storage_invalidate(void)
+{
+    state_memo.valid = false;
+}
+
 static bool valid_id(const char *id)
 {
     size_t index;
@@ -294,6 +355,15 @@ static bool state_path_exists(const char *path)
     return true;
 }
 
+/* Returns the data size, CRAZYPOD_MINIAPP_ERROR_STATE
+ * for a present-but-invalid file, or
+ * STATE_PATH_MISSING when the file cannot be opened.
+ * The caller maps the sentinel back to the public
+ * results, so the four primary/backup combinations
+ * keep their exact return values without probing
+ * both paths for existence first. */
+#define STATE_PATH_MISSING (-100)
+
 static int read_state_path(
     const char *path, void *buffer, size_t capacity)
 {
@@ -302,7 +372,7 @@ static int read_state_path(
 
     fd = open(path, O_RDONLY);
     if(fd < 0)
-        return CRAZYPOD_MINIAPP_ERROR_STATE;
+        return STATE_PATH_MISSING;
     if(filesize(fd) < (off_t)sizeof(header) ||
        !read_exact(fd, &header, sizeof(header)) ||
        header.magic != MINIAPP_STATE_MAGIC ||
@@ -324,7 +394,7 @@ static int read_state_path(
 static bool state_path_valid(const char *path)
 {
     struct state_header header;
-    uint8_t block[512];
+    static uint8_t block[8192];
     uint32_t remaining;
     uint32_t crc = 0xffffffffu;
     int fd = open(path, O_RDONLY);
@@ -363,8 +433,6 @@ int crazypod_miniapp_storage_read(
 {
     char path[MAX_PATH];
     char backup[MAX_PATH];
-    bool primary_exists;
-    bool backup_exists;
     int result;
 
     if(buffer == NULL ||
@@ -372,16 +440,28 @@ int crazypod_miniapp_storage_read(
        !data_path(
            backup, sizeof(backup), id, MINIAPP_STATE_BACKUP_NAME))
         return CRAZYPOD_MINIAPP_ERROR_STATE;
-    primary_exists = state_path_exists(path);
-    backup_exists = state_path_exists(backup);
-    if(primary_exists) {
-        result = read_state_path(path, buffer, capacity);
-        if(result >= 0)
-            return result;
+    result = read_state_path(path, buffer, capacity);
+    if(result >= 0) {
+        state_memo_remember(
+            id, buffer, (size_t)result,
+            crc_buffer(buffer, (size_t)result));
+        return result;
     }
-    if(backup_exists)
-        return read_state_path(backup, buffer, capacity);
-    return primary_exists ? CRAZYPOD_MINIAPP_ERROR_STATE : 0;
+    /* The primary is missing or invalid; the backup
+     * decides. Its result is returned as-is when it
+     * exists (valid or not); with no backup, a missing
+     * primary means no state yet (0) and an invalid
+     * primary is an error. */
+    state_memo.valid = false;
+    {
+        int backup_result =
+            read_state_path(backup, buffer, capacity);
+
+        if(backup_result != STATE_PATH_MISSING)
+            return backup_result;
+    }
+    return result == STATE_PATH_MISSING
+        ? 0 : CRAZYPOD_MINIAPP_ERROR_STATE;
 }
 
 int crazypod_miniapp_storage_write(
@@ -397,7 +477,6 @@ int crazypod_miniapp_storage_write(
 
     if((size > 0 && buffer == NULL) ||
        size > MINIAPP_STATE_MAX ||
-       !ensure_data_directory(id) ||
        !data_path(path, sizeof(path), id, MINIAPP_STATE_NAME) ||
        !data_path(
            temporary, sizeof(temporary), id, MINIAPP_STATE_TEMP_NAME) ||
@@ -412,6 +491,10 @@ int crazypod_miniapp_storage_write(
     header.data_size = (uint32_t)size;
     header.data_crc32 = crc_buffer(buffer, size);
     header.checksum = header_checksum(&header);
+    if(state_memo_matches(id, buffer, size, header.data_crc32))
+        return CRAZYPOD_MINIAPP_OK;
+    if(!ensure_data_directory(id))
+        return CRAZYPOD_MINIAPP_ERROR_STATE;
     fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd < 0)
         return CRAZYPOD_MINIAPP_ERROR_STATE;
@@ -438,6 +521,7 @@ int crazypod_miniapp_storage_write(
         remove(temporary);
         return CRAZYPOD_MINIAPP_ERROR_STATE;
     }
+    state_memo_remember(id, buffer, size, header.data_crc32);
     return CRAZYPOD_MINIAPP_OK;
 }
 

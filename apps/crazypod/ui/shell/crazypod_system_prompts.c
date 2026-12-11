@@ -22,6 +22,7 @@
 #include "../../crazypod_wallpaper.h"
 #include "../presentation/crazypod_glass_slots.h"
 #include "../../crazypod_organizer.h"
+#include "../../miniapps/crazypod_miniapp_storage.h"
 #include "../../crazypod_photos.h"
 #include "../../crazypod_screen_recording.h"
 #include "../../crazypod_state.h"
@@ -431,6 +432,7 @@ void crazypod_system_prompts_usb_disconnected(void)
     crazypod_icons_invalidate();
     crazypod_wallpaper_invalidate_cache();
     crazypod_organizer_invalidate();
+    crazypod_miniapp_storage_invalidate();
     crazypod_lyrics_invalidate();
     crazypod_glass_slots_invalidate();
     crazypod_artwork_resume();

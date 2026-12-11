@@ -1,3 +1,5 @@
+#define _DEFAULT_SOURCE 1
+
 #include <assert.h>
 #include <fcntl.h>
 #include <stdlib.h>
@@ -158,6 +160,80 @@ int main(void)
     assert(!crazypod_miniapp_resource_container_valid(
         fd, 0, sizeof(container)));
     close(fd);
+    /* Binary search over several sorted entries and
+     * streaming copy of a middle entry. */
+    {
+        static const char *ids[5] = {
+            "alpha", "bravo", "charlie", "delta", "echo"
+        };
+        unsigned char multi[16 + 5 * 52 + 5 * 3] = { 0 };
+        unsigned char copied[3] = { 0 };
+        char copy_path[] = "/tmp/crazypod-copy-XXXXXX";
+        int copy_fd;
+        int index;
+
+        write_le32(multi, 0x53525043);
+        write_le16(multi + 4, 1);
+        write_le16(multi + 6, 5);
+        write_le32(multi + 8, sizeof(multi));
+        for(index = 0; index < 5; ++index) {
+            unsigned char *entry = multi + 16 + index * 52;
+            unsigned char *data =
+                multi + 16 + 5 * 52 + index * 3;
+
+            strcpy((char *)entry, ids[index]);
+            entry[32] = CP_RESOURCE_BLOB;
+            write_le32(entry + 40, 16 + 5 * 52 + index * 3);
+            write_le32(entry + 44, 3);
+            data[0] = (unsigned char)(index + 1);
+            data[1] = (unsigned char)(index + 2);
+            data[2] = (unsigned char)(index + 3);
+            write_le32(entry + 48,
+                       ~crc_32r(data, 3, 0xffffffffu));
+        }
+        write_le32(multi + 12,
+                   ~crc_32r(multi + 16, 5 * 52, 0xffffffffu));
+        fd = open(path, O_WRONLY | O_TRUNC);
+        assert(fd >= 0);
+        assert(write(fd, multi, sizeof(multi)) ==
+               (ssize_t)sizeof(multi));
+        close(fd);
+        fd = open(path, O_RDONLY);
+        assert(fd >= 0);
+        assert(crazypod_miniapp_resource_container_valid(
+            fd, 0, sizeof(multi)));
+        close(fd);
+        for(index = 0; index < 5; ++index) {
+            memset(&info, 0, sizeof(info));
+            info.struct_size = sizeof(info);
+            assert(crazypod_miniapp_resource_stat(
+                &metadata, ids[index], &info) ==
+                CRAZYPOD_MINIAPP_OK);
+            assert(info.size == 3);
+        }
+        memset(&info, 0, sizeof(info));
+        info.struct_size = sizeof(info);
+        assert(crazypod_miniapp_resource_stat(
+            &metadata, "aardvark", &info) ==
+            CRAZYPOD_MINIAPP_ERROR_FORMAT);
+        assert(crazypod_miniapp_resource_stat(
+            &metadata, "charlie2", &info) ==
+            CRAZYPOD_MINIAPP_ERROR_FORMAT);
+        assert(crazypod_miniapp_resource_stat(
+            &metadata, "zebra", &info) ==
+            CRAZYPOD_MINIAPP_ERROR_FORMAT);
+        copy_fd = mkstemp(copy_path);
+        assert(copy_fd >= 0);
+        assert(crazypod_miniapp_resource_copy(
+            &metadata, "charlie", copy_fd) ==
+            CRAZYPOD_MINIAPP_OK);
+        assert(lseek(copy_fd, 0, SEEK_SET) == 0);
+        assert(read(copy_fd, copied, sizeof(copied)) == 3);
+        assert(copied[0] == 3 && copied[1] == 4 &&
+               copied[2] == 5);
+        close(copy_fd);
+        unlink(copy_path);
+    }
     unlink(path);
     return 0;
 }

@@ -470,4 +470,11 @@ int crazypod_miniapps_resource_read(
         current_metadata(), id, offset, buffer, capacity);
 }
 
+int crazypod_miniapps_resource_copy(
+    const char *id, int destination_fd)
+{
+    return crazypod_miniapp_resource_copy(
+        current_metadata(), id, destination_fd);
+}
+
 #endif

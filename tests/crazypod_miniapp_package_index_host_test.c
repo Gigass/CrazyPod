@@ -67,6 +67,27 @@ int main(void)
         CRAZYPOD_MINIAPP_PACKAGE_USER,
         "beta.cpk", 200, 20, false, "", 0);
 
+    /* No changes since load: finish skips the save,
+     * so a file removed behind its back stays gone. */
+    crazypod_miniapp_package_index_begin();
+    assert(crazypod_miniapp_package_index_note(
+        CRAZYPOD_MINIAPP_PACKAGE_SYSTEM,
+        "alpha.cpk", 100, 10, "alpha", 1));
+    assert(unlink(CRAZYPOD_MINIAPP_PACKAGE_INDEX_PATH) == 0);
+    assert(crazypod_miniapp_package_index_finish());
+    fd = open(CRAZYPOD_MINIAPP_PACKAGE_INDEX_PATH, O_RDONLY);
+    assert(fd < 0);
+    /* Load failure still writes the index back. */
+    crazypod_miniapp_package_index_begin();
+    assert(crazypod_miniapp_package_index_note(
+        CRAZYPOD_MINIAPP_PACKAGE_SYSTEM,
+        "alpha.cpk", 100, 10, "alpha", 1));
+    assert(crazypod_miniapp_package_index_finish());
+    crazypod_miniapp_package_index_begin();
+    expect_lookup(
+        CRAZYPOD_MINIAPP_PACKAGE_SYSTEM,
+        "alpha.cpk", 100, 10, true, "alpha", 1);
+
     fd = open(
         CRAZYPOD_MINIAPP_PACKAGE_INDEX_PATH,
         O_WRONLY | O_TRUNC);

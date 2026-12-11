@@ -52,6 +52,7 @@ static struct {
     struct package_index_entry entries[PACKAGE_INDEX_CAPACITY];
     bool seen[PACKAGE_INDEX_CAPACITY];
     unsigned count;
+    bool dirty;
 } package_index;
 
 static bool read_exact(int fd, void *buffer, size_t size)
@@ -225,7 +226,10 @@ static int find_entry(uint8_t source, const char *name)
 void crazypod_miniapp_package_index_begin(void)
 {
     memset(&package_index, 0, sizeof(package_index));
-    (void)package_index_load();
+    /* A missing or unreadable index must still be
+     * written back by finish, even if every noted
+     * entry happens to match nothing on disk. */
+    package_index.dirty = !package_index_load();
 }
 
 bool crazypod_miniapp_package_index_lookup(
@@ -270,11 +274,21 @@ bool crazypod_miniapp_package_index_note(
        id_length == 0 || id_length >= CRAZYPOD_MINIAPP_ID_SIZE)
         return false;
     index = find_entry(source, name);
-    if(index < 0) {
+    if(index >= 0) {
+        entry = &package_index.entries[index];
+        if(entry->size == size && entry->mtime == mtime &&
+           entry->version_code == version_code &&
+           strcmp(entry->id, id) == 0) {
+            package_index.seen[index] = true;
+            return true;
+        }
+    }
+    else {
         if(package_index.count >= PACKAGE_INDEX_CAPACITY)
             return false;
         index = (int)package_index.count++;
     }
+    package_index.dirty = true;
     entry = &package_index.entries[index];
     memset(entry, 0, sizeof(*entry));
     entry->size = size;
@@ -293,15 +307,24 @@ bool crazypod_miniapp_package_index_finish(void)
     unsigned destination = 0;
 
     for(source = 0; source < package_index.count; ++source) {
-        if(!package_index.seen[source])
+        if(!package_index.seen[source]) {
+            /* Dropping an unseen entry changes the file
+             * even when every survivor is unchanged. */
+            package_index.dirty = true;
             continue;
+        }
         if(destination != source)
             package_index.entries[destination] =
                 package_index.entries[source];
         ++destination;
     }
     package_index.count = destination;
-    return package_index_save();
+    if(!package_index.dirty)
+        return true;
+    if(!package_index_save())
+        return false;
+    package_index.dirty = false;
+    return true;
 }
 
 #endif
