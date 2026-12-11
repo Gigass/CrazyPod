@@ -553,6 +553,10 @@ enum crazypod_video_result crazypod_video_play(int index)
     unsigned long resume_elapsed = 0;
     unsigned long resume_offset = 0;
     bool paused = false;
+    /* cpu_boost is reference counted: track this session's
+     * hold so pause can release it and cleanup never
+     * releases a hold it does not own. */
+    bool cpu_boosted = false;
     bool clock_checked = false;
     bool clock_stalled = false;
     bool completed = false;
@@ -616,6 +620,7 @@ enum crazypod_video_result crazypod_video_play(int index)
     audio_hard_stop();
     crazypod_audio_reserve_release();
     cpu_boost(true);
+    cpu_boosted = true;
     lcd_clear_display();
     lcd_update();
 
@@ -699,8 +704,14 @@ enum crazypod_video_result crazypod_video_play(int index)
             break;
         }
 #endif
+        /* Paused: block for a key with a one-second timeout
+         * instead of waking twenty times a second. The
+         * timeout wake still refreshes the poweroff timer
+         * and redraws expired control messages above, so
+         * paused playback neither powers off nor goes stale;
+         * only the wake rate and the CPU boost change. */
         reset_poweroff_timer();
-        button = button_get_w_tmo(HZ / 20);
+        button = button_get_w_tmo(paused ? HZ : HZ / 20);
         if(button == BUTTON_NONE)
             continue;
         if(button == SYS_USB_CONNECTED ||
@@ -741,6 +752,8 @@ enum crazypod_video_result crazypod_video_play(int index)
         }
         if(base == BUTTON_PLAY && (button & BUTTON_REL)) {
             if(paused) {
+                cpu_boost(true);
+                cpu_boosted = true;
                 crazypod_video_engine_resume();
                 paused = false;
                 clock_check_time =
@@ -754,6 +767,8 @@ enum crazypod_video_result crazypod_video_play(int index)
             else {
                 crazypod_video_engine_pause();
                 paused = true;
+                cpu_boost(false);
+                cpu_boosted = false;
             }
             reveal_video_controls(
                 video, paused, NULL, &controls_hide_tick);
@@ -765,7 +780,13 @@ enum crazypod_video_result crazypod_video_play(int index)
             uint32_t target =
                 seek_target_ms(base == BUTTON_RIGHT ? 1 : -1);
 
+            /* Seeking while paused still parses and reads
+             * the disk; boost for the seek only. */
+            if(!cpu_boosted)
+                cpu_boost(true);
             crazypod_video_engine_seek(target);
+            if(!cpu_boosted)
+                cpu_boost(false);
             clock_check_time =
                 crazypod_video_engine_position_ms();
             clock_check_tick =
@@ -831,7 +852,8 @@ cleanup:
         if(resume_paused)
             audio_pause();
     }
-    cpu_boost(false);
+    if(cpu_boosted)
+        cpu_boost(false);
     button_clear_queue();
     if(repost_system_event)
         button_queue_post(system_event, system_event_data);

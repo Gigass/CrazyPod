@@ -188,6 +188,11 @@ bool crazypod_miniapp_alarm_save_pending(void)
     return store_dirty;
 }
 
+uint32_t crazypod_miniapp_alarm_next_save_epoch(void)
+{
+    return store_dirty ? next_save_epoch : 0;
+}
+
 static int schedule_alarm(
     const struct crazypod_miniapp_metadata *metadata,
     uint32_t now, const struct cp_alarm_request *request,

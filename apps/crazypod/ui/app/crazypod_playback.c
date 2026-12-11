@@ -90,6 +90,9 @@ struct crazypod_lock_playback_cache {
     int requested_playing;
     bool valid;
     bool elapsed_advancing;
+    /* Font prewarm deferred while the backlight is off;
+     * flushed when the screen lights again. */
+    bool warm_pending;
 };
 
 static struct mutex lock_playback_mutex;
@@ -226,6 +229,39 @@ static void request_lock_metadata_warm(const char *path)
         copy_lock_playback_text(
             lock_playback.warming_path,
             sizeof(lock_playback.warming_path), path);
+        /* Prewarming reads font glyphs from disk only so
+         * lock-screen metadata renders without a stall.
+         * With the backlight off nobody can see it, and a
+         * track change is exactly when the disk may be
+         * spun down: record the pending warm and run it
+         * when the screen lights again. Repeated track
+         * changes keep only the newest path pending. */
+        if(is_backlight_on(true)) {
+            lock_playback.warm_pending = false;
+            post = true;
+        }
+        else
+            lock_playback.warm_pending = true;
+    }
+    mutex_unlock(&lock_playback_mutex);
+    if(post)
+        queue_post(
+            &lock_metadata_warm_queue,
+            LOCK_METADATA_WARM_EVENT, 0);
+}
+
+/* Called with the backlight on: run a warm that was
+ * deferred while the screen was off. */
+static void flush_deferred_lock_metadata_warm(void)
+{
+    bool post = false;
+
+    if(!lock_metadata_warm_thread_started)
+        return;
+    mutex_lock(&lock_playback_mutex);
+    if(lock_playback.warm_pending &&
+       lock_playback.warming_path[0] != '\0') {
+        lock_playback.warm_pending = false;
         post = true;
     }
     mutex_unlock(&lock_playback_mutex);
@@ -1045,6 +1081,7 @@ void crazypod_playback_update_timer(lv_timer_t *timer)
     (void)timer;
     if(!is_backlight_on(true))
         return;
+    flush_deferred_lock_metadata_warm();
     if(crazypod_lock_screen_is_locked()) {
         crazypod_playback_refresh_lock_screen();
         return;

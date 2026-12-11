@@ -582,6 +582,14 @@ static unsigned long resume_elapsed;
 static unsigned long last_saved_elapsed;
 static long last_save_tick;
 static long last_save_attempt_tick;
+/* When a checkpoint is skipped because the disk has spun
+ * down, the next checkpoint check is deferred to this tick
+ * instead of leaving the deadline in the past (which pinned
+ * the screen-off wait at one tick). last_save_tick is not
+ * advanced, so the checkpoint still lands once the disk is
+ * active again or a save is forced. */
+static long checkpoint_defer_until_tick;
+static bool checkpoint_deferred;
 static unsigned saved_queue_generation;
 static uint32_t saved_queue_hash;
 static uint32_t saved_queue_count;
@@ -1382,6 +1390,7 @@ void crazypod_state_load(void)
     last_saved_elapsed = 0;
     last_save_tick = current_tick;
     last_save_attempt_tick = current_tick;
+    checkpoint_deferred = false;
     saved_queue_generation = crazypod_queue_generation();
     saved_queue_hash = queue_hash;
     saved_queue_count = 0;
@@ -1480,6 +1489,9 @@ static long state_save_due_tick(void)
 {
     long due = last_save_tick + STATE_SAVE_INTERVAL;
 
+    if(checkpoint_deferred &&
+       TIME_AFTER(checkpoint_defer_until_tick, due))
+        due = checkpoint_defer_until_tick;
     if(state_dirty) {
         long debounce_due =
             state_dirty_last_tick + STATE_SAVE_DEBOUNCE;
@@ -1664,6 +1676,7 @@ void crazypod_state_save(bool force)
          * shutdown paths from rewriting files that are already
          * current; any real change still flushes below. */
         last_save_tick = current_tick;
+        checkpoint_deferred = false;
         return;
     }
 
@@ -1766,6 +1779,7 @@ void crazypod_state_save(bool force)
         state_dirty = false;
     last_saved_elapsed = elapsed;
     last_save_tick = current_tick;
+    checkpoint_deferred = false;
     saved_queue_generation = queue_generation;
     saved_queue_hash = queue_hash;
     saved_queue_count = queue_count;
@@ -1788,15 +1802,24 @@ void crazypod_state_tick(void)
         return;
     }
     if(TIME_AFTER(current_tick,
-                  last_save_tick + STATE_SAVE_INTERVAL)) {
+                  last_save_tick + STATE_SAVE_INTERVAL) &&
+       (!checkpoint_deferred ||
+        TIME_AFTER(current_tick,
+                   checkpoint_defer_until_tick))) {
         /*
          * Do not wake a sleeping disk solely to advance the
          * elapsed-time crash-recovery checkpoint; a later audio
          * refill or forced shutdown save persists the newest
-         * elapsed value.
+         * elapsed value. Defer the next check by one save
+         * interval so the wait deadline moves with it;
+         * advancing last_save_tick instead would lose the
+         * checkpoint entirely.
          */
         if(!storage_disk_is_active()) {
             last_save_attempt_tick = current_tick;
+            checkpoint_defer_until_tick =
+                current_tick + STATE_SAVE_INTERVAL;
+            checkpoint_deferred = true;
             return;
         }
         crazypod_state_save(false);

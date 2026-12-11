@@ -106,6 +106,11 @@ static struct mutex catalog_mutex;
  * write can happen outside catalog_mutex without losing a toggle
  * to a concurrent rescan. */
 static struct mutex favorites_save_mutex;
+/* Wakes a scan/validation worker parked in
+ * wait_for_scan_resume() when scanning resumes or aborts,
+ * instead of polling the flags four times a second. */
+static struct semaphore scan_resume_semaphore;
+static bool scan_resume_semaphore_ready;
 
 static void wait_for_scan_resume(void);
 static int compare_track_order(const struct crazypod_track *left,
@@ -413,10 +418,26 @@ static bool music_cache_save(unsigned expected_epoch)
     return true;
 }
 
+static void wake_scan_worker(void)
+{
+    if(scan_resume_semaphore_ready)
+        semaphore_release(&scan_resume_semaphore);
+}
+
 static void wait_for_scan_resume(void)
 {
-    while(scan_suspended && !scan_abort_requested)
-        sleep(HZ / 4 > 0 ? HZ / 4 : 1);
+    /* A release that lands before the wait is not lost:
+     * the semaphore holds it, the wait returns at once,
+     * and the flags are rechecked. A stale release costs
+     * one extra loop pass, never a missed wakeup. */
+    while(scan_suspended && !scan_abort_requested) {
+        if(!scan_resume_semaphore_ready) {
+            sleep(HZ / 4 > 0 ? HZ / 4 : 1);
+            continue;
+        }
+        semaphore_wait(
+            &scan_resume_semaphore, TIMEOUT_BLOCK);
+    }
 }
 
 static int compare_text(const char *left, const char *right)
@@ -1312,6 +1333,10 @@ void crazypod_music_init(void)
 {
     mutex_init(&catalog_mutex);
     mutex_init(&favorites_save_mutex);
+    if(!scan_resume_semaphore_ready) {
+        semaphore_init(&scan_resume_semaphore, 1, 0);
+        scan_resume_semaphore_ready = true;
+    }
     crazypod_music_storage_release(&catalog_storage);
     crazypod_music_storage_init(&catalog_storage);
     track_count = 0;
@@ -1327,6 +1352,7 @@ void crazypod_music_init(void)
     validating = false;
     scan_abort_requested = false;
     scan_suspended = false;
+    wake_scan_worker();
     scan_generation = 0;
     catalog_epoch = 1;
     scan_failure = CRAZYPOD_MUSIC_SCAN_OK;
@@ -1630,6 +1656,7 @@ void crazypod_music_cancel_scan(void)
         return;
 
     scan_abort_requested = true;
+    wake_scan_worker();
     /* sleep, not yield: the UI thread outranks the scan
      * worker, so busy-yielding starves the very thread
      * being waited on. Still synchronous (USB exclusive
@@ -1680,6 +1707,8 @@ void crazypod_music_invalidate_catalog(void)
 void crazypod_music_set_scan_suspended(bool suspended)
 {
     scan_suspended = suspended;
+    if(!suspended)
+        wake_scan_worker();
 }
 
 int crazypod_music_track_count(void)

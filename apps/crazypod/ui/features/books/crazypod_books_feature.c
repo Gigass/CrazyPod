@@ -505,6 +505,14 @@ bool crazypod_books_feature_background_pending(void)
         crazypod_books_background_pending();
 }
 
+int crazypod_books_feature_background_wait_ticks(
+    long now, int opening_wait_ticks)
+{
+    if(crazypod_books_workflow_opening_pending())
+        return opening_wait_ticks;
+    return crazypod_books_workflow_background_wait_ticks(now);
+}
+
 void crazypod_books_feature_flush_progress(void)
 {
     reader_view.progress_flush_tick = 0;

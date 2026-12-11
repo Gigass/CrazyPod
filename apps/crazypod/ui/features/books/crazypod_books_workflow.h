@@ -34,5 +34,9 @@ void crazypod_books_workflow_begin_reader(
 void crazypod_books_workflow_service_opening(void);
 bool crazypod_books_workflow_opening_pending(void);
 bool crazypod_books_workflow_background_due(void);
+/* Ticks until the next background slice is due (at least
+ * one), so the main loop can sleep until then instead of
+ * waking at media cadence between throttled slices. */
+int crazypod_books_workflow_background_wait_ticks(long now);
 
 #endif
