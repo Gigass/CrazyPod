@@ -72,10 +72,18 @@ static void test_frameclock_cadence(void)
 
     crazypod_frameclock_reset(&clock, 0);
     assert(crazypod_frameclock_due(&clock, 0));
+    assert(crazypod_frameclock_wait_ticks(&clock, 0) == 0);
     crazypod_frameclock_schedule_next(&clock, 0);
     assert(clock.next_tick == 2);
     assert(!crazypod_frameclock_due(&clock, 1));
     assert(crazypod_frameclock_due(&clock, 2));
+    /* Work that consumed one tick sleeps one tick, not a
+     * whole frame interval; an arrived deadline sleeps
+     * zero for exactly the round that services it. */
+    assert(crazypod_frameclock_wait_ticks(&clock, 0) == 2);
+    assert(crazypod_frameclock_wait_ticks(&clock, 1) == 1);
+    assert(crazypod_frameclock_wait_ticks(&clock, 2) == 0);
+    assert(crazypod_frameclock_wait_ticks(&clock, 5) == 0);
 }
 
 static void test_present_coalesces_to_full_frame(void)

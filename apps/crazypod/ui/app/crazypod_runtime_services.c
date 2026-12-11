@@ -118,8 +118,11 @@ static int runtime_wait_ticks(long now)
         }
         return CRAZYPOD_STATIC_WAIT_TICKS;
     }
+    /* Only animations that can actually move pin the
+     * loop to frame rate; delayed or paused ones are
+     * woken at their deadline by the main loop instead. */
     if(crazypod_miniapps_feature_motion_active() ||
-       lv_anim_count_running() ||
+       lv_anim_activity(NULL) ||
        crazypod_desktop_motion_active() ||
        crazypod_coverflow_motion_active())
         return CRAZYPOD_FRAME_WAIT_TICKS;

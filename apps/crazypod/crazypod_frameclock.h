@@ -49,6 +49,12 @@ struct crazypod_frameclock {
 
 void crazypod_frameclock_reset(struct crazypod_frameclock *clock, long now);
 bool crazypod_frameclock_due(const struct crazypod_frameclock *clock, long now);
+/* Ticks until the next frame deadline, 0 when it has
+ * already arrived. Sleeping this long after frame work
+ * keeps the cadence on the deadline grid instead of
+ * adding a fixed frame interval after the work. */
+int crazypod_frameclock_wait_ticks(
+    const struct crazypod_frameclock *clock, long now);
 void crazypod_frameclock_schedule_next(struct crazypod_frameclock *clock,
                                        long now);
 uint32_t crazypod_monotonic_usec(void);

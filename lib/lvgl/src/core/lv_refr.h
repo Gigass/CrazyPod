@@ -51,6 +51,18 @@ extern "C" {
 void lv_refr_now(lv_display_t * disp);
 
 /**
+ * Check whether invalidated areas are waiting for the
+ * next refresh, without refreshing or changing state.
+ * A main loop can use this to sleep until its frame
+ * deadline instead of a longer idle timeout after
+ * rebuilding a page.
+ * @param disp  pointer to display to check, or NULL to
+ *              check every display
+ * @return      true if a refresh is pending
+ */
+bool lv_display_refresh_pending(lv_display_t * disp);
+
+/**
  * Redrawn on object and all its children using the passed draw context
  * @param layer pointer to a layer where to draw.
  * @param obj   the start object from the redraw should start

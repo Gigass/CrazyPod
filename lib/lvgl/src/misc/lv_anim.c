@@ -238,6 +238,48 @@ uint16_t lv_anim_count_running(void)
     return cnt;
 }
 
+bool lv_anim_activity(uint32_t * next_wake_ms)
+{
+    bool advancing = false;
+    uint32_t wake_ms = LV_ANIM_NO_WAKE;
+    lv_anim_t * a;
+
+    LV_LL_READ(anim_ll_p, a) {
+        uint32_t remaining;
+
+        if(a->is_paused) {
+            uint32_t paused_ms;
+
+            if(a->pause_duration == LV_ANIM_PAUSE_FOREVER)
+                continue;
+            paused_ms = lv_tick_elaps(a->pause_time);
+            remaining = paused_ms >= a->pause_duration
+                ? 0 : a->pause_duration - paused_ms;
+        }
+        else if(a->act_time < 0) {
+            /* Start, repeat and reverse delays all park
+             * act_time below zero; it only advances when
+             * the animation timer runs, so account for
+             * the time since that timer last ran. */
+            uint32_t delay_ms = (uint32_t)(-a->act_time);
+            uint32_t elapsed_ms =
+                lv_tick_elaps(a->last_timer_run);
+
+            remaining = elapsed_ms >= delay_ms
+                ? 0 : delay_ms - elapsed_ms;
+        }
+        else {
+            advancing = true;
+            continue;
+        }
+        if(remaining < wake_ms)
+            wake_ms = remaining;
+    }
+    if(next_wake_ms != NULL)
+        *next_wake_ms = wake_ms;
+    return advancing;
+}
+
 uint32_t lv_anim_speed_clamped(uint32_t speed, uint32_t min_time, uint32_t max_time)
 {
 

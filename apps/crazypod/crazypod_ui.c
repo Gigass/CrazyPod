@@ -760,6 +760,52 @@ static void process_deferred_route_render(void)
 {
     crazypod_render_scheduler_service(current_tick);
 }
+
+/*
+ * Cap the main-loop sleep for frame-driven work at the
+ * next frame deadline, taking the minimum with every
+ * other wait. A fixed frame interval slept after the
+ * work stretches 2-tick frames to 3 ticks whenever the
+ * work itself consumed a tick. An arrived deadline
+ * sleeps zero for exactly one round: the frame service
+ * later in that same iteration runs lv_timer_handler()
+ * and schedules the next deadline, so this cannot spin.
+ *
+ * Delayed or paused animations are not frame-driven.
+ * They only cap the sleep at their wake deadline (never
+ * before the frame that would run the animation timer),
+ * so the loop and the CPU boost are not pinned at frame
+ * rate while nothing can move.
+ */
+static int frame_deadline_wait_ticks(
+    lv_display_t *display, int wait_ticks)
+{
+    uint32_t anim_wake_ms;
+    bool anim_advancing = lv_anim_activity(&anim_wake_ms);
+    int frame_wait = crazypod_frameclock_wait_ticks(
+        &lvgl_clock, current_tick);
+    bool locked = crazypod_lock_screen_is_locked();
+    bool frame_driven = anim_advancing ||
+        crazypod_lock_screen_motion_active() ||
+        lv_display_refresh_pending(display) ||
+        (!locked &&
+         (crazypod_desktop_motion_active() ||
+          crazypod_coverflow_motion_active() ||
+          crazypod_miniapps_feature_motion_active()));
+
+    if(frame_driven)
+        return MIN(wait_ticks, frame_wait);
+    if(anim_wake_ms != LV_ANIM_NO_WAKE) {
+        uint64_t wake_ticks =
+            ((uint64_t)anim_wake_ms * HZ + 999) / 1000;
+
+        if(wake_ticks < (uint64_t)frame_wait)
+            wake_ticks = (uint64_t)frame_wait;
+        if(wake_ticks < (uint64_t)wait_ticks)
+            wait_ticks = (int)wake_ticks;
+    }
+    return wait_ticks;
+}
 #ifdef SIMULATOR
 static bool simulator_prepare_snapshot(void)
 {
@@ -953,19 +999,8 @@ void crazypod_ui_run(void)
             if(crazypod_playback_refresh_after_unlock_pending() &&
                wait_ticks > 1)
                 wait_ticks = 1;
-            /* Sleep until the next frame deadline instead of a fixed
-             * frame interval after the work, which stretches 2-tick
-             * frames to 3 ticks and makes the unlock motion judder. */
-            if(crazypod_lock_screen_is_locked() &&
-               crazypod_lock_screen_motion_active()) {
-                long until_frame =
-                    lvgl_clock.next_tick - current_tick;
-
-                if(until_frame < 0)
-                    until_frame = 0;
-                if(until_frame < wait_ticks)
-                    wait_ticks = (int)until_frame;
-            }
+            wait_ticks = frame_deadline_wait_ticks(
+                display, wait_ticks);
 #ifdef SIMULATOR
             if(simulator_snapshot_pending) {
                 long snapshot_wait =
@@ -1128,7 +1163,9 @@ void crazypod_ui_run(void)
             }
         }
 #endif
-        if(lv_anim_count_running())
+        /* Delayed or paused animations neither hold the
+         * boost nor block its release. */
+        if(lv_anim_activity(NULL))
             keep_cpu_boosted(HZ / 10 > 0 ? HZ / 10 : 1);
         if(crazypod_artwork_busy() || crazypod_photos_busy() ||
            crazypod_videos_busy())
@@ -1137,7 +1174,7 @@ void crazypod_ui_run(void)
             keep_cpu_boosted(HZ / 10);
         if(!(locked
              ? crazypod_lock_screen_motion_active()
-             : (lv_anim_count_running() ||
+             : (lv_anim_activity(NULL) ||
                 crazypod_desktop_motion_active() ||
                 crazypod_coverflow_motion_active())) &&
            (!crazypod_music_is_scanning() || locked) &&
