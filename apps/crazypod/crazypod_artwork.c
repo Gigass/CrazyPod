@@ -2065,10 +2065,17 @@ static const lv_image_dsc_t *artwork_load_priority(
        slot->decoded_size == target_size &&
        strcmp(slot->decoded_path, track->path) == 0 &&
        slot->decoded_direct_source == direct_source &&
-       (!slot->decoded_cache_only || cache_only) &&
-       (!cache_only ||
-        slot->decoded_cache_generation ==
-            artwork_cache_generation)) {
+       /* A slot that already holds pixels stays valid
+        * across cache generations and cache-only mode
+        * changes; the generation only governs retrying
+        * slots that missed. Without this, every cover
+        * that moves from far (cache-only) to near in
+        * CoverFlow re-read its 32 KB cache file. */
+       (slot->valid ||
+        ((!slot->decoded_cache_only || cache_only) &&
+         (!cache_only ||
+          slot->decoded_cache_generation ==
+              artwork_cache_generation)))) {
         if(slot->valid)
             result = &slot->descriptor[slot->active_bank];
     }
