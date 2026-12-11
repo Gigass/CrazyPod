@@ -50,7 +50,28 @@ static uint8_t runtime_font_coverage[
 static uint8_t asset_font_coverage[
     CRAZYPOD_ASSET_FONT_MAX][CRAZYPOD_FONT_COVERAGE_BYTES];
 static bool initialized;
+
+/* Resolve is called for every label created; cache the
+ * last few semantic requests so page rebuilds do not
+ * repeat snprintf + slot scan + fallback resolve. */
+#define RESOLVE_CACHE_MAX 8
+struct resolve_cache_entry {
+    enum crazypod_font_family family;
+    unsigned size;
+    unsigned weight;
+    unsigned line_height;
+    const char *locale;
+    struct crazypod_asset_font_slot *slot;
+};
+static struct resolve_cache_entry
+    resolve_cache[RESOLVE_CACHE_MAX];
+static unsigned resolve_cache_next;
 static char last_error[MAX_PATH + 64];
+
+static const uint8_t glyph_alpha_lut[16] = {
+    0xff, 0xee, 0xdd, 0xcc, 0xbb, 0xaa, 0x99, 0x88,
+    0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x00
+};
 
 static bool asset_get_glyph_dsc(
     const lv_font_t *font, lv_font_glyph_dsc_t *glyph,
@@ -61,6 +82,24 @@ static bool asset_ensure_loaded(
     struct crazypod_asset_font_slot *slot);
 static bool semantic_slot_use_path(
     struct crazypod_asset_font_slot *slot, const char *path);
+static void resolve_cache_store(
+    enum crazypod_font_family family, unsigned size,
+    unsigned weight, unsigned line_height, const char *locale,
+    struct crazypod_asset_font_slot *slot)
+{
+    struct resolve_cache_entry *entry =
+        &resolve_cache[resolve_cache_next];
+
+    resolve_cache_next =
+        (resolve_cache_next + 1) % RESOLVE_CACHE_MAX;
+    entry->family = family;
+    entry->size = size;
+    entry->weight = weight;
+    entry->line_height = line_height;
+    entry->locale = locale;
+    entry->slot = slot;
+}
+
 static const lv_font_t *semantic_font_resolve(
     enum crazypod_font_family family, unsigned size, unsigned weight,
     enum crazypod_font_style style, unsigned line_height, bool persistent);
@@ -269,7 +308,7 @@ static bool load_font_coverage(
     uint8_t coverage[CRAZYPOD_FONT_COVERAGE_BYTES])
 {
     uint8_t header[CRAZYPOD_FONT_HEADER_SIZE];
-    uint8_t offsets_buffer[256];
+    static uint8_t offsets_buffer[8192];
     uint8_t default_buffer[4];
     uint32_t first;
     uint32_t default_character;
@@ -334,16 +373,30 @@ static bool load_font_coverage(
     }
     default_offset = offset_size == 2
         ? read_le16(default_buffer) : read_le32(default_buffer);
+    /* Sequential reads: the offset table is contiguous,
+     * so one seek plus large reads replaces over a
+     * thousand seek+small-read pairs on cold load. */
+    if(lseek(fd, (off_t)table_offset, SEEK_SET) < 0) {
+        close(fd);
+        return false;
+    }
     for(index = 0; index < size;) {
         uint32_t remaining = size - index;
         uint32_t count = remaining > sizeof(offsets_buffer) / offset_size
             ? sizeof(offsets_buffer) / offset_size : remaining;
         uint32_t cursor;
+        uint32_t wanted = count * offset_size;
+        uint32_t got = 0;
 
-        if(!read_at_exact(fd, table_offset + index * offset_size,
-                          offsets_buffer, count * offset_size)) {
-            close(fd);
-            return false;
+        while(got < wanted) {
+            ssize_t chunk = read(
+                fd, offsets_buffer + got, wanted - got);
+
+            if(chunk <= 0) {
+                close(fd);
+                return false;
+            }
+            got += (uint32_t)chunk;
         }
         for(cursor = 0; cursor < count; ++cursor) {
             uint32_t codepoint = first + index + cursor;
@@ -392,7 +445,10 @@ static bool asset_ensure_loaded(struct crazypod_asset_font_slot *slot)
 
     if(slot->font_id >= 0)
         return true;
-    slot->font_id = font_load_ex(slot->path, 0, 256);
+    /* 512 glyphs: a Chinese screen easily exceeds 256
+     * distinct glyphs, and every LRU miss is a disk
+     * read on the UI thread. */
+    slot->font_id = font_load_ex(slot->path, 0, 512);
     if(slot->font_id < 0)
         return false;
     font_lock(slot->font_id, true);
@@ -511,6 +567,21 @@ static const lv_font_t *semantic_font_resolve(
     }
     if(line_height == 0 && family == CRAZYPOD_FONT_FAMILY_SYSTEM)
         line_height = system_line_height(size);
+    for(index = 0; index < RESOLVE_CACHE_MAX; ++index) {
+        struct resolve_cache_entry *entry =
+            &resolve_cache[index];
+        struct crazypod_asset_font_slot *slot = entry->slot;
+
+        if(slot != NULL && slot->used && slot->font_id >= 0 &&
+           entry->family == family && entry->size == size &&
+           entry->weight == weight &&
+           entry->line_height == line_height &&
+           entry->locale == locale) {
+            if(persistent)
+                slot->persistent = true;
+            return &slot->lv_font;
+        }
+    }
     count = snprintf(
         key, sizeof(key), "%s-%u-%u-%u",
         family_value, weight, size, line_height);
@@ -549,6 +620,8 @@ static const lv_font_t *semantic_font_resolve(
             }
             else
                 slot->lv_font.fallback = NULL;
+            resolve_cache_store(
+                family, size, weight, line_height, locale, slot);
             return &slot->lv_font;
         }
         if(!slot->used && available == NULL)
@@ -582,6 +655,8 @@ static const lv_font_t *semantic_font_resolve(
             return NULL;
         }
     }
+    resolve_cache_store(
+        family, size, weight, line_height, locale, available);
     return &available->lv_font;
 }
 
@@ -660,7 +735,6 @@ static const void *asset_get_glyph_bitmap(
     width = glyph->box_w;
     height = glyph->box_h;
     destination = draw_buffer->data;
-    memset(destination, 0, draw_buffer->header.stride * height);
     if(font->depth == 0) {
         for(y = 0; y < height; ++y) {
             const unsigned char *source_row = source + (y >> 3) * width;
@@ -680,7 +754,7 @@ static const void *asset_get_glyph_bitmap(
                 unsigned packed = source[pixel >> 1];
                 unsigned alpha = (pixel & 1) != 0
                     ? packed >> 4 : packed & 0x0f;
-                row[x] = (uint8_t)(0xff - alpha * 0x11);
+                row[x] = glyph_alpha_lut[alpha];
             }
         }
     }

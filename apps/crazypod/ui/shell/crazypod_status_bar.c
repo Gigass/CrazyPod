@@ -49,6 +49,9 @@ struct status_bar {
     int rendered_charging;
     int rendered_playing;
     bool visible;
+    uint32_t palette_foreground;
+    uint32_t palette_background;
+    bool palette_valid;
 };
 
 static struct status_bar status_bars[CRAZYPOD_STATUS_BAR_COUNT];
@@ -119,6 +122,7 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     lv_obj_set_pos(bar->charge, BATTERY_CHARGE_X, 12);
     bar->battery_cap = crazypod_ui_widget_box(
         screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 128);
+    bar->palette_valid = false;
     bar->rendered_minute = -1;
     bar->rendered_battery_width = -1;
     bar->rendered_battery_percent = -1;
@@ -226,6 +230,13 @@ void crazypod_status_bar_set_palette(
 
     if(bar == NULL || bar->time == NULL)
         return;
+    if(bar->palette_valid &&
+       bar->palette_foreground == foreground &&
+       bar->palette_background == background)
+        return;
+    bar->palette_valid = true;
+    bar->palette_foreground = foreground;
+    bar->palette_background = background;
     lv_obj_set_style_text_color(
         bar->time, lv_color_hex(foreground), 0);
     lv_obj_set_style_text_color(

@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #include <string.h>
 
 #include "crazypod_marquee.h"
@@ -11,6 +12,24 @@
 #include "crazypod_menu_list.h"
 
 #define CRAZYPOD_MENU_LIST_ROWS 6
+
+struct crazypod_menu_row_state {
+    bool valid;
+    bool visible;
+    bool selected;
+    bool light;
+    bool gradient;
+    lv_opa_t label_opa;
+    lv_opa_t icon_opa;
+    lv_opa_t marker_opa;
+    uint32_t panel_color;
+    uint32_t primary_color;
+    uint32_t secondary_color;
+    enum crazypod_menu_icon icon;
+    char title[128];
+    char detail[128];
+    char marker[16];
+};
 
 struct crazypod_menu_list_view {
     bool valid;
@@ -23,6 +42,10 @@ struct crazypod_menu_list_view {
     lv_obj_t *bars[CRAZYPOD_MENU_LIST_ROWS];
     lv_obj_t *details[CRAZYPOD_MENU_LIST_ROWS];
     lv_obj_t *scroll_thumb;
+    struct crazypod_menu_row_state applied[CRAZYPOD_MENU_LIST_ROWS];
+    int scroll_y;
+    int scroll_height;
+    bool scroll_valid;
 };
 
 static struct crazypod_menu_list_view view;
@@ -52,6 +75,7 @@ void crazypod_menu_list_bind_row(int row, lv_obj_t *box,
     view.rows[row] = box;
     view.labels[row] = label;
     view.markers[row] = marker;
+    view.applied[row].valid = false;
 }
 
 void crazypod_menu_list_bind_icon(int row, lv_obj_t *circle,
@@ -61,6 +85,7 @@ void crazypod_menu_list_bind_icon(int row, lv_obj_t *circle,
         return;
     view.circles[row] = circle;
     view.icons[row] = icon;
+    view.applied[row].valid = false;
 }
 
 void crazypod_menu_list_bind_bar(int row, lv_obj_t *bar)
@@ -68,6 +93,7 @@ void crazypod_menu_list_bind_bar(int row, lv_obj_t *bar)
     if(row < 0 || row >= CRAZYPOD_MENU_LIST_ROWS)
         return;
     view.bars[row] = bar;
+    view.applied[row].valid = false;
 }
 
 void crazypod_menu_list_bind_detail(int row, lv_obj_t *detail)
@@ -75,11 +101,68 @@ void crazypod_menu_list_bind_detail(int row, lv_obj_t *detail)
     if(row < 0 || row >= CRAZYPOD_MENU_LIST_ROWS)
         return;
     view.details[row] = detail;
+    view.applied[row].valid = false;
 }
 
 void crazypod_menu_list_bind_scroll_thumb(lv_obj_t *thumb)
 {
     view.scroll_thumb = thumb;
+    view.scroll_valid = false;
+}
+
+static bool row_state_matches(
+    const struct crazypod_menu_row_state *state,
+    bool visible, const char *title, const char *detail,
+    bool selected, bool light,
+    lv_opa_t label_opa, uint32_t panel_color,
+    uint32_t primary_color, uint32_t secondary_color,
+    bool gradient, enum crazypod_menu_icon icon,
+    lv_opa_t icon_opa, const char *marker_text,
+    lv_opa_t marker_opa)
+{
+    return state->valid &&
+        state->visible == visible &&
+        state->selected == selected &&
+        state->light == light &&
+        state->gradient == gradient &&
+        state->label_opa == label_opa &&
+        state->icon_opa == icon_opa &&
+        state->marker_opa == marker_opa &&
+        state->panel_color == panel_color &&
+        state->primary_color == primary_color &&
+        state->secondary_color == secondary_color &&
+        state->icon == icon &&
+        strcmp(state->title, title) == 0 &&
+        strcmp(state->detail, detail) == 0 &&
+        strcmp(state->marker, marker_text) == 0;
+}
+
+static void row_state_store(
+    struct crazypod_menu_row_state *state,
+    bool visible, const char *title, const char *detail,
+    bool selected, bool light,
+    lv_opa_t label_opa, uint32_t panel_color,
+    uint32_t primary_color, uint32_t secondary_color,
+    bool gradient, enum crazypod_menu_icon icon,
+    lv_opa_t icon_opa, const char *marker_text,
+    lv_opa_t marker_opa)
+{
+    state->valid = true;
+    state->visible = visible;
+    state->selected = selected;
+    state->light = light;
+    state->gradient = gradient;
+    state->label_opa = label_opa;
+    state->icon_opa = icon_opa;
+    state->marker_opa = marker_opa;
+    state->panel_color = panel_color;
+    state->primary_color = primary_color;
+    state->secondary_color = secondary_color;
+    state->icon = icon;
+    snprintf(state->title, sizeof(state->title), "%s", title);
+    snprintf(state->detail, sizeof(state->detail), "%s", detail);
+    snprintf(state->marker, sizeof(state->marker), "%s",
+             marker_text);
 }
 
 void crazypod_menu_list_refresh_row(
@@ -91,12 +174,38 @@ void crazypod_menu_list_refresh_row(
     lv_opa_t icon_opa, const char *marker_text, lv_opa_t marker_opa)
 {
     lv_obj_t *box;
+    struct crazypod_menu_row_state *applied;
 
     if(row < 0 || row >= CRAZYPOD_MENU_LIST_ROWS)
         return;
     box = view.rows[row];
     if(box == NULL)
         return;
+    if(title == NULL)
+        title = "";
+    if(detail == NULL)
+        detail = "";
+    if(marker_text == NULL)
+        marker_text = "";
+    applied = &view.applied[row];
+    /*
+     * LVGL style setters do not short-circuit on equal
+     * values; each one invalidates the row. Skip rows
+     * whose full applied state is unchanged so moving
+     * the selection only repaints the two rows whose
+     * selected flag flipped.
+     */
+    if(row_state_matches(
+           applied, visible, title, detail, selected, light,
+           label_opa, panel_color, primary_color,
+           secondary_color, gradient, icon, icon_opa,
+           marker_text, marker_opa))
+        return;
+    row_state_store(
+        applied, visible, title, detail, selected, light,
+        label_opa, panel_color, primary_color,
+        secondary_color, gradient, icon, icon_opa,
+        marker_text, marker_opa);
     if(!visible) {
         crazypod_marquee_configure(
             view.labels[row], false);
@@ -107,21 +216,18 @@ void crazypod_menu_list_refresh_row(
     lv_obj_remove_flag(box, LV_OBJ_FLAG_HIDDEN);
     if(view.labels[row] != NULL) {
         crazypod_marquee_set_text(
-            view.labels[row],
-            title != NULL ? title : "",
-            selected);
+            view.labels[row], title, selected);
         lv_obj_set_style_text_opa(view.labels[row], label_opa, 0);
     }
     if(view.details[row] != NULL) {
-        const char *text = detail != NULL ? detail : "";
-
-        if(strcmp(lv_label_get_text(view.details[row]), text) != 0)
-            CP_LV_LABEL_SET_TEXT(view.details[row], text);
+        if(strcmp(lv_label_get_text(view.details[row]),
+                  detail) != 0)
+            CP_LV_LABEL_SET_TEXT(view.details[row], detail);
         lv_obj_set_style_text_opa(
             view.details[row], selected ? 170 : 120, 0);
         if(light && view.labels[row] != NULL)
             lv_obj_set_y(view.labels[row],
-                         text[0] != '\0' ? 4 : 8);
+                         detail[0] != '\0' ? 4 : 8);
     }
     if(light) {
         /* Light rows stay transparent; the left bar is the
@@ -165,10 +271,9 @@ void crazypod_menu_list_refresh_row(
         }
     }
     if(view.markers[row] != NULL) {
-        const char *text = marker_text != NULL ? marker_text : "";
-
-        if(strcmp(lv_label_get_text(view.markers[row]), text) != 0)
-            CP_LV_LABEL_SET_TEXT(view.markers[row], text);
+        if(strcmp(lv_label_get_text(view.markers[row]),
+                  marker_text) != 0)
+            CP_LV_LABEL_SET_TEXT(view.markers[row], marker_text);
         lv_obj_set_style_text_opa(view.markers[row], marker_opa, 0);
     }
 }
@@ -177,6 +282,12 @@ void crazypod_menu_list_refresh_scroll(int y, int height)
 {
     if(view.scroll_thumb == NULL)
         return;
+    if(view.scroll_valid && view.scroll_y == y &&
+       view.scroll_height == height)
+        return;
+    view.scroll_valid = true;
+    view.scroll_y = y;
+    view.scroll_height = height;
     lv_obj_set_y(view.scroll_thumb, y);
     lv_obj_set_height(view.scroll_thumb, height);
 }

@@ -400,10 +400,9 @@ void crazypod_route_renderer_render(
         lv_color_hex(background), 0);
     lv_obj_set_style_bg_opa(
         content, LV_OPA_COVER, 0);
-    crazypod_ui_widget_box(
-        content,
-        0, 0, LCD_WIDTH, LCD_HEIGHT, 0,
-        background, LV_OPA_COVER);
+    /* The content background above already fills the
+     * screen; a second opaque full-screen box would
+     * only add a 76.8K-pixel overdraw layer. */
     menu_wallpaper = solid_black || book_reader || fullscreen || lightly
         ? NULL : crazypod_custom_menu_wallpaper();
     if(menu_wallpaper != NULL) {
@@ -421,7 +420,6 @@ void crazypod_route_renderer_render(
         lv_obj_set_style_opa(
             content,
             LV_OPA_COVER, 0);
-        lv_obj_invalidate(content);
     }
     crazypod_status_bar_set_visible(
         1, !hide_status &&

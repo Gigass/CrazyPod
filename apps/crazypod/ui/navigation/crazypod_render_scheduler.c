@@ -98,6 +98,14 @@ int crazypod_render_scheduler_wait_ticks(long now)
     int wait = HZ > 0 ? HZ : 1;
     int pending_wait;
 
+    if(scheduler.rows_pending) {
+        /* Row refresh runs on the frame clock; without
+         * this the last scroll step could wait for the
+         * one-second static timeout before repainting. */
+        pending_wait = HZ / 50 > 0 ? HZ / 50 : 1;
+        if(pending_wait < wait)
+            wait = pending_wait;
+    }
     if(scheduler.route_pending) {
         pending_wait = wait_until(scheduler.route_due, now);
         if(pending_wait < wait)
@@ -108,7 +116,12 @@ int crazypod_render_scheduler_wait_ticks(long now)
         if(pending_wait < wait)
             wait = pending_wait;
     }
-    if(crazypod_preview_motion_media_refresh_pending()) {
+    if(crazypod_preview_motion_media_refresh_pending() &&
+       !scheduler.preview_pending) {
+        /* When a preview settle blocks the media refresh,
+         * the preview deadline above already governs the
+         * wake-up; counting the overdue media deadline
+         * too would spin the loop at 100 Hz until then. */
         pending_wait = wait_until(
             crazypod_preview_motion_media_due(), now);
         if(pending_wait < wait)
