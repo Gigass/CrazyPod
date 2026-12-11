@@ -69,13 +69,13 @@ static bool read_exact(int fd, void *buffer, size_t size)
 static bool load_icon(struct icon_slot *slot, const char *path)
 {
     uint8_t header[54];
-    uint8_t row[ICON_ROW_BYTES];
     uint32_t pixel_offset;
     int32_t width;
     int32_t height;
     bool top_down;
     int fd;
-    int source_row;
+    int row;
+    int pixel;
 
     fd = open(path, O_RDONLY);
     if(fd < 0)
@@ -95,37 +95,41 @@ static bool load_icon(struct icon_slot *slot, const char *path)
        read_le16(header + 26) != 1 ||
        read_le16(header + 28) != 32 ||
        read_le32(header + 30) != 0 ||
-       lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0) {
+       lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0 ||
+       !read_exact(fd, slot->premultiplied, ICON_BYTES)) {
         close(fd);
         return false;
     }
+    close(fd);
 
-    for(source_row = 0; source_row < ICON_HEIGHT; ++source_row) {
-        int target_row = top_down
-            ? source_row : ICON_HEIGHT - 1 - source_row;
-        uint8_t *target =
-            slot->premultiplied + target_row * ICON_ROW_BYTES;
-        int pixel;
+    if(!top_down) {
+        static uint8_t swap_row[ICON_ROW_BYTES];
 
-        if(!read_exact(fd, row, sizeof(row))) {
-            close(fd);
-            return false;
-        }
-        for(pixel = 0; pixel < ICON_WIDTH; ++pixel) {
-            const uint8_t *source = row + pixel * 4;
-            uint8_t *destination = target + pixel * 4;
-            unsigned alpha = source[3];
-            int channel;
+        for(row = 0; row < ICON_HEIGHT / 2; ++row) {
+            uint8_t *upper =
+                slot->premultiplied + row * ICON_ROW_BYTES;
+            uint8_t *lower = slot->premultiplied +
+                (ICON_HEIGHT - 1 - row) * ICON_ROW_BYTES;
 
-            for(channel = 0; channel < 3; ++channel) {
-                unsigned product = source[channel] * alpha + 128;
-                destination[channel] =
-                    (product + (product >> 8)) >> 8;
-            }
-            destination[3] = alpha;
+            memcpy(swap_row, upper, ICON_ROW_BYTES);
+            memcpy(upper, lower, ICON_ROW_BYTES);
+            memcpy(lower, swap_row, ICON_ROW_BYTES);
         }
     }
-    close(fd);
+    for(pixel = 0; pixel < ICON_WIDTH * ICON_HEIGHT; ++pixel) {
+        uint8_t *destination = slot->premultiplied + pixel * 4;
+        unsigned alpha = destination[3];
+        int channel;
+
+        if(alpha == 255)
+            continue;
+        for(channel = 0; channel < 3; ++channel) {
+            unsigned product = destination[channel] * alpha + 128;
+
+            destination[channel] =
+                (product + (product >> 8)) >> 8;
+        }
+    }
 
     slot->image.pixels = slot->premultiplied;
     slot->image.width = ICON_WIDTH;
@@ -153,6 +157,22 @@ void crazypod_icons_load_theme(int theme)
     if(theme == loaded_theme)
         return;
     for(i = 0; i < CRAZYPOD_ICON_COUNT; ++i) {
+        int earlier;
+
+        /* mini_apps appears twice in the table; share
+         * the first slot's pixels instead of decoding
+         * and storing the same bitmap again. */
+        for(earlier = 0; earlier < i; ++earlier) {
+            if(strcmp(app_paths[earlier], app_paths[i]) == 0)
+                break;
+        }
+        if(earlier < i) {
+            slots[i].image = slots[earlier].image;
+            slots[i].valid = slots[earlier].valid;
+            if(!slots[i].valid)
+                complete = false;
+            continue;
+        }
         snprintf(path, sizeof(path),
                  "/.rockbox/crazypod/icons/%s/%s.bmp",
                  theme_paths[theme], app_paths[i]);

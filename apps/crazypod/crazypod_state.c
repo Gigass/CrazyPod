@@ -769,13 +769,40 @@ static bool write_exact(int fd, const void *buffer, size_t size)
     return true;
 }
 
+static char state_read_buffer[4096];
+static size_t state_read_pos;
+static size_t state_read_len;
+static int state_read_fd = -1;
+
 static int read_line(int fd, char *line, size_t size)
 {
     size_t length = 0;
-    char character;
-    int result;
+    bool any = false;
 
-    while((result = read(fd, &character, 1)) == 1) {
+    if(fd != state_read_fd) {
+        state_read_fd = fd;
+        state_read_pos = 0;
+        state_read_len = 0;
+    }
+    for(;;) {
+        char character;
+
+        if(state_read_pos >= state_read_len) {
+            ssize_t count = read(
+                fd, state_read_buffer,
+                sizeof(state_read_buffer));
+
+            if(count <= 0) {
+                state_read_fd = -1;
+                state_read_pos = 0;
+                state_read_len = 0;
+                break;
+            }
+            state_read_pos = 0;
+            state_read_len = (size_t)count;
+        }
+        character = state_read_buffer[state_read_pos++];
+        any = true;
         if(character == '\n')
             break;
         if(character == '\r')
@@ -784,7 +811,7 @@ static int read_line(int fd, char *line, size_t size)
             line[length++] = character;
     }
     line[length] = '\0';
-    return result == 1 || length > 0 ? (int)length : -1;
+    return any || length > 0 ? (int)length : -1;
 }
 
 static void copy_current_eq_settings(struct crazypod_state_disk *state)
