@@ -19,6 +19,7 @@ enum crazypod_glass_slot {
 fb_data *crazypod_glass_slot_pixels(enum crazypod_glass_slot slot);
 lv_image_dsc_t *crazypod_glass_slot_descriptor(
     enum crazypod_glass_slot slot);
+void crazypod_glass_slots_invalidate(void);
 void crazypod_glass_slots_configure(
     crazypod_glass_boost_callback boost);
 bool crazypod_glass_slot_prepare_frame(
