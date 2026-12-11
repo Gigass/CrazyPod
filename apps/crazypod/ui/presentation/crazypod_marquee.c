@@ -59,22 +59,25 @@ static void prepare_template(void)
     marquee_template_ready = true;
 }
 
-static void configure(
+static lv_label_long_mode_t configure(
     lv_obj_t *label, bool active, bool center_when_static)
 {
     lv_label_long_mode_t mode;
     uint32_t speed = lv_anim_speed(CRAZYPOD_MARQUEE_SPEED);
 
     if(label == NULL)
-        return;
+        return LV_LABEL_LONG_MODE_DOTS;
     mode = marquee_mode(label, active);
     prepare_template();
-    if(center_when_static)
-        lv_obj_set_style_text_align(
-            label,
+    if(center_when_static) {
+        lv_text_align_t align =
             mode == LV_LABEL_LONG_MODE_SCROLL_CIRCULAR
-                ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER,
-            0);
+                ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER;
+
+        if(lv_obj_get_style_text_align(label, LV_PART_MAIN) !=
+           align)
+            lv_obj_set_style_text_align(label, align, 0);
+    }
     if(lv_obj_get_style_anim_duration(
            label, LV_PART_MAIN) != speed)
         lv_obj_set_style_anim_duration(label, speed, 0);
@@ -84,17 +87,18 @@ static void configure(
             label, &marquee_template, 0);
     if(lv_label_get_long_mode(label) != mode)
         lv_label_set_long_mode(label, mode);
+    return mode;
 }
 
 void crazypod_marquee_configure(lv_obj_t *label, bool active)
 {
-    configure(label, active, false);
+    (void)configure(label, active, false);
 }
 
 void crazypod_marquee_configure_centered(
     lv_obj_t *label, bool active)
 {
-    configure(label, active, true);
+    (void)configure(label, active, true);
 }
 
 void crazypod_marquee_set_paused(lv_obj_t *label, bool paused)
@@ -116,6 +120,7 @@ void crazypod_marquee_set_text(
     lv_obj_t *label, const char *text, bool active)
 {
     bool changed;
+    lv_label_long_mode_t mode;
 
     if(label == NULL)
         return;
@@ -124,9 +129,13 @@ void crazypod_marquee_set_text(
     changed = strcmp(lv_label_get_text(label), text) != 0;
     if(changed)
         CP_LV_LABEL_SET_TEXT(label, text);
-    crazypod_marquee_configure(label, active);
+    /* configure() already measured the text once; reuse
+     * its mode instead of measuring a second time. The
+     * repeated set_long_mode on a text change is kept:
+     * it resets the scroll offset and animation. */
+    mode = configure(label, active, false);
     if(changed)
-        lv_label_set_long_mode(label, marquee_mode(label, active));
+        lv_label_set_long_mode(label, mode);
 }
 
 #endif

@@ -28,8 +28,8 @@ void crazypod_eq_studio_close(void);
 void crazypod_eq_studio_toggle_editing(void);
 void crazypod_eq_studio_cycle_mode(void);
 void crazypod_eq_studio_toggle_enabled(void);
-void crazypod_eq_studio_adjust(int direction);
-void crazypod_eq_studio_select_band(int direction);
+bool crazypod_eq_studio_adjust(int direction);
+bool crazypod_eq_studio_select_band(int direction);
 struct crazypod_eq_studio_model crazypod_eq_studio_model(void);
 const char *crazypod_eq_studio_mode_title(
     enum crazypod_eq_studio_mode mode);

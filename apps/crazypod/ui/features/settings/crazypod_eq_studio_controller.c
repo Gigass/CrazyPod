@@ -80,50 +80,68 @@ static void apply_band(void)
     crazypod_state_mark_dirty();
 }
 
-void crazypod_eq_studio_adjust(int direction)
+bool crazypod_eq_studio_adjust(int direction)
 {
     struct eq_band_setting *band;
     int next;
+    int clamped;
 
     if(direction == 0)
-        return;
-    if(!editing) {
-        crazypod_eq_studio_select_band(direction);
-        return;
-    }
+        return false;
+    if(!editing)
+        return crazypod_eq_studio_select_band(direction);
     band = &global_settings.eq_band_settings[selected_band];
     switch(selected_mode) {
     case CRAZYPOD_EQ_STUDIO_CUTOFF:
         next = band->cutoff + direction * CUTOFF_STEP;
-        band->cutoff = clamp(next, CUTOFF_MIN, CUTOFF_MAX);
+        clamped = clamp(next, CUTOFF_MIN, CUTOFF_MAX);
+        if(clamped == band->cutoff)
+            return false;
+        band->cutoff = clamped;
         apply_band();
         break;
     case CRAZYPOD_EQ_STUDIO_Q:
         next = band->q + direction * Q_STEP;
-        band->q = clamp(next, Q_MIN, Q_MAX);
+        clamped = clamp(next, Q_MIN, Q_MAX);
+        if(clamped == band->q)
+            return false;
+        band->q = clamped;
         apply_band();
         break;
     case CRAZYPOD_EQ_STUDIO_PRECUT:
         next = global_settings.eq_precut + direction * PRECUT_STEP;
-        global_settings.eq_precut =
-            clamp(next, PRECUT_MIN, PRECUT_MAX);
+        clamped = clamp(next, PRECUT_MIN, PRECUT_MAX);
+        if(clamped == global_settings.eq_precut)
+            return false;
+        global_settings.eq_precut = clamped;
         dsp_set_eq_precut(global_settings.eq_precut);
         crazypod_state_mark_dirty();
         break;
     case CRAZYPOD_EQ_STUDIO_GAIN:
     default:
         next = band->gain + direction * GAIN_STEP;
-        band->gain = clamp(next, GAIN_MIN, GAIN_MAX);
+        clamped = clamp(next, GAIN_MIN, GAIN_MAX);
+        if(clamped == band->gain)
+            return false;
+        band->gain = clamped;
         apply_band();
         break;
     }
+    return true;
 }
 
-void crazypod_eq_studio_select_band(int direction)
+bool crazypod_eq_studio_select_band(int direction)
 {
-    if(direction != 0)
-        selected_band = clamp(
-            selected_band + direction, 0, EQ_NUM_BANDS - 1);
+    int next;
+
+    if(direction == 0)
+        return false;
+    next = clamp(
+        selected_band + direction, 0, EQ_NUM_BANDS - 1);
+    if(next == selected_band)
+        return false;
+    selected_band = next;
+    return true;
 }
 
 struct crazypod_eq_studio_model crazypod_eq_studio_model(void)

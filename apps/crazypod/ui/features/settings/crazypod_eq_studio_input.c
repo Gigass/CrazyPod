@@ -13,16 +13,19 @@ void crazypod_eq_studio_input_handle(
 {
     bool changed = true;
 
+    /* At a limit the adjust/select reports no change,
+     * so scrolling further neither re-applies the DSP
+     * coefficients nor rebuilds the page. */
     if(event->base == BUTTON_SCROLL_FWD)
-        crazypod_eq_studio_adjust(
+        changed = crazypod_eq_studio_adjust(
             crazypod_input_wheel_steps(event, 8));
     else if(event->base == BUTTON_SCROLL_BACK)
-        crazypod_eq_studio_adjust(
+        changed = crazypod_eq_studio_adjust(
             -crazypod_input_wheel_steps(event, 8));
     else if(event->base == BUTTON_RIGHT)
-        crazypod_eq_studio_select_band(1);
+        changed = crazypod_eq_studio_select_band(1);
     else if(event->base == BUTTON_LEFT)
-        crazypod_eq_studio_select_band(-1);
+        changed = crazypod_eq_studio_select_band(-1);
     else if(event->base == BUTTON_SELECT && !event->repeated)
         crazypod_eq_studio_toggle_editing();
     else if(event->base == BUTTON_PLAY && !event->repeated) {

@@ -121,6 +121,8 @@ struct lock_screen_state {
     int date_y;
     int media_artwork_bank;
     bool media_active;
+    bool media_layout_applied;
+    bool media_layout_active;
     char media_track_path[MAX_PATH];
     const lv_image_dsc_t *media_artwork_descriptor;
     unsigned media_artwork_generation;
@@ -171,7 +173,8 @@ static int smooth_step(int progress)
 
 static void set_hidden(lv_obj_t *object, bool hidden)
 {
-    if(object == NULL)
+    if(object == NULL ||
+       lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN) == hidden)
         return;
     if(hidden)
         lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
@@ -254,7 +257,7 @@ static void refresh_media_corners(void)
     lv_obj_invalidate(lock_state.media_panel);
 }
 
-static void set_media_label_text(
+static bool set_media_label_text(
     lv_obj_t *label, const char *text, unsigned font_size)
 {
     const char *safe_text = text != NULL ? text : "";
@@ -262,13 +265,14 @@ static void set_media_label_text(
 
     if(label == NULL ||
        strcmp(lv_label_get_text(label), resolved_text) == 0)
-        return;
+        return false;
     /* Use the runtime Noto face explicitly: metadata is empty at creation,
      * so a later LVGL-only text update cannot infer that CJK glyphs are
      * required. The same face keeps Latin and CJK tracks metrically stable. */
     lv_obj_set_style_text_font(
         label, crazypod_runtime_font_at_size(font_size), 0);
     lv_label_set_text(label, resolved_text);
+    return true;
 }
 
 static void refresh_media_material(void)
@@ -414,6 +418,8 @@ static void apply_media_layout(bool media_active)
             153 - lv_obj_get_y(lock_state.hint_label));
     }
     layout_lock_row();
+    lock_state.media_layout_applied = true;
+    lock_state.media_layout_active = media_active;
 }
 
 static const lv_image_dsc_t *prepare_media_artwork(
@@ -511,6 +517,10 @@ void crazypod_lock_screen_update_media(
     if(lock_state.root == NULL)
         return;
     if(!active) {
+        if(!lock_state.media_active &&
+           lock_state.media_layout_applied &&
+           !lock_state.media_layout_active)
+            return;
         lock_state.media_active = false;
         lock_state.media_track_path[0] = '\0';
         lock_state.media_artwork_descriptor = NULL;
@@ -524,30 +534,39 @@ void crazypod_lock_screen_update_media(
     if(!lock_state.media_active)
         refresh_media_material();
     lock_state.media_active = true;
-    apply_media_layout(true);
+    /* Layout and marquee measurement depend only on the
+     * media-active state and the metadata text, so a tick
+     * that only advances playback position skips both. */
+    if(!lock_state.media_layout_applied ||
+       !lock_state.media_layout_active)
+        apply_media_layout(true);
     if(snapshot->metadata_ready) {
-        set_media_label_text(
-            lock_state.media_title,
-            snapshot->title != NULL && snapshot->title[0] != '\0'
-                ? snapshot->title : CP_TR("Untitled"),
-            MEDIA_TITLE_FONT_SIZE);
-        set_media_label_text(
-            lock_state.media_artist,
-            snapshot->artist != NULL && snapshot->artist[0] != '\0'
-                ? snapshot->artist : CP_TR("Unknown Artist"),
-            MEDIA_ARTIST_FONT_SIZE);
-        set_media_label_text(
-            lock_state.media_album, snapshot->album,
-            MEDIA_ALBUM_FONT_SIZE);
+        if(set_media_label_text(
+               lock_state.media_title,
+               snapshot->title != NULL &&
+                   snapshot->title[0] != '\0'
+                   ? snapshot->title : CP_TR("Untitled"),
+               MEDIA_TITLE_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_title, true);
+        if(set_media_label_text(
+               lock_state.media_artist,
+               snapshot->artist != NULL &&
+                   snapshot->artist[0] != '\0'
+                   ? snapshot->artist
+                   : CP_TR("Unknown Artist"),
+               MEDIA_ARTIST_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_artist, true);
+        if(set_media_label_text(
+               lock_state.media_album, snapshot->album,
+               MEDIA_ALBUM_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_album, true);
         set_hidden(lock_state.media_album,
-                   snapshot->album == NULL || snapshot->album[0] == '\0');
+                   snapshot->album == NULL ||
+                   snapshot->album[0] == '\0');
     }
-    crazypod_marquee_configure_centered(
-        lock_state.media_title, true);
-    crazypod_marquee_configure_centered(
-        lock_state.media_artist, true);
-    crazypod_marquee_configure_centered(
-        lock_state.media_album, true);
 
     duration = snapshot->length_ms;
     position = snapshot->elapsed_ms;
@@ -556,7 +575,10 @@ void crazypod_lock_screen_update_media(
     progress_width = duration > 0
         ? (int)((uint64_t)position * MEDIA_PROGRESS_WIDTH / duration)
         : 0;
-    lv_obj_set_width(lock_state.media_progress_fill, progress_width);
+    if(lv_obj_get_width(lock_state.media_progress_fill) !=
+       progress_width)
+        lv_obj_set_width(
+            lock_state.media_progress_fill, progress_width);
     format_media_time(elapsed, sizeof(elapsed), position);
     format_media_time(remaining, sizeof(remaining),
                       duration > position ? duration - position : 0);
@@ -575,8 +597,8 @@ void crazypod_lock_screen_update_media(
         lock_state.media_artwork_symbol,
         lock_state.media_has_artwork || !snapshot->playing);
     set_hidden(lock_state.media_pause_overlay, snapshot->playing);
-    if(lock_state.locked)
-        lv_obj_invalidate(lock_state.root);
+    /* Changed objects invalidate their own area; a whole
+     * root invalidate would repaint the wallpaper at 4 Hz. */
 }
 
 void crazypod_lock_screen_refresh_clock(void)
@@ -610,9 +632,13 @@ void crazypod_lock_screen_refresh_clock(void)
              crazypod_l10n_text(months[month]), now->tm_mday);
     if(strcmp(lv_label_get_text(lock_state.time_label), time_text) != 0)
         CP_LV_LABEL_SET_TEXT(lock_state.time_label, time_text);
-    if(strcmp(lv_label_get_text(lock_state.date_label), date_text) != 0)
+    if(strcmp(lv_label_get_text(lock_state.date_label), date_text) != 0) {
         CP_LV_LABEL_SET_TEXT(lock_state.date_label, date_text);
-    layout_lock_row();
+        /* The lock row geometry depends on the date text
+         * width and the media layout, both of which call
+         * layout_lock_row() when they change. */
+        layout_lock_row();
+    }
 }
 
 void crazypod_lock_screen_refresh_appearance(void)

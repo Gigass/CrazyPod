@@ -53,8 +53,12 @@
     ((HZ / 12) > 0 ? (HZ / 12) : 1)
 #define CRAZYPOD_NOW_LYRICS_SCROLL_HOLD \
     ((HZ * 2) > 0 ? (HZ * 2) : 1)
+/* 5 fps: the wave is a decorative fake waveform, and
+ * halving its full-surface repaint is the cheapest
+ * sustained saving on this page. The phase advances by
+ * two steps per frame so the motion speed is unchanged. */
 #define CRAZYPOD_NOW_WAVE_FRAME_TICKS \
-    ((HZ / 10) > 0 ? (HZ / 10) : 1)
+    ((HZ / 5) > 0 ? (HZ / 5) : 1)
 
 static struct crazypod_now_screen_view now_view;
 static char rendered_track_path[MAX_PATH];
@@ -553,7 +557,7 @@ void crazypod_now_screen_tick_wave(long now, bool active, bool blocked)
         return;
     now_view.wave_tick = now;
     now_view.wave_playing = true;
-    wave_phase = (wave_phase + 1) & 0x7fff;
+    wave_phase = (wave_phase + 2) & 0x7fff;
     lv_obj_invalidate(now_view.wave_surface);
 }
 
@@ -603,12 +607,18 @@ void crazypod_now_screen_update_playback(
             x = 0;
         if(x > 281)
             x = 281;
-        lv_obj_set_x(now_view.progress_marker, x);
+        if(lv_obj_get_x(now_view.progress_marker) != x)
+            lv_obj_set_x(now_view.progress_marker, x);
         format_time_ms(elapsed_ms, elapsed, sizeof(elapsed));
         format_time_ms(left, remaining + 1, sizeof(remaining) - 1);
         remaining[0] = '-';
-        CP_LV_LABEL_SET_TEXT(now_view.elapsed, elapsed);
-        CP_LV_LABEL_SET_TEXT(now_view.remaining, remaining);
+        /* Called every 250 ms, but the text changes only
+         * once a second; set_text reallocates and
+         * invalidates even for an identical string. */
+        if(label_text_changed(now_view.elapsed, elapsed))
+            CP_LV_LABEL_SET_TEXT(now_view.elapsed, elapsed);
+        if(label_text_changed(now_view.remaining, remaining))
+            CP_LV_LABEL_SET_TEXT(now_view.remaining, remaining);
     }
 }
 

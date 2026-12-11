@@ -51,6 +51,11 @@ struct choice_overlay_view {
     lv_obj_t *receipt_label;
     lv_obj_t *bars[CHOICE_ROWS];
     struct crazypod_popup_geometry geometry;
+    int row_index[CHOICE_ROWS];
+    bool row_selected[CHOICE_ROWS];
+    bool row_current[CHOICE_ROWS];
+    bool row_has_color[CHOICE_ROWS];
+    uint32_t row_color[CHOICE_ROWS];
     int row_width;
     int row_y;
     int visible_start;
@@ -144,6 +149,20 @@ static struct crazypod_popup_geometry calculate_geometry(void)
     int width;
     int height;
 
+    if(crazypod_choice_overlay_light) {
+        /* The light layout is a full page below the status
+         * bar; measuring the title and every item (100
+         * rows for a year picker) only to discard the
+         * result was pure waste. */
+        struct crazypod_popup_geometry page;
+
+        view.row_y = 24;
+        page.x = 0;
+        page.y = 32;
+        page.width = LCD_WIDTH;
+        page.height = LCD_HEIGHT - 32;
+        return page;
+    }
     title_width = crazypod_popup_text_width(
         view.callbacks.title(
             view.kind, view.id, view.callbacks.context),
@@ -168,28 +187,30 @@ static struct crazypod_popup_geometry calculate_geometry(void)
         ? view.count : visible_cap();
     if(visible_rows < 1)
         visible_rows = 1;
-    view.row_y = crazypod_choice_overlay_light ? 24
-        : view.action_layout
+    view.row_y = view.action_layout
         ? POPUP_ACTION_ROW_Y : POPUP_CHOICE_ROW_Y;
     height = view.row_y +
         visible_rows * POPUP_ROW_HEIGHT +
         POPUP_BOTTOM_PADDING;
-    if(crazypod_choice_overlay_light) {
-        struct crazypod_popup_geometry page;
-
-        page.x = 0;
-        page.y = 32;
-        page.width = LCD_WIDTH;
-        page.height = LCD_HEIGHT - 32;
-        return page;
-    }
     return crazypod_popup_centered_geometry(width, height);
+}
+
+static void set_label_text_if_changed(
+    lv_obj_t *label, const char *text)
+{
+    const char *resolved = crazypod_l10n_text(
+        text != NULL ? text : "");
+
+    if(label != NULL &&
+       strcmp(lv_label_get_text(label), resolved) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
 }
 
 static void refresh(void)
 {
     int start;
     int row;
+    int current_index;
     char value[160];
 
     if(view.root == NULL || view.panel == NULL ||
@@ -206,12 +227,12 @@ static void refresh(void)
     if(view.selected >= view.count)
         view.selected = view.count - 1;
 
-    CP_LV_LABEL_SET_TEXT(
+    set_label_text_if_changed(
         view.title,
         view.callbacks.title(
             view.kind, view.id, view.callbacks.context));
     if(view.action_layout)
-        CP_LV_LABEL_SET_TEXT(view.value, "");
+        set_label_text_if_changed(view.value, "");
     else {
         snprintf(
             value, sizeof(value), CP_FMT("%s  %d/%d"),
@@ -219,7 +240,7 @@ static void refresh(void)
                 view.kind, view.id, view.selected,
                 view.callbacks.context),
             view.selected + 1, view.count);
-        CP_LV_LABEL_SET_TEXT(view.value, value);
+        set_label_text_if_changed(view.value, value);
     }
 
     if(view.count <= visible_cap())
@@ -233,26 +254,59 @@ static void refresh(void)
     }
 
     view.visible_start = start;
+    current_index = view.callbacks.current_index(
+        view.kind, view.id, view.callbacks.context);
     for(row = 0; row < CHOICE_ROWS; ++row) {
         int index = start + row;
         bool selected = index == view.selected;
         bool current;
         uint32_t swatch_color = COLOR_WHITE;
         bool has_color;
+        const char *title;
 
         if(index >= view.count || row >= visible_cap()) {
-            lv_obj_add_flag(view.rows[row], LV_OBJ_FLAG_HIDDEN);
+            if(!lv_obj_has_flag(
+                   view.rows[row], LV_OBJ_FLAG_HIDDEN))
+                lv_obj_add_flag(
+                    view.rows[row], LV_OBJ_FLAG_HIDDEN);
+            view.row_index[row] = -1;
             continue;
         }
-        current = index == view.callbacks.current_index(
-            view.kind, view.id, view.callbacks.context);
+        current = index == current_index;
+        title = view.callbacks.item_title(
+            view.kind, view.id, index,
+            view.callbacks.context);
+        has_color = view.callbacks.item_color(
+            view.kind, view.id, index, &swatch_color,
+            view.callbacks.context);
+        /* Moving the selection within an unchanged window
+         * only restyles the old and new rows; the other
+         * rows keep their label, marker, swatch and
+         * opacity, so skip their style writes entirely.
+         * The title is still compared in case the same
+         * index now resolves to different text. */
+        if(view.row_index[row] == index &&
+           view.row_selected[row] == selected &&
+           view.row_current[row] == current &&
+           view.row_has_color[row] == has_color &&
+           view.row_color[row] == swatch_color &&
+           !lv_obj_has_flag(
+               view.rows[row], LV_OBJ_FLAG_HIDDEN) &&
+           strcmp(lv_label_get_text(view.labels[row]),
+                  crazypod_l10n_text(
+                      title != NULL ? title : "")) == 0) {
+            if(lv_obj_get_width(view.hold_fills[row]) != 0)
+                lv_obj_set_width(view.hold_fills[row], 0);
+            continue;
+        }
+        view.row_index[row] = index;
+        view.row_selected[row] = selected;
+        view.row_current[row] = current;
+        view.row_has_color[row] = has_color;
+        view.row_color[row] = swatch_color;
         lv_obj_remove_flag(view.rows[row], LV_OBJ_FLAG_HIDDEN);
-        CP_LV_LABEL_SET_TEXT(
-            view.labels[row],
-            view.callbacks.item_title(
-                view.kind, view.id, index,
-                view.callbacks.context));
-        CP_LV_LABEL_SET_TEXT(
+        set_label_text_if_changed(view.labels[row], title);
+        set_label_text_if_changed(
             view.markers[row],
             current ? LV_SYMBOL_OK :
             crazypod_choice_overlay_light ? "" :
@@ -287,11 +341,9 @@ static void refresh(void)
         lv_obj_set_style_text_opa(
             view.markers[row], current ? 235 :
             selected ? 190 : 80, 0);
-        lv_obj_set_width(view.hold_fills[row], 0);
+        if(lv_obj_get_width(view.hold_fills[row]) != 0)
+            lv_obj_set_width(view.hold_fills[row], 0);
 
-        has_color = view.callbacks.item_color(
-            view.kind, view.id, index, &swatch_color,
-            view.callbacks.context);
         lv_obj_set_style_bg_color(
             view.swatches[row],
             lv_color_hex(has_color ? swatch_color : COLOR_WHITE), 0);
@@ -329,16 +381,26 @@ static void refresh(void)
             thumb_height = 12;
         thumb_y = track_y + (track_height - thumb_height) *
             view.selected / (view.count - 1);
-        lv_obj_set_y(view.scroll_thumb, thumb_y);
-        lv_obj_set_height(view.scroll_thumb, thumb_height);
-        lv_obj_remove_flag(
-            view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(
-            view.scroll_track, LV_OBJ_FLAG_HIDDEN);
+        if(lv_obj_get_y(view.scroll_thumb) != thumb_y)
+            lv_obj_set_y(view.scroll_thumb, thumb_y);
+        if(lv_obj_get_height(view.scroll_thumb) != thumb_height)
+            lv_obj_set_height(view.scroll_thumb, thumb_height);
+        if(lv_obj_has_flag(
+               view.scroll_thumb, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_remove_flag(
+                view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
+        if(lv_obj_has_flag(
+               view.scroll_track, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_remove_flag(
+                view.scroll_track, LV_OBJ_FLAG_HIDDEN);
     }
     else {
-        lv_obj_add_flag(view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(view.scroll_track, LV_OBJ_FLAG_HIDDEN);
+        if(!lv_obj_has_flag(
+               view.scroll_thumb, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
+        if(!lv_obj_has_flag(
+               view.scroll_track, LV_OBJ_FLAG_HIDDEN))
+            lv_obj_add_flag(view.scroll_track, LV_OBJ_FLAG_HIDDEN);
     }
 }
 
@@ -379,6 +441,8 @@ void crazypod_choice_overlay_show(
         return;
 
     crazypod_choice_overlay_dismiss();
+    for(row = 0; row < CHOICE_ROWS; ++row)
+        view.row_index[row] = -1;
     crazypod_choice_overlay_light =
         crazypod_ui_widget_light_mode();
     view.kind = kind;
@@ -616,7 +680,13 @@ void crazypod_choice_overlay_show_receipt(
             label_height + 10);
     old_panel = view.panel;
     set_content_hidden(true);
-    lv_refr_now(NULL);
+    /* The dark panel is frosted glass that samples the
+     * backdrop, so the hidden choice content must be
+     * flushed first. The light panel is opaque white and
+     * samples nothing; forcing a full refresh there only
+     * added a frame of latency. */
+    if(!crazypod_choice_overlay_light)
+        lv_refr_now(NULL);
     new_panel = view.callbacks.create_panel(
         view.root, geometry.x, geometry.y,
         geometry.width, geometry.height,

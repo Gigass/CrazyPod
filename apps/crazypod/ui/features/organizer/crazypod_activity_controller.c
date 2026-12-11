@@ -16,6 +16,7 @@ static bool stopwatch_running;
 static long stopwatch_started_at;
 static long stopwatch_accumulated_ticks;
 static long stopwatch_last_render_tick;
+static long stopwatch_last_hundredths = -1;
 static long stopwatch_laps[STOPWATCH_LAP_CAPACITY];
 static int stopwatch_lap_count;
 static int stopwatch_style;
@@ -24,7 +25,9 @@ static long stopwatch_reset_deadline;
 static bool workout_running;
 static long workout_started_at;
 static long workout_accumulated_ticks;
-static long workout_last_render_tick;
+static long workout_last_render_second = -1;
+static long workout_render_attempt_tick;
+static bool workout_render_retry_done = true;
 static int workout_activity;
 
 static struct crazypod_activity_action action(
@@ -119,6 +122,7 @@ struct crazypod_activity_action crazypod_activity_activate(
             stopwatch_running = true;
         }
         stopwatch_last_render_tick = now;
+        stopwatch_last_hundredths = -1;
         return action(CRAZYPOD_ACTIVITY_ACTION_RENDER);
     case WORKOUT_ROUTE_MENU:
         if(state->selected == 0)
@@ -134,7 +138,11 @@ struct crazypod_activity_action crazypod_activity_activate(
     case WORKOUT_ROUTE_READY:
         workout_accumulated_ticks = 0;
         workout_started_at = now;
-        workout_last_render_tick = now;
+        /* The push renders second zero; the next service
+         * render is due when the displayed second changes. */
+        workout_last_render_second = 0;
+        workout_render_attempt_tick = now;
+        workout_render_retry_done = true;
         workout_running = true;
         return push(WORKOUT_ROUTE_ACTIVE, -1);
     case WORKOUT_ROUTE_ACTIVE:
@@ -260,11 +268,19 @@ bool crazypod_activity_service_stopwatch(
         stopwatch_reset_deadline = 0;
         render = true;
     }
-    if(stopwatch_running &&
+    if(stopwatch_running && ticks_per_second > 0 &&
        !TIME_BEFORE(
            now, stopwatch_last_render_tick + ticks_per_second / 10)) {
-        stopwatch_last_render_tick = now;
-        render = true;
+        long hundredths = stopwatch_elapsed(now) * 100 /
+            ticks_per_second;
+
+        /* The page shows hundredths and a tenths second
+         * hand; skip a rebuild when neither can change. */
+        if(hundredths != stopwatch_last_hundredths) {
+            stopwatch_last_hundredths = hundredths;
+            stopwatch_last_render_tick = now;
+            render = true;
+        }
     }
     return render;
 }
@@ -272,12 +288,30 @@ bool crazypod_activity_service_stopwatch(
 bool crazypod_activity_service_workout(
     long now, int ticks_per_second)
 {
-    if(!workout_running ||
-       TIME_BEFORE(
-           now, workout_last_render_tick + ticks_per_second / 10))
+    long second;
+
+    if(!workout_running || ticks_per_second <= 0)
         return false;
-    workout_last_render_tick = now;
-    return true;
+    /* The workout page displays whole seconds only, so
+     * rebuilding it at 10 Hz repainted an identical page
+     * nine times out of ten. Render on the second change,
+     * plus one retry half a second later in case the
+     * first render was suppressed by an overlay. */
+    second = workout_elapsed(now) / ticks_per_second;
+    if(second != workout_last_render_second) {
+        workout_last_render_second = second;
+        workout_render_attempt_tick = now;
+        workout_render_retry_done = false;
+        return true;
+    }
+    if(!workout_render_retry_done &&
+       !TIME_BEFORE(
+           now,
+           workout_render_attempt_tick + ticks_per_second / 2)) {
+        workout_render_retry_done = true;
+        return true;
+    }
+    return false;
 }
 
 #ifdef SIMULATOR
@@ -289,6 +323,8 @@ void crazypod_activity_simulator_workout(
     workout_accumulated_ticks = accumulated_ticks;
     workout_started_at = started_at;
     workout_running = running;
+    workout_last_render_second = -1;
+    workout_render_retry_done = true;
 }
 #endif
 

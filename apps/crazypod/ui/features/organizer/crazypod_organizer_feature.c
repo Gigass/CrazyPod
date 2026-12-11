@@ -29,6 +29,7 @@
 #include "crazypod_workout_screen.h"
 
 static long clock_last_render_tick;
+static long clock_last_render_key = -1;
 
 static int today_date(void)
 {
@@ -558,6 +559,22 @@ bool crazypod_organizer_feature_service(
     if(TIME_BEFORE(now, clock_last_render_tick + interval))
         return false;
     clock_last_render_tick = now;
+    if(route == CLOCK_ROUTE_VIEW && ticks_per_second > 0) {
+        struct tm *time = get_time();
+        long key = ((long)time->tm_hour * 3600 +
+                    time->tm_min * 60 + time->tm_sec) * 10 +
+            (now % ticks_per_second) * 10 / ticks_per_second;
+
+        /* Route renders rebuild the whole object tree
+         * (the route renderer cleans the content first),
+         * so resident clock objects are not possible from
+         * here; at least skip a rebuild whose displayed
+         * time, down to the second-hand tenth, is equal
+         * to the previous one. */
+        if(key == clock_last_render_key)
+            return false;
+        clock_last_render_key = key;
+    }
     return true;
 }
 

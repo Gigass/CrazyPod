@@ -692,6 +692,24 @@ void crazypod_choice_coordinator_activate(long now)
         }
         return;
     }
+    if((kind == CRAZYPOD_CHOICE_NOW_PLAYING_THEME ||
+        kind == CRAZYPOD_CHOICE_ICON_THEME ||
+        kind == CRAZYPOD_CHOICE_APPEARANCE ||
+        kind == CRAZYPOD_CHOICE_SETTING ||
+        kind == CRAZYPOD_CHOICE_BOOK_FONT_SIZE ||
+        kind == CRAZYPOD_CHOICE_BOOK_THEME ||
+        (kind == CRAZYPOD_CHOICE_BACKGROUND &&
+         selected != CRAZYPOD_APPEARANCE_COLOR_COUNT + 1)) &&
+       selected == current_index(kind, id, NULL)) {
+        /* Re-selecting the current value used to re-apply
+         * it (appearance reload, theme reload with fsync,
+         * settings save) and show a Saved receipt for a
+         * change that never happened. Just close. The
+         * background "Choose Picture" row is an action,
+         * not a value, so it is excluded above. */
+        crazypod_choice_coordinator_dismiss(false);
+        return;
+    }
     if(kind == CRAZYPOD_CHOICE_NOW_PLAYING_THEME) {
         bool applied =
             crazypod_now_playing_theme_select(selected);
