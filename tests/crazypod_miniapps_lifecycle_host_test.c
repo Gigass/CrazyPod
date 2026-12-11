@@ -181,6 +181,16 @@ int crazypod_miniapp_resource_read(
     return CRAZYPOD_MINIAPP_ERROR_STATE;
 }
 
+int crazypod_miniapp_resource_copy(
+    const struct crazypod_miniapp_metadata *metadata,
+    const char *id, int destination_fd)
+{
+    (void)metadata;
+    (void)id;
+    (void)destination_fd;
+    return CRAZYPOD_MINIAPP_ERROR_STATE;
+}
+
 static bool scene_input(const struct cp_input_event *event)
 {
     (void)event;

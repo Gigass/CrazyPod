@@ -233,6 +233,10 @@ static struct artwork_directory_cache artwork_track_directory;
 static struct artwork_directory_cache artwork_parent_directory;
 static volatile unsigned artwork_cache_generation;
 static bool artwork_validation_required;
+static uint32_t artwork_library_key_cache;
+static unsigned artwork_library_key_generation;
+static int artwork_library_key_album_count;
+static bool artwork_library_key_valid;
 
 static int begin_background_work(void)
 {
@@ -799,7 +803,7 @@ static void resolve_artwork_source(
 static enum artwork_cache_result artwork_cache_load(
     const struct artwork_decode_request *request,
     const struct artwork_source *source, bool validate_source,
-    fb_data *pixels, lv_image_dsc_t *descriptor)
+    fb_data *pixels, lv_image_dsc_t *descriptor, bool header_only)
 {
     struct artwork_cache_header header;
     char path[MAX_PATH];
@@ -847,6 +851,19 @@ static enum artwork_cache_result artwork_cache_load(
            (uint32_t)header.width * header.height * sizeof(fb_data)) {
         close(fd);
         return ARTWORK_CACHE_MISS;
+    }
+    if(header_only) {
+        /* Priming only needs to know the entry exists and
+         * is not truncated; reading the 32 KB pixels for
+         * every album would defeat the cache. A short
+         * file is a miss, exactly as a short pixel read
+         * was. Trailing bytes stay ignored. */
+        bool complete = filesize(fd) >=
+            (off_t)(sizeof(header) + header.data_size);
+
+        close(fd);
+        return complete
+            ? ARTWORK_CACHE_IMAGE : ARTWORK_CACHE_MISS;
     }
     source_pixels =
         request->target_size == CRAZYPOD_ARTWORK_CACHE_SIZE
@@ -1184,7 +1201,23 @@ static uint32_t artwork_library_key(void)
 {
     uint32_t hash = 2166136261u;
     int count = crazypod_music_album_count();
+    unsigned generation = crazypod_music_scan_generation();
     int album_index;
+
+    /* The key walks every album; progress/ready checks
+     * ask for it repeatedly within one scan. The scan
+     * generation changes whenever a catalog is
+     * published or dropped, and the album count guards
+     * the pre-first-scan cached catalog. */
+    mutex_lock(&artwork_mutex);
+    if(artwork_library_key_valid &&
+       artwork_library_key_generation == generation &&
+       artwork_library_key_album_count == count) {
+        hash = artwork_library_key_cache;
+        mutex_unlock(&artwork_mutex);
+        return hash;
+    }
+    mutex_unlock(&artwork_mutex);
 
     hash = hash_bytes(hash, &count, sizeof(count));
     for(album_index = 0; album_index < count; ++album_index) {
@@ -1213,6 +1246,12 @@ static uint32_t artwork_library_key(void)
         hash = hash_bytes(hash, &track.artwork_embedded,
                           sizeof(track.artwork_embedded));
     }
+    mutex_lock(&artwork_mutex);
+    artwork_library_key_cache = hash;
+    artwork_library_key_generation = generation;
+    artwork_library_key_album_count = count;
+    artwork_library_key_valid = true;
+    mutex_unlock(&artwork_mutex);
     return hash;
 }
 
@@ -1462,8 +1501,19 @@ static void artwork_thread(void)
 
             if(find_pending_request(&slot_index, &serial, &bank,
                                     &request)) {
+                /* A newer request for this slot supersedes
+                 * this one; skip resolve/load entirely and
+                 * take the next pending request. Recheck
+                 * after begin_disk_work for the race where
+                 * the slot changes in between. */
+                if(!request_is_current(slot_index, serial))
+                    continue;
                 if(!begin_disk_work())
                     break;
+                if(!request_is_current(slot_index, serial)) {
+                    end_disk_work();
+                    continue;
+                }
                 memset(&decoded_descriptor, 0,
                        sizeof(decoded_descriptor));
                 memset(&published_descriptor, 0,
@@ -1476,7 +1526,7 @@ static void artwork_thread(void)
                     &request, source_resolved ? &source : NULL,
                     source_resolved,
                     artwork_slots[slot_index].pixels[bank],
-                    &published_descriptor);
+                    &published_descriptor, false);
                 valid = cache_result == ARTWORK_CACHE_IMAGE;
                 failed = cache_result == ARTWORK_CACHE_ERROR;
 
@@ -1572,7 +1622,8 @@ static void artwork_thread(void)
                         &request,
                         source_resolved ? &source : NULL,
                         source_resolved,
-                        canonical_scratch, &decoded_descriptor);
+                        canonical_scratch, &decoded_descriptor,
+                        true);
                     if(cache_result == ARTWORK_CACHE_MISS) {
                         if(!source_resolved)
                             resolve_artwork_source(
@@ -2116,7 +2167,11 @@ static const lv_image_dsc_t *artwork_load_priority(
         }
     }
     else if(slot->request_serial != slot->decoded_serial &&
-            priority < slot->requested_priority) {
+            priority != slot->requested_priority) {
+        /* Pending priority follows the latest caller in
+         * both directions: scrolling away demotes the
+         * request instead of leaving it at the priority
+         * it had when it was nearest. */
         slot->requested_priority = priority;
     }
     mutex_unlock(&artwork_mutex);

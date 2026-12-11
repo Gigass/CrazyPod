@@ -8,6 +8,7 @@
 #include "../../crazypod_appearance.h"
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
+#include "../../crazypod_miniapp_asset_font.h"
 #include "../../crazypod_runtime_font.h"
 #include "../../crazypod_wallpaper.h"
 #include "../features/books/crazypod_books_feature.h"
@@ -393,7 +394,7 @@ void crazypod_route_renderer_render(
        crazypod_now_playing_theme_enabled() &&
        !crazypod_now_playing_theme_open() &&
        !crazypod_miniapps_feature_is_open())
-        crazypod_runtime_asset_fonts_reset();
+        crazypod_miniapp_asset_fonts_reset();
     lv_obj_set_pos(content, 0, 0);
     lv_obj_set_style_bg_color(
         content,

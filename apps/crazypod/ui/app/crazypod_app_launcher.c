@@ -168,11 +168,11 @@ void crazypod_app_launcher_open(enum crazypod_app_id id)
         open_route(CLOCK_ROUTE_MENU);
         break;
     case CRAZYPOD_APP_CONTACTS:
-        crazypod_organizer_ensure_loaded();
+        crazypod_contacts_ensure_loaded();
         open_route(CONTACTS_ROUTE_LIST);
         break;
     case CRAZYPOD_APP_CALENDAR:
-        crazypod_organizer_ensure_loaded();
+        crazypod_calendar_ensure_loaded();
         crazypod_organizer_feature_set_focus_date(
             today_date());
         open_route(CALENDAR_ROUTE_MENU);

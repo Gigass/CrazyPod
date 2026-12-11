@@ -187,5 +187,7 @@ int crazypod_miniapps_resource_stat(
     const char *id, struct cp_resource_info *info);
 int crazypod_miniapps_resource_read(
     const char *id, uint32_t offset, void *buffer, size_t capacity);
+int crazypod_miniapps_resource_copy(
+    const char *id, int destination_fd);
 
 #endif

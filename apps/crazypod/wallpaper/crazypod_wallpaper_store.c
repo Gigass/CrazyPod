@@ -104,6 +104,32 @@ void crazypod_wallpaper_store_init(void)
     mkdir(CACHE_DIRECTORY);
 }
 
+/* Header-only probe: does this target already hold
+ * a store entry for the source path? Lets the
+ * same-path clone skip targets whose stored pixels
+ * (for example a per-target crop) must be kept. */
+bool crazypod_wallpaper_store_matches(
+    enum crazypod_wallpaper_target target,
+    const char *source_path)
+{
+    struct store_header header;
+    int fd = open(published_path(target), O_RDONLY);
+    bool valid;
+
+    if(fd < 0)
+        return false;
+    valid =
+        read_exact(fd, &header, sizeof(header)) &&
+        header.magic == STORE_MAGIC &&
+        header.version == STORE_VERSION &&
+        header.header_size == sizeof(header) &&
+        header.source_key == source_key(source_path) &&
+        header.width == WIDTH && header.height == HEIGHT &&
+        header.data_size == PIXEL_BYTES;
+    close(fd);
+    return valid;
+}
+
 bool crazypod_wallpaper_store_load(
     enum crazypod_wallpaper_target target,
     const char *source_path, fb_data *pixels,

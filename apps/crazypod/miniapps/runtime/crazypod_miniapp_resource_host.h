@@ -10,5 +10,8 @@ int crazypod_miniapp_resource_read(
     const struct crazypod_miniapp_metadata *metadata,
     const char *id, uint32_t offset,
     void *buffer, size_t capacity);
+int crazypod_miniapp_resource_copy(
+    const struct crazypod_miniapp_metadata *metadata,
+    const char *id, int destination_fd);
 
 #endif

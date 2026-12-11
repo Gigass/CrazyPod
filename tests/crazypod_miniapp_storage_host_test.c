@@ -111,5 +111,89 @@ int main(void)
     assert(crazypod_miniapp_user_file_size(
                "/MiniApps/example.cpk") ==
            CRAZYPOD_MINIAPP_ERROR_STATE);
+
+    /* Primary/backup combinations and the
+     * same-content write memo. */
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) == 0);
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", state, sizeof(state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", next_state, sizeof(next_state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    /* Identical rewrite is memoized: the backup must
+     * still hold the previous state afterwards. */
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", next_state, sizeof(next_state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    {
+        const char *state_path =
+            MINIAPP_DATA_ROOT "/memo-app/state.bin";
+        int fd = open(state_path, O_WRONLY | O_TRUNC);
+
+        assert(fd >= 0);
+        assert(close(fd) == 0);
+    }
+    memset(buffer, 0, sizeof(buffer));
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           (int)sizeof(state));
+    assert(memcmp(buffer, state, sizeof(state)) == 0);
+    /* The backup read cleared the memo, so writing
+     * the backup content really restores the primary. */
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", state, sizeof(state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    memset(buffer, 0, sizeof(buffer));
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           (int)sizeof(state));
+    assert(memcmp(buffer, state, sizeof(state)) == 0);
+    /* Missing primary, valid backup. */
+    assert(unlink(
+               MINIAPP_DATA_ROOT "/memo-app/state.bin") == 0);
+    memset(buffer, 0, sizeof(buffer));
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           (int)sizeof(state));
+    /* Invalid primary and invalid backup. */
+    {
+        int fd = open(
+            MINIAPP_DATA_ROOT "/memo-app/state.bin",
+            O_WRONLY | O_CREAT | O_TRUNC, 0666);
+
+        assert(fd >= 0);
+        assert(close(fd) == 0);
+        fd = open(
+            MINIAPP_DATA_ROOT "/memo-app/state.bak",
+            O_WRONLY | O_TRUNC);
+        assert(fd >= 0);
+        assert(close(fd) == 0);
+    }
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           CRAZYPOD_MINIAPP_ERROR_STATE);
+    /* Invalid primary, no backup. */
+    assert(unlink(
+               MINIAPP_DATA_ROOT "/memo-app/state.bak") == 0);
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           CRAZYPOD_MINIAPP_ERROR_STATE);
+    /* After invalidation the same content writes
+     * again instead of hitting the memo. */
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", state, sizeof(state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    crazypod_miniapp_storage_invalidate();
+    assert(unlink(
+               MINIAPP_DATA_ROOT "/memo-app/state.bin") == 0);
+    assert(crazypod_miniapp_storage_write(
+               "memo-app", state, sizeof(state)) ==
+           CRAZYPOD_MINIAPP_OK);
+    memset(buffer, 0, sizeof(buffer));
+    assert(crazypod_miniapp_storage_read(
+               "memo-app", buffer, sizeof(buffer)) ==
+           (int)sizeof(state));
     return 0;
 }

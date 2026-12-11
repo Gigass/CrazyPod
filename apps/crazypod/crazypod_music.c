@@ -1060,22 +1060,67 @@ static void normalize_playlist_path(char *output, size_t size,
     }
 }
 
-static int read_playlist_line(int fd, char *line, size_t size)
+/*
+ * Buffered playlist reader: lines were read one byte
+ * per read() call. Favorites and playlist parsing run
+ * on the scan thread (favorites also once at init,
+ * before scanning starts), so one static buffer is
+ * safe and keeps 4 KB off the scan stack. Semantics
+ * match the byte loop exactly: '\r' is dropped
+ * anywhere, overlong lines keep the first size - 1
+ * bytes and consume through the newline, a final line
+ * without a newline still counts, and EOF or a read
+ * error with nothing accumulated returns -1. Callers
+ * keep checking scan abort between lines, as before.
+ */
+static char playlist_read_buffer[4096];
+
+struct playlist_reader {
+    int fd;
+    size_t position;
+    size_t length;
+};
+
+static void playlist_reader_init(
+    struct playlist_reader *reader, int fd)
+{
+    reader->fd = fd;
+    reader->position = 0;
+    reader->length = 0;
+}
+
+static int read_playlist_line(
+    struct playlist_reader *reader, char *line, size_t size)
 {
     size_t length = 0;
-    char character;
-    int result;
+    bool terminated = false;
 
-    while((result = read(fd, &character, 1)) == 1) {
-        if(character == '\n')
+    for(;;) {
+        char character;
+
+        if(reader->position >= reader->length) {
+            ssize_t count = read(
+                reader->fd, playlist_read_buffer,
+                sizeof(playlist_read_buffer));
+
+            if(count <= 0)
+                break;
+            reader->position = 0;
+            reader->length = (size_t)count;
+        }
+        character =
+            playlist_read_buffer[reader->position++];
+        if(character == '\n') {
+            terminated = true;
             break;
+        }
         if(character == '\r')
             continue;
         if(length + 1 < size)
             line[length++] = character;
     }
     line[length] = '\0';
-    return result == 1 || length > 0 ? (int)length : -1;
+    return terminated || length > 0 ? (int)length : -1;
 }
 
 static void refresh_favorites_playlist(void)
@@ -1185,6 +1230,7 @@ static bool save_favorites_locked(void)
 
 static void load_favorites(void)
 {
+    struct playlist_reader reader;
     char line[MAX_PATH];
     int fd;
 
@@ -1201,9 +1247,11 @@ static void load_favorites(void)
     }
     favorites_playlist_exists = true;
 
+    playlist_reader_init(&reader, fd);
     while(!scan_abort_requested &&
           favorite_track_count < track_count &&
-          read_playlist_line(fd, line, sizeof(line)) >= 0) {
+          read_playlist_line(
+              &reader, line, sizeof(line)) >= 0) {
         int track_index;
         size_t length;
 
@@ -1244,6 +1292,7 @@ static void parse_playlists(void)
         playlist_count < CRAZYPOD_MAX_PLAYLISTS;
         ++path_index) {
         struct crazypod_playlist *playlist = &playlists[playlist_count];
+        struct playlist_reader reader;
         char line[MAX_PATH];
         int fd;
 
@@ -1254,6 +1303,7 @@ static void parse_playlists(void)
         if(fd < 0)
             continue;
 
+        playlist_reader_init(&reader, fd);
         memset(playlist, 0, sizeof(*playlist));
         title_from_path(playlist->name, sizeof(playlist->name),
                         playlist_paths[path_index]);
@@ -1266,7 +1316,8 @@ static void parse_playlists(void)
 
             wait_for_scan_resume();
             if(scan_abort_requested ||
-               read_playlist_line(fd, line, sizeof(line)) < 0)
+               read_playlist_line(
+                   &reader, line, sizeof(line)) < 0)
                 break;
             if((unsigned char)line[0] == 0xef &&
                (unsigned char)line[1] == 0xbb &&

@@ -7,6 +7,9 @@
 #include "../crazypod_wallpaper.h"
 
 void crazypod_wallpaper_store_init(void);
+bool crazypod_wallpaper_store_matches(
+    enum crazypod_wallpaper_target target,
+    const char *source_path);
 bool crazypod_wallpaper_store_load(
     enum crazypod_wallpaper_target target,
     const char *source_path, fb_data *pixels,
