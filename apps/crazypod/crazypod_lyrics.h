@@ -15,6 +15,7 @@ enum crazypod_lyrics_status {
 };
 
 bool crazypod_lyrics_load(const char *track_path);
+void crazypod_lyrics_invalidate(void);
 bool crazypod_lyrics_available(void);
 bool crazypod_lyrics_synchronized(void);
 enum crazypod_lyrics_status crazypod_lyrics_get_status(void);

@@ -42,17 +42,42 @@ static void clear_document(void)
     lyric_status = CRAZYPOD_LYRICS_EMPTY;
 }
 
+static char lrc_read_buffer[4096];
+static size_t lrc_read_pos;
+static size_t lrc_read_len;
+static int lrc_read_fd = -1;
+
 static int read_lrc_line(
     int fd, char *buffer, int size, bool *overflow)
 {
     int used = 0;
-    char value;
     bool saw_data = false;
 
     if(size <= 1)
         return -1;
     *overflow = false;
-    while(read(fd, &value, 1) == 1) {
+    if(fd != lrc_read_fd) {
+        lrc_read_fd = fd;
+        lrc_read_pos = 0;
+        lrc_read_len = 0;
+    }
+    for(;;) {
+        char value;
+
+        if(lrc_read_pos >= lrc_read_len) {
+            ssize_t count = read(
+                fd, lrc_read_buffer, sizeof(lrc_read_buffer));
+
+            if(count <= 0) {
+                lrc_read_fd = -1;
+                lrc_read_pos = 0;
+                lrc_read_len = 0;
+                break;
+            }
+            lrc_read_pos = 0;
+            lrc_read_len = (size_t)count;
+        }
+        value = lrc_read_buffer[lrc_read_pos++];
         saw_data = true;
         if(value == '\n')
             break;
@@ -361,10 +386,23 @@ bool crazypod_lyrics_load(const char *track_path)
     int fd;
 
     if(track_path != NULL &&
-       strcmp(loaded_track_path, track_path) == 0 &&
-       (lyric_status == CRAZYPOD_LYRICS_SYNCED ||
-        lyric_status == CRAZYPOD_LYRICS_PLAIN))
-        return true;
+       strcmp(loaded_track_path, track_path) == 0) {
+        if(lyric_status == CRAZYPOD_LYRICS_SYNCED ||
+           lyric_status == CRAZYPOD_LYRICS_PLAIN)
+            return true;
+        /* Negative cache: without it, a track with no
+         * .lrc file costs two failed opens on every
+         * now-playing render. USB disconnect clears
+         * this through crazypod_lyrics_invalidate(). */
+        if(lyric_status == CRAZYPOD_LYRICS_NOT_FOUND ||
+           lyric_status == CRAZYPOD_LYRICS_EMPTY ||
+           lyric_status == CRAZYPOD_LYRICS_INVALID ||
+           lyric_status == CRAZYPOD_LYRICS_CAPACITY)
+            return false;
+    }
+    lrc_read_fd = -1;
+    lrc_read_pos = 0;
+    lrc_read_len = 0;
     clear_document();
     loaded_track_path[0] = '\0';
     if(track_path != NULL)
@@ -589,6 +627,12 @@ void crazypod_lyrics_window(
                 ? crazypod_lyrics_line_text(index + 1) : ""
             : lyric_count > 1
                 ? crazypod_lyrics_line_text(1) : "";
+}
+
+void crazypod_lyrics_invalidate(void)
+{
+    loaded_track_path[0] = '\0';
+    clear_document();
 }
 
 #endif

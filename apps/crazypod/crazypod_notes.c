@@ -71,6 +71,10 @@ struct notes_transaction_disk {
 static struct notes_index_disk index_state;
 static struct note_draft_disk draft_work;
 static char body_work[CRAZYPOD_NOTE_BODY_SIZE];
+static char search_cache_query[128];
+static uint32_t search_cache_fingerprint;
+static uint32_t search_cache_ids[NOTES_MAX];
+static int search_cache_count = -1;
 
 static uint32_t index_checksum(const struct notes_index_disk *index)
 {
@@ -428,6 +432,7 @@ void crazypod_notes_init(void)
 
     notes_transaction_recover();
     notes_reset();
+    search_cache_count = -1;
     if(!notes_index_read(NOTES_INDEX_PATH, &loaded))
         return;
     index_state = loaded;
@@ -553,32 +558,70 @@ static bool note_matches(const struct crazypod_note *note,
            contains_text(body_work, query);
 }
 
-int crazypod_notes_search_count(const char *query)
+/*
+ * Search results are cached by query plus an index
+ * fingerprint. Rendering asks for the count and then
+ * each visible row; without this every question
+ * reopened every note body on the mechanical disk.
+ * Any save/pin/trash/delete changes the fingerprint
+ * through next_sequence or the per-note fields.
+ */
+static uint32_t notes_index_fingerprint(void)
 {
-    int count = 0;
+    uint32_t hash = 2166136261u;
+    uint32_t i;
+
+    hash ^= index_state.count;
+    hash *= 16777619u;
+    hash ^= index_state.next_sequence;
+    hash *= 16777619u;
+    for(i = 0; i < index_state.count && i < NOTES_MAX; ++i) {
+        const struct note_disk *note = &index_state.notes[i];
+
+        hash ^= note->id + note->updated_sequence * 31u +
+            note->pinned * 131u + note->deleted * 137u;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static int notes_search_refresh(const char *query)
+{
+    uint32_t fingerprint = notes_index_fingerprint();
     int i;
+
+    if(query == NULL)
+        query = "";
+    if(search_cache_count >= 0 &&
+       search_cache_fingerprint == fingerprint &&
+       strcmp(search_cache_query, query) == 0)
+        return search_cache_count;
+    search_cache_count = 0;
     for(i = 0; i < crazypod_notes_count(false); ++i) {
         const struct crazypod_note *note =
             crazypod_note_get(false, i);
-        if(note_matches(note, query))
-            ++count;
+
+        if(note != NULL && note_matches(note, query) &&
+           search_cache_count < NOTES_MAX)
+            search_cache_ids[search_cache_count++] = note->id;
     }
-    return count;
+    snprintf(search_cache_query, sizeof(search_cache_query),
+             "%s", query);
+    search_cache_fingerprint = fingerprint;
+    return search_cache_count;
+}
+
+int crazypod_notes_search_count(const char *query)
+{
+    return notes_search_refresh(query);
 }
 
 const struct crazypod_note *crazypod_notes_search_get(
     const char *query, int index)
 {
-    int visible = 0;
-    int i;
-    for(i = 0; i < crazypod_notes_count(false); ++i) {
-        const struct crazypod_note *note =
-            crazypod_note_get(false, i);
-        uint32_t id = note != NULL ? note->id : 0;
-        if(note_matches(note, query) && visible++ == index)
-            return crazypod_note_find(id);
-    }
-    return NULL;
+    if(index < 0 || index >= notes_search_refresh(query))
+        return NULL;
+    return crazypod_note_find(search_cache_ids[index]);
 }
 
 bool crazypod_note_read_body(uint32_t id, char *body, size_t size)

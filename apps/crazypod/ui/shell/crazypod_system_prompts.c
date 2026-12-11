@@ -17,6 +17,7 @@
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
 #include "../../crazypod_music.h"
+#include "../../crazypod_lyrics.h"
 #include "../../crazypod_organizer.h"
 #include "../../crazypod_photos.h"
 #include "../../crazypod_screen_recording.h"
@@ -421,6 +422,7 @@ void crazypod_system_prompts_usb_disconnected(void)
         prompts.host.present();
     crazypod_books_invalidate_scan();
     crazypod_organizer_invalidate();
+    crazypod_lyrics_invalidate();
     crazypod_artwork_resume();
     crazypod_photos_resume();
     crazypod_videos_resume();

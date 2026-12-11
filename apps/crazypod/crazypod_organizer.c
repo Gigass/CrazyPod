@@ -115,12 +115,55 @@ static bool ends_with_ignore_case(const char *text, const char *suffix)
     return true;
 }
 
+/*
+ * Buffered line reader: vCard/iCalendar files were read
+ * one byte per read() call. One file is parsed at a
+ * time, so a single static buffer keyed by fd is safe;
+ * a new fd (or a reused fd number after close, which
+ * the parser always follows with a fresh open at
+ * offset 0 while the buffer is drained or reset by
+ * the fd change) refills from the current position.
+ */
+static char read_buffer[4096];
+static size_t read_buffer_pos;
+static size_t read_buffer_len;
+static int read_buffer_fd = -1;
+
+static void read_buffer_reset(void)
+{
+    read_buffer_fd = -1;
+    read_buffer_pos = 0;
+    read_buffer_len = 0;
+}
+
 static int read_line(int fd, char *line, size_t size)
 {
     size_t length = 0;
-    char value;
-    int result;
-    while((result = read(fd, &value, 1)) == 1) {
+    bool any = false;
+
+    if(fd != read_buffer_fd) {
+        read_buffer_fd = fd;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+    }
+    for(;;) {
+        char value;
+
+        if(read_buffer_pos >= read_buffer_len) {
+            ssize_t count = read(
+                fd, read_buffer, sizeof(read_buffer));
+
+            if(count <= 0) {
+                read_buffer_fd = -1;
+                read_buffer_pos = 0;
+                read_buffer_len = 0;
+                break;
+            }
+            read_buffer_pos = 0;
+            read_buffer_len = (size_t)count;
+        }
+        value = read_buffer[read_buffer_pos++];
+        any = true;
         if(value == '\n')
             break;
         if(value == '\r')
@@ -129,7 +172,7 @@ static int read_line(int fd, char *line, size_t size)
             line[length++] = value;
     }
     line[length] = '\0';
-    return result == 1 || length > 0 ? (int)length : -1;
+    return any || length > 0 ? (int)length : -1;
 }
 
 static int read_unfolded_line(int fd, char *line, size_t size,
@@ -338,6 +381,7 @@ static void parse_vcard(const char *path)
 
     if(fd < 0)
         return;
+    read_buffer_reset();
     memset(&current, 0, sizeof(current));
     while(read_unfolded_line(fd, line, sizeof(line),
                              pending, &has_pending) >= 0 &&
@@ -403,6 +447,7 @@ static void parse_ics(const char *path)
 
     if(fd < 0)
         return;
+    read_buffer_reset();
     memset(&current, 0, sizeof(current));
     while(read_unfolded_line(fd, line, sizeof(line),
                              pending, &has_pending) >= 0 &&
