@@ -36,9 +36,11 @@ static const uint32_t ink_colors[] = {
 static struct {
     bool toolbar_visible;
     long toolbar_hide_tick;
+    long progress_flush_tick;
 } reader_view;
 
 #define READER_TOOLBAR_VISIBLE_TICKS (2 * HZ)
+#define READER_PROGRESS_FLUSH_TICKS (30 * HZ)
 
 int crazypod_books_feature_item_count(
     const struct route_state *state)
@@ -435,27 +437,57 @@ int crazypod_books_feature_reader_wait_ticks(
 {
     long remaining;
 
-    if(state == NULL || state->route != BOOKS_ROUTE_READER ||
-       !reader_view.toolbar_visible ||
-       reader_view.toolbar_hide_tick == 0)
+    if(state == NULL || state->route != BOOKS_ROUTE_READER)
         return maximum;
-    remaining = reader_view.toolbar_hide_tick - now;
-    if(remaining <= 0)
-        return 1;
-    return remaining < maximum ? (int)remaining : maximum;
+    if(reader_view.toolbar_visible &&
+       reader_view.toolbar_hide_tick != 0) {
+        remaining = reader_view.toolbar_hide_tick - now;
+        if(remaining <= 0)
+            return 1;
+        if(remaining < maximum)
+            maximum = (int)remaining;
+    }
+    if(reader_view.progress_flush_tick != 0) {
+        remaining = reader_view.progress_flush_tick - now;
+        if(remaining <= 0)
+            return 1;
+        if(remaining < maximum)
+            maximum = (int)remaining;
+    }
+    return maximum;
 }
 
 bool crazypod_books_feature_service_reader(
     const struct route_state *state, long now)
 {
-    if(state == NULL || state->route != BOOKS_ROUTE_READER ||
-       !reader_view.toolbar_visible ||
+    if(state == NULL || state->route != BOOKS_ROUTE_READER)
+        return false;
+    /* Page turns only mark progress dirty; checkpoint it here
+     * instead of fsyncing on every page. */
+    if(!crazypod_books_progress_dirty())
+        reader_view.progress_flush_tick = 0;
+    else if(reader_view.progress_flush_tick == 0)
+        reader_view.progress_flush_tick =
+            now + READER_PROGRESS_FLUSH_TICKS;
+    else if(!TIME_BEFORE(now, reader_view.progress_flush_tick)) {
+        (void)crazypod_books_flush_progress();
+        reader_view.progress_flush_tick =
+            crazypod_books_progress_dirty()
+                ? now + READER_PROGRESS_FLUSH_TICKS : 0;
+    }
+    if(!reader_view.toolbar_visible ||
        reader_view.toolbar_hide_tick == 0 ||
        TIME_BEFORE(now, reader_view.toolbar_hide_tick))
         return false;
     reader_view.toolbar_visible = false;
     reader_view.toolbar_hide_tick = 0;
     return true;
+}
+
+void crazypod_books_feature_flush_progress(void)
+{
+    reader_view.progress_flush_tick = 0;
+    (void)crazypod_books_flush_progress();
 }
 
 const uint32_t *crazypod_books_feature_page_colors(void)

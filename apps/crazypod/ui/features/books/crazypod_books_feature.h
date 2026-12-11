@@ -56,6 +56,7 @@ int crazypod_books_feature_reader_wait_ticks(
     const struct route_state *state, long now, int maximum);
 bool crazypod_books_feature_service_reader(
     const struct route_state *state, long now);
+void crazypod_books_feature_flush_progress(void);
 const uint32_t *crazypod_books_feature_page_colors(void);
 const uint32_t *crazypod_books_feature_ink_colors(void);
 void crazypod_books_feature_reset_view(void);

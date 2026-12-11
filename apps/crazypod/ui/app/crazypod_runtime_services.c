@@ -261,6 +261,7 @@ int crazypod_runtime_services_prepare_wait(
     }
     if(!screen_off_idle) {
         crazypod_runtime_services_tick(now, false, true);
+        crazypod_books_feature_flush_progress();
         crazypod_state_save(false);
         screen_off_idle = true;
     }

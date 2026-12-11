@@ -179,6 +179,9 @@ bool crazypod_route_actions_confirm_photos(
 void crazypod_route_actions_pop(void)
 {
     if(crazypod_ui_routes_depth() > 0 &&
+       current_route()->route == BOOKS_ROUTE_READER)
+        crazypod_books_feature_flush_progress();
+    if(crazypod_ui_routes_depth() > 0 &&
        current_route()->route == MUSIC_ROUTE_NOW_PLAYING)
         crazypod_now_playing_theme_close();
     if(crazypod_ui_routes_depth() > 0 &&
