@@ -58,6 +58,7 @@ static struct {
     bool active;
     bool stop_requested;
     bool worker_busy;
+    bool capturing;
     bool wake_queued;
     bool failed;
     bool completion_pending;
@@ -286,7 +287,10 @@ static void recording_thread(void)
 
             mutex_lock(&recording.mutex);
             if(recording.count == 0) {
-                should_finish = recording.stop_requested;
+                /* A capture in flight publishes and wakes
+                 * us again; finishing now would drop it. */
+                should_finish = recording.stop_requested &&
+                    !recording.capturing;
                 if(!should_finish) {
                     recording.worker_busy = false;
                     recording.wake_queued = false;
@@ -397,6 +401,7 @@ static bool start_recording(long now)
     recording.active = true;
     recording.stop_requested = false;
     recording.worker_busy = false;
+    recording.capturing = false;
     recording.wake_queued = false;
     recording.failed = false;
     recording.completion_pending = false;
@@ -478,7 +483,7 @@ bool crazypod_screen_recording_stop(long now)
         failed = recording.failed;
         mutex_unlock(&recording.mutex);
         if(!finished)
-            yield();
+            sleep(1);
     } while(!finished);
     mutex_lock(&recording.mutex);
     recording.completion_pending = false;
@@ -515,19 +520,31 @@ static void copy_frame(uint8_t *destination)
         crazypod_platform_display_framebuffer();
     int row;
 
+    /* Bottom-up rows for the AVI DIB. The iPod 6G panel
+     * is little-endian RGB565, so a row is already in
+     * file byte order and copies with one memcpy; the
+     * swapped format swaps each 16-bit lane of a 32-bit
+     * pair at a time. */
     for(row = LCD_HEIGHT - 1; row >= 0; --row) {
         const fb_data *source = framebuffer + row * LCD_WIDTH;
+
+#if LCD_PIXELFORMAT == RGB565SWAPPED
+        const uint32_t *pairs = (const uint32_t *)source;
+        uint32_t *out = (uint32_t *)destination;
         int column;
 
-        for(column = 0; column < LCD_WIDTH; ++column) {
-#if LCD_PIXELFORMAT == RGB565SWAPPED
-            uint16_t pixel = htobe16(source[column]);
-#else
-            uint16_t pixel = htole16(source[column]);
-#endif
-            *destination++ = (uint8_t)pixel;
-            *destination++ = (uint8_t)(pixel >> 8);
+        for(column = 0; column < LCD_WIDTH / 2; ++column) {
+            uint32_t value = pairs[column];
+
+            out[column] =
+                ((value >> 8) & 0x00ff00ffu) |
+                ((value << 8) & 0xff00ff00u);
         }
+#else
+        memcpy(destination, source,
+               LCD_WIDTH * sizeof(fb_data));
+#endif
+        destination += LCD_WIDTH * sizeof(fb_data);
     }
 }
 
@@ -542,6 +559,7 @@ crazypod_screen_recording_service(long now)
     int countdown_step;
     long countdown_started_at;
     uint32_t expected_frames;
+    unsigned slot;
 
     mutex_lock(&recording.mutex);
     active = recording.active;
@@ -590,7 +608,8 @@ crazypod_screen_recording_service(long now)
         (uint32_t)(((uint64_t)(now - recording.started_at) *
                     RECORDING_FPS) / HZ);
     mutex_lock(&recording.mutex);
-    if(recording.frames_written + recording.count >= AVI_MAX_FRAMES) {
+    if(recording.frames_written + recording.count +
+           (recording.capturing ? 1u : 0u) >= AVI_MAX_FRAMES) {
         mutex_unlock(&recording.mutex);
         return crazypod_screen_recording_limit_event(
             crazypod_screen_recording_stop(now));
@@ -600,12 +619,29 @@ crazypod_screen_recording_service(long now)
         return CRAZYPOD_SCREEN_RECORDING_EVENT_NONE;
     }
     ++recording.frames_scheduled;
-    if(recording.count >= RECORDING_QUEUE_SLOTS) {
+    if(recording.capturing ||
+       recording.count >= RECORDING_QUEUE_SLOTS) {
         ++recording.dropped_frames;
         mutex_unlock(&recording.mutex);
         return CRAZYPOD_SCREEN_RECORDING_EVENT_NONE;
     }
-    copy_frame(recording.slots[recording.tail].pixels);
+    /* Reserve the tail slot, then copy the 153KB frame
+     * without holding the mutex: the worker only reads
+     * slots below count, and stop waits for the publish
+     * wake before finishing, so no frame is lost. */
+    recording.capturing = true;
+    slot = recording.tail;
+    mutex_unlock(&recording.mutex);
+    copy_frame(recording.slots[slot].pixels);
+    mutex_lock(&recording.mutex);
+    recording.capturing = false;
+    if(recording.failed) {
+        /* Worker gave up mid-capture; discard the frame
+         * instead of publishing into a failed file. */
+        ++recording.dropped_frames;
+        mutex_unlock(&recording.mutex);
+        return CRAZYPOD_SCREEN_RECORDING_EVENT_NONE;
+    }
     recording.tail =
         (recording.tail + 1u) % RECORDING_QUEUE_SLOTS;
     ++recording.count;

@@ -3,6 +3,7 @@
 #ifdef IPOD_6G
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -68,6 +69,19 @@ static bool wallpaper_valid;
 static bool custom_home_valid;
 static bool custom_menu_valid;
 static bool custom_lock_valid;
+/*
+ * Per-target cache of the path whose pixels are already
+ * in the target buffer (or whose load already failed).
+ * Preset apply used to reload all three wallpapers
+ * (about 460KB of disk reads) even when no wallpaper
+ * path changed. select/apply_crop/clear keep the cache
+ * in step because they change pixels under a path;
+ * USB disconnect invalidates it because the host may
+ * have replaced the file behind the same path.
+ */
+static char loaded_paths[3][CRAZYPOD_WALLPAPER_PATH_SIZE];
+static bool loaded_path_valid[3];
+static bool loaded_result[3];
 
 struct frosted_region_cache {
     lv_image_dsc_t descriptor;
@@ -272,6 +286,58 @@ static bool load_custom_wallpaper(
     return true;
 }
 
+static bool target_valid(
+    enum crazypod_wallpaper_target target)
+{
+    if(target == CRAZYPOD_WALLPAPER_MENU)
+        return custom_menu_valid;
+    if(target == CRAZYPOD_WALLPAPER_LOCK)
+        return custom_lock_valid;
+    return custom_home_valid;
+}
+
+static void remember_loaded_path(
+    enum crazypod_wallpaper_target target,
+    const char *path, bool result)
+{
+    snprintf(loaded_paths[target],
+             sizeof(loaded_paths[target]), "%s",
+             path != NULL ? path : "");
+    loaded_path_valid[target] = true;
+    loaded_result[target] = result;
+}
+
+/* Load one target unless its buffer already holds this
+ * path. Returns true when pixels changed (frosted
+ * regions then need release). */
+static bool reload_target(
+    enum crazypod_wallpaper_target target,
+    const char *path)
+{
+    bool result;
+
+    if(path == NULL)
+        path = "";
+    if(loaded_path_valid[target] &&
+       strcmp(loaded_paths[target], path) == 0 &&
+       target_valid(target) == loaded_result[target])
+        return false;
+    result = path[0] != '\0' &&
+        load_custom_wallpaper(
+            target, path, pixels_for_target(target),
+            descriptor_for_target(target));
+    set_target_valid(target, result);
+    remember_loaded_path(target, path, result);
+    return true;
+}
+
+void crazypod_wallpaper_invalidate_cache(void)
+{
+    loaded_path_valid[CRAZYPOD_WALLPAPER_HOME] = false;
+    loaded_path_valid[CRAZYPOD_WALLPAPER_MENU] = false;
+    loaded_path_valid[CRAZYPOD_WALLPAPER_LOCK] = false;
+}
+
 void crazypod_wallpaper_reload_custom(void)
 {
     const struct crazypod_appearance *appearance =
@@ -279,21 +345,23 @@ void crazypod_wallpaper_reload_custom(void)
     bool inherited_lock =
         crazypod_appearance_take_lock_inheritance_migration();
     bool clone_home_to_lock;
+    bool home_changed;
+    bool lock_changed;
 
-    custom_home_valid = appearance->home_wallpaper[0] != '\0' &&
-        load_custom_wallpaper(
-            CRAZYPOD_WALLPAPER_HOME, appearance->home_wallpaper,
-            custom_home_pixels, &custom_home_descriptor);
-    custom_menu_valid = appearance->menu_wallpaper[0] != '\0' &&
-        load_custom_wallpaper(
-            CRAZYPOD_WALLPAPER_MENU, appearance->menu_wallpaper,
-            custom_menu_pixels, &custom_menu_descriptor);
+    home_changed = reload_target(
+        CRAZYPOD_WALLPAPER_HOME, appearance->home_wallpaper);
+    (void)reload_target(
+        CRAZYPOD_WALLPAPER_MENU, appearance->menu_wallpaper);
     clone_home_to_lock =
         inherited_lock &&
         custom_home_valid &&
         appearance->lock_wallpaper[0] != '\0' &&
         strcmp(appearance->home_wallpaper,
-               appearance->lock_wallpaper) == 0;
+               appearance->lock_wallpaper) == 0 &&
+        !(loaded_path_valid[CRAZYPOD_WALLPAPER_LOCK] &&
+          strcmp(loaded_paths[CRAZYPOD_WALLPAPER_LOCK],
+                 appearance->lock_wallpaper) == 0 &&
+          custom_lock_valid);
     if(clone_home_to_lock) {
         memcpy(custom_lock_pixels, custom_home_pixels,
                WALLPAPER_PIXEL_BYTES);
@@ -306,15 +374,20 @@ void crazypod_wallpaper_reload_custom(void)
                 appearance->lock_wallpaper,
                 custom_lock_pixels, NULL);
         }
+        remember_loaded_path(
+            CRAZYPOD_WALLPAPER_LOCK,
+            appearance->lock_wallpaper, custom_lock_valid);
+        lock_changed = true;
     }
     else {
-        custom_lock_valid = appearance->lock_wallpaper[0] != '\0' &&
-            load_custom_wallpaper(
-                CRAZYPOD_WALLPAPER_LOCK, appearance->lock_wallpaper,
-                custom_lock_pixels, &custom_lock_descriptor);
+        lock_changed = reload_target(
+            CRAZYPOD_WALLPAPER_LOCK,
+            appearance->lock_wallpaper);
     }
-    release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
-    release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
+    if(home_changed)
+        release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
+    if(lock_changed)
+        release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
 }
 
 void crazypod_wallpaper_init(void)
@@ -332,6 +405,7 @@ void crazypod_wallpaper_init(void)
     custom_home_valid = false;
     custom_menu_valid = false;
     custom_lock_valid = false;
+    crazypod_wallpaper_invalidate_cache();
     crazypod_wallpaper_reload_custom();
 
     fd = open(WALLPAPER_PATH, O_RDONLY);
@@ -395,9 +469,13 @@ bool crazypod_wallpaper_select(
     loaded = decode_custom_wallpaper(path, pixels, descriptor);
     if(!loaded ||
        !crazypod_wallpaper_store_save(
-           target, path, pixels, NULL))
+           target, path, pixels, NULL)) {
+        if(loaded)
+            loaded_path_valid[target] = false;
         return false;
+    }
     set_target_valid(target, true);
+    remember_loaded_path(target, path, true);
     release_frosted_target(target);
     return crazypod_appearance_set_wallpaper(
         appearance_field_for_target(target), path);
@@ -445,21 +523,30 @@ enum crazypod_wallpaper_apply_result crazypod_wallpaper_apply_crop(
         path, source_descriptor,
         crop_x, crop_y, crop_width, crop_height,
         destination, progress_cb, progress_user_data);
-    if(result != CRAZYPOD_WALLPAPER_APPLY_OK)
+    if(result != CRAZYPOD_WALLPAPER_APPLY_OK) {
+        loaded_path_valid[target] = false;
         return result;
+    }
     if(!crazypod_wallpaper_store_save(
-           target, path, destination, &result))
+           target, path, destination, &result)) {
+        loaded_path_valid[target] = false;
         return result;
+    }
     if(progress_cb != NULL)
         progress_cb(96, progress_user_data);
     if(!crazypod_appearance_set_wallpaper(
-           appearance_field_for_target(target), path))
+           appearance_field_for_target(target), path)) {
+        loaded_path_valid[target] = false;
         return CRAZYPOD_WALLPAPER_APPLY_SETTINGS_FAILED;
+    }
     if(!crazypod_image_configure_rgb565(
            descriptor, destination,
-           WALLPAPER_WIDTH, WALLPAPER_HEIGHT))
+           WALLPAPER_WIDTH, WALLPAPER_HEIGHT)) {
+        loaded_path_valid[target] = false;
         return CRAZYPOD_WALLPAPER_APPLY_ACTIVATE_FAILED;
+    }
     set_target_valid(target, true);
+    remember_loaded_path(target, path, true);
     release_frosted_target(target);
     if(progress_cb != NULL)
         progress_cb(100, progress_user_data);
@@ -471,6 +558,7 @@ void crazypod_wallpaper_clear(enum crazypod_wallpaper_target target)
     if(!valid_target(target))
         return;
     set_target_valid(target, false);
+    remember_loaded_path(target, "", false);
     crazypod_wallpaper_store_remove(target);
     release_frosted_target(target);
     crazypod_appearance_set_wallpaper(

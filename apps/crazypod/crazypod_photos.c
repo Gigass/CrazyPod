@@ -372,7 +372,7 @@ static void wait_for_photo_idle(void)
         active = photo_worker_decoding;
         mutex_unlock(&photo_mutex);
         if(active)
-            yield();
+            sleep(1);
     } while(active);
 }
 

@@ -17,7 +17,9 @@
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
 #include "../../crazypod_music.h"
+#include "../../crazypod_icons.h"
 #include "../../crazypod_lyrics.h"
+#include "../../crazypod_wallpaper.h"
 #include "../presentation/crazypod_glass_slots.h"
 #include "../../crazypod_organizer.h"
 #include "../../crazypod_photos.h"
@@ -422,6 +424,10 @@ void crazypod_system_prompts_usb_disconnected(void)
     if(prompts.host.present != NULL)
         prompts.host.present();
     crazypod_books_invalidate_scan();
+    /* Host may have replaced icon/wallpaper files behind
+     * the same paths; drop negative/path caches. */
+    crazypod_icons_invalidate();
+    crazypod_wallpaper_invalidate_cache();
     crazypod_organizer_invalidate();
     crazypod_lyrics_invalidate();
     crazypod_glass_slots_invalidate();

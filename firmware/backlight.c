@@ -123,6 +123,7 @@ static unsigned int backlight_thread_id = 0;
 int backlight_brightness = DEFAULT_BRIGHTNESS_SETTING;
 #endif
 static int backlight_timer SHAREDBSS_ATTR;
+static bool backlight_hw_is_on;
 static volatile unsigned int backlight_off_counter SHAREDBSS_ATTR;
 static int backlight_timeout_normal = 5*HZ;
 #if CONFIG_CHARGING
@@ -500,6 +501,7 @@ static void backlight_setup_fade_down(void)
 static inline void do_backlight_off(void)
 {
     backlight_timer = 0;
+    backlight_hw_is_on = false;
     ++backlight_off_counter;
 #if BACKLIGHT_FADE_IN_THREAD
     backlight_setup_fade_down();
@@ -547,15 +549,25 @@ static void backlight_update_state(void)
     {
         backlight_timer = timeout;
 
+        /* Wheel packets call backlight_on() many times a
+         * second; when the light is already on, resetting
+         * the timer is all that is needed. Skipping the
+         * hardware write avoids an I2C transaction (PMU
+         * on iPod 6G) per packet. Timeout semantics are
+         * unchanged: the timer still resets on every
+         * event the thread processes. */
+        if (!backlight_hw_is_on)
+        {
+            backlight_hw_is_on = true;
 #ifdef HAVE_LCD_SLEEP
-        backlight_lcd_sleep_countdown(false); /* wake up lcd */
+            backlight_lcd_sleep_countdown(false);
 #endif
-
 #if BACKLIGHT_FADE_IN_THREAD
-        backlight_setup_fade_up();
+            backlight_setup_fade_up();
 #else
-        backlight_hw_on();
+            backlight_hw_on();
 #endif
+        }
     }
 }
 

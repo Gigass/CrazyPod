@@ -3,6 +3,7 @@
 #include "../../../crazypod_l10n.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -13,13 +14,50 @@
 #define CRAZYPOD_NOTES_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_NOTES_WHITE 0xFFFFFF
 #define CRAZYPOD_NOTES_AMBER 0xFFD166
+/* The body label is 232x44 at 14px: at most three lines
+ * are visible, and no glyph advances less than about
+ * 3px, so the first three lines hold well under 300
+ * characters. Handing LVGL a 1024-byte prefix therefore
+ * shows exactly the same pixels as the full 4KB body
+ * (the label always renders from the start, cursor
+ * included only when it falls in the visible prefix,
+ * as before), while wrap/measure work per wheel step
+ * stops scaling with body length. */
+#define CRAZYPOD_NOTES_BODY_PREFIX 1024
+
+static const char *body_display_text(
+    const char *body, bool body_active, size_t cursor,
+    char *prefix, size_t prefix_size,
+    char *display, size_t display_size)
+{
+    size_t length = strlen(body);
+    size_t cut = length;
+
+    if(cut > CRAZYPOD_NOTES_BODY_PREFIX) {
+        cut = CRAZYPOD_NOTES_BODY_PREFIX;
+        while(cut > 0 &&
+              ((unsigned char)body[cut] & 0xc0) == 0x80)
+            --cut;
+    }
+    if(cut >= prefix_size)
+        cut = prefix_size - 1;
+    memcpy(prefix, body, cut);
+    prefix[cut] = '\0';
+    if(!body_active)
+        return prefix;
+    if(cursor > cut)
+        cursor = cut;
+    return crazypod_ui_text_with_cursor(
+        prefix, cursor, display, display_size);
+}
 
 void crazypod_notes_screen_render_composer(
     lv_obj_t *content, const struct crazypod_notes_screen_model *model,
     const char *selection)
 {
     static char title_display[CRAZYPOD_NOTE_TITLE_SIZE + 2];
-    static char body_display[CRAZYPOD_NOTE_BODY_SIZE + 2];
+    static char body_prefix[CRAZYPOD_NOTES_BODY_PREFIX + 1];
+    static char body_display[CRAZYPOD_NOTES_BODY_PREFIX + 2];
     lv_obj_t *paper;
     lv_obj_t *label;
     lv_obj_t *key;
@@ -86,11 +124,12 @@ void crazypod_notes_screen_render_composer(
     lv_obj_set_pos(label, 48, 74);
     label = crazypod_ui_widget_label(
         paper,
-        !model->body_active
-            ? ((*model->editor).body[0] != '\0'
-                ? (*model->editor).body : CP_TR("Empty body"))
-            : crazypod_ui_text_with_cursor(
-                (*model->editor).body, model->body_cursor,
+        (*model->editor).body[0] == '\0' && !model->body_active
+            ? CP_TR("Empty body")
+            : body_display_text(
+                (*model->editor).body, model->body_active,
+                model->body_cursor,
+                body_prefix, sizeof(body_prefix),
                 body_display, sizeof(body_display)),
         CRAZYPOD_NOTES_FONT, 0x2A261F,
         (*model->editor).body[0] != '\0' ? 235 : 115);

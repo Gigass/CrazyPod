@@ -1846,7 +1846,7 @@ void crazypod_artwork_cancel_library_prime(void)
         processing = artwork_prime_processing;
         mutex_unlock(&artwork_mutex);
         if(processing)
-            yield();
+            sleep(1);
     } while(processing);
     mutex_lock(&artwork_mutex);
     next_index = artwork_prime_next;
@@ -1882,7 +1882,7 @@ void crazypod_artwork_cancel_product_requests(void)
             artwork_prime_processing;
         mutex_unlock(&artwork_mutex);
         if(busy)
-            yield();
+            sleep(1);
     } while(busy);
 
     mutex_lock(&artwork_mutex);
@@ -1995,7 +1995,7 @@ static void artwork_apply_suspension(void)
                 artwork_prime_processing;
             mutex_unlock(&artwork_mutex);
             if(busy)
-                yield();
+                sleep(1);
         } while(busy);
         return;
     }

@@ -194,7 +194,7 @@ void crazypod_video_poster_suspend(void)
         mutex_unlock(&poster_mutex);
         if(!active)
             break;
-        yield();
+        sleep(1);
     } while(true);
 }
 

@@ -9,6 +9,7 @@
 #include "button.h"
 #include "iap.h"
 #include "serial.h"
+#include "kernel.h"
 #include "settings.h"
 
 #include "crazypod_iap_simple.h"
@@ -62,6 +63,25 @@ void serial_bitrate(int rate)
 void sleep(int ticks)
 {
     slept_ticks += ticks;
+}
+
+static struct timeout *registered_timeout;
+static int registered_timeout_ticks;
+
+void timeout_register(struct timeout *tmo,
+                      timeout_cb_type callback,
+                      int ticks, long data)
+{
+    tmo->callback = callback;
+    tmo->data = data;
+    registered_timeout = tmo;
+    registered_timeout_ticks = ticks;
+}
+
+void timeout_cancel(struct timeout *tmo)
+{
+    if(registered_timeout == tmo)
+        registered_timeout = NULL;
 }
 
 static void reset_transport_capture(void)
@@ -303,10 +323,20 @@ int main(void)
 
     reset_transport_capture();
     slept_ticks = 0;
+    registered_timeout = NULL;
     feed_packet(identify_legacy_rf,
                 sizeof(identify_legacy_rf), true);
     handle_posted_packet();
-    assert(slept_ticks == HZ / 3);
+    /* Deferred: no UI-thread sleep, nothing sent yet,
+     * a HZ/3 timeout is armed instead. */
+    assert(slept_ticks == 0);
+    assert(transmitted_length == 0);
+    assert(registered_timeout != NULL);
+    assert(registered_timeout_ticks == HZ / 3);
+    current_tick += HZ / 3;
+    assert(registered_timeout->callback(
+               registered_timeout) == 0);
+    handle_posted_packet();
     assert_transmit_frame_at(0, begin_transmission,
                              sizeof(begin_transmission));
 

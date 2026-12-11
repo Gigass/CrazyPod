@@ -22,6 +22,17 @@ static size_t body_cursor;
 static bool draft_save_pending;
 static long draft_save_due;
 static char reader_body[CRAZYPOD_NOTE_BODY_SIZE];
+/* Dirty-result cache: rendering asks on every wheel step,
+ * and the plain check strcmp()s title plus up to 4KB of
+ * body each time. The editor only changes through the
+ * mutators below, each of which bumps editor_revision,
+ * so the strcmp runs once per edit, not once per frame.
+ * The cached value is the exact strcmp result, so
+ * editing back to the baseline still reads Saved. */
+static unsigned editor_revision;
+static unsigned dirty_revision;
+static bool dirty_value;
+static bool dirty_valid;
 static char query[CRAZYPOD_NOTES_QUERY_SIZE];
 
 static char *active_text(size_t **cursor, size_t *capacity)
@@ -71,6 +82,7 @@ void crazypod_notes_controller_begin(uint32_t id, bool resume_draft)
     }
 
     baseline = editor;
+    ++editor_revision;
     title_cursor = strlen(editor.title);
     body_cursor = strlen(editor.body);
     body_active = false;
@@ -84,9 +96,15 @@ const struct crazypod_note_draft *crazypod_notes_controller_editor(void)
 
 bool crazypod_notes_controller_dirty(void)
 {
-    return editor.source_id != baseline.source_id ||
-           strcmp(editor.title, baseline.title) != 0 ||
-           strcmp(editor.body, baseline.body) != 0;
+    if(dirty_valid && dirty_revision == editor_revision)
+        return dirty_value;
+    dirty_value =
+        editor.source_id != baseline.source_id ||
+        strcmp(editor.title, baseline.title) != 0 ||
+        strcmp(editor.body, baseline.body) != 0;
+    dirty_revision = editor_revision;
+    dirty_valid = true;
+    return dirty_value;
 }
 
 bool crazypod_notes_controller_body_active(void)
@@ -116,6 +134,7 @@ void crazypod_notes_controller_insert(const char *text)
     char *target = active_text(&cursor, &capacity);
 
     crazypod_ui_text_insert(target, capacity, cursor, text);
+    ++editor_revision;
 }
 
 void crazypod_notes_controller_backspace(void)
@@ -124,6 +143,7 @@ void crazypod_notes_controller_backspace(void)
     char *target = active_text(&cursor, NULL);
 
     crazypod_ui_text_backspace_at(target, cursor);
+    ++editor_revision;
 }
 
 void crazypod_notes_controller_move_cursor(int direction)
@@ -167,6 +187,7 @@ void crazypod_notes_controller_discard(void)
     draft_save_pending = false;
     memset(&editor, 0, sizeof(editor));
     memset(&baseline, 0, sizeof(baseline));
+    ++editor_revision;
     title_cursor = 0;
     body_cursor = 0;
     body_active = false;
@@ -187,6 +208,7 @@ uint32_t crazypod_notes_controller_commit(void)
     draft_save_pending = false;
     memset(&editor, 0, sizeof(editor));
     memset(&baseline, 0, sizeof(baseline));
+    ++editor_revision;
     title_cursor = 0;
     body_cursor = 0;
     body_active = false;

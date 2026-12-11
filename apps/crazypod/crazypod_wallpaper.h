@@ -29,6 +29,7 @@ enum crazypod_wallpaper_target {
 
 void crazypod_wallpaper_init(void);
 void crazypod_wallpaper_reload_custom(void);
+void crazypod_wallpaper_invalidate_cache(void);
 bool crazypod_wallpaper_select(
     enum crazypod_wallpaper_target target, const char *path);
 enum crazypod_wallpaper_apply_result crazypod_wallpaper_apply_crop(

@@ -75,6 +75,10 @@ static char search_cache_query[128];
 static uint32_t search_cache_fingerprint;
 static uint32_t search_cache_ids[NOTES_MAX];
 static int search_cache_count = -1;
+static int8_t sorted_slots[2][NOTES_MAX];
+static int sorted_counts[2];
+static uint32_t sorted_fingerprint;
+static bool sorted_valid;
 
 static uint32_t index_checksum(const struct notes_index_disk *index)
 {
@@ -433,6 +437,7 @@ void crazypod_notes_init(void)
     notes_transaction_recover();
     notes_reset();
     search_cache_count = -1;
+    sorted_valid = false;
     if(!notes_index_read(NOTES_INDEX_PATH, &loaded))
         return;
     index_state = loaded;
@@ -462,39 +467,82 @@ int crazypod_notes_count(bool deleted)
     return count;
 }
 
-const struct crazypod_note *crazypod_note_get(bool deleted, int index)
-{
-    static struct crazypod_note result;
-    const struct note_disk *best = NULL;
-    int rank;
+static uint32_t notes_index_fingerprint(void);
 
-    if(index < 0)
-        return NULL;
-    for(rank = 0; rank <= index; ++rank) {
-        const struct note_disk *candidate = NULL;
+/*
+ * Sorted-order cache: note_get used to rescan all notes
+ * three-deep for every rank (about 260k comparisons at
+ * the 64-note cap, repeated per menu row and per search
+ * step). Rebuild both orders once per index fingerprint
+ * change; the rebuild replicates the old ranking exactly,
+ * including its tie behaviour (notes tied on pinned and
+ * sequence share a rank and the later ranks stay empty),
+ * then each get is a table lookup. The fingerprint scan
+ * is O(count) with count <= 64.
+ */
+static void notes_sorted_rebuild(void)
+{
+    uint32_t count = index_state.count;
+    int deleted;
+
+    if(count > NOTES_MAX)
+        count = NOTES_MAX;
+    for(deleted = 0; deleted < 2; ++deleted) {
         uint32_t i;
-        for(i = 0; i < index_state.count; ++i) {
-            const struct note_disk *note = &index_state.notes[i];
+
+        sorted_counts[deleted] = 0;
+        for(i = 0; i < NOTES_MAX; ++i)
+            sorted_slots[deleted][i] = -1;
+        for(i = 0; i < count; ++i) {
+            const struct note_disk *note =
+                &index_state.notes[i];
             int earlier = 0;
             uint32_t j;
-            if((note->deleted != 0) != deleted)
+
+            if((note->deleted != 0) != (deleted != 0))
                 continue;
-            for(j = 0; j < index_state.count; ++j) {
-                const struct note_disk *other = &index_state.notes[j];
-                if((other->deleted != 0) != deleted)
+            ++sorted_counts[deleted];
+            for(j = 0; j < count; ++j) {
+                const struct note_disk *other =
+                    &index_state.notes[j];
+
+                if((other->deleted != 0) != (deleted != 0))
                     continue;
                 if(note_before(other, note))
                     ++earlier;
             }
-            if(earlier == rank) {
-                candidate = note;
-                break;
-            }
+            if(earlier < NOTES_MAX &&
+               sorted_slots[deleted][earlier] < 0)
+                sorted_slots[deleted][earlier] = (int8_t)i;
         }
-        best = candidate;
     }
-    if(best == NULL)
+    sorted_fingerprint = notes_index_fingerprint();
+    sorted_valid = true;
+}
+
+static void notes_sorted_ensure(void)
+{
+    if(!sorted_valid ||
+       sorted_fingerprint != notes_index_fingerprint())
+        notes_sorted_rebuild();
+}
+
+const struct crazypod_note *crazypod_note_get(bool deleted, int index)
+{
+    static struct crazypod_note result;
+    const struct note_disk *best;
+    int slot;
+
+    if(index < 0)
         return NULL;
+    notes_sorted_ensure();
+    if(index >= sorted_counts[deleted ? 1 : 0] ||
+       index >= NOTES_MAX)
+        return NULL;
+    slot = sorted_slots[deleted ? 1 : 0][index];
+    if(slot < 0)
+        return NULL;
+    best = &index_state.notes[slot];
     result.id = best->id;
     result.updated_sequence = best->updated_sequence;
     result.pinned = best->pinned != 0;
@@ -597,7 +645,8 @@ static int notes_search_refresh(const char *query)
        strcmp(search_cache_query, query) == 0)
         return search_cache_count;
     search_cache_count = 0;
-    for(i = 0; i < crazypod_notes_count(false); ++i) {
+    notes_sorted_ensure();
+    for(i = 0; i < sorted_counts[0]; ++i) {
         const struct crazypod_note *note =
             crazypod_note_get(false, i);
 

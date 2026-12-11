@@ -112,23 +112,38 @@ void crazypod_wallpaper_crop_controller_adjust_zoom(
     int width;
     int height;
 
-    while(steps-- > 0) {
-        if(direction > 0)
-            model.zoom_percent = (model.zoom_percent * 104 + 50) / 100;
-        else
-            model.zoom_percent = (model.zoom_percent * 96 + 50) / 100;
+    {
+        int old_zoom = model.zoom_percent;
+        int old_center_x = model.center_x;
+        int old_center_y = model.center_y;
+        bool was_editing =
+            model.phase == CRAZYPOD_WALLPAPER_CROP_EDITING &&
+            !model.error_loading;
+
+        while(steps-- > 0) {
+            if(direction > 0)
+                model.zoom_percent =
+                    (model.zoom_percent * 104 + 50) / 100;
+            else
+                model.zoom_percent =
+                    (model.zoom_percent * 96 + 50) / 100;
+        }
+        if(model.zoom_percent < 100)
+            model.zoom_percent = 100;
+        if(model.zoom_percent > 500)
+            model.zoom_percent = 500;
+        if(source_width > 0 && source_height > 0)
+            crazypod_wallpaper_crop_controller_rect(
+                source_width, source_height, maximum_zoom,
+                &x, &y, &width, &height);
+        model.phase = CRAZYPOD_WALLPAPER_CROP_EDITING;
+        model.error_loading = false;
+        if(!was_editing ||
+           model.zoom_percent != old_zoom ||
+           model.center_x != old_center_x ||
+           model.center_y != old_center_y)
+            render_requested = true;
     }
-    if(model.zoom_percent < 100)
-        model.zoom_percent = 100;
-    if(model.zoom_percent > 500)
-        model.zoom_percent = 500;
-    if(source_width > 0 && source_height > 0)
-        crazypod_wallpaper_crop_controller_rect(
-            source_width, source_height, maximum_zoom,
-            &x, &y, &width, &height);
-    model.phase = CRAZYPOD_WALLPAPER_CROP_EDITING;
-    model.error_loading = false;
-    render_requested = true;
 }
 
 bool crazypod_wallpaper_crop_controller_move(
@@ -152,14 +167,27 @@ bool crazypod_wallpaper_crop_controller_move(
         step_x = 1;
     if(step_y < 1)
         step_y = 1;
-    model.center_x += direction_x * step_x;
-    model.center_y += direction_y * step_y;
-    crazypod_wallpaper_crop_controller_rect(
-        source_width, source_height, maximum_zoom,
-        &x, &y, &width, &height);
-    model.phase = CRAZYPOD_WALLPAPER_CROP_EDITING;
-    model.error_loading = false;
-    render_requested = true;
+    {
+        int old_center_x = model.center_x;
+        int old_center_y = model.center_y;
+        bool was_editing =
+            model.phase == CRAZYPOD_WALLPAPER_CROP_EDITING &&
+            !model.error_loading;
+
+        model.center_x += direction_x * step_x;
+        model.center_y += direction_y * step_y;
+        crazypod_wallpaper_crop_controller_rect(
+            source_width, source_height, maximum_zoom,
+            &x, &y, &width, &height);
+        model.phase = CRAZYPOD_WALLPAPER_CROP_EDITING;
+        model.error_loading = false;
+        /* At the edge the clamp undoes the step; the
+         * frame would be identical, so skip the render. */
+        if(!was_editing ||
+           model.center_x != old_center_x ||
+           model.center_y != old_center_y)
+            render_requested = true;
+    }
     return true;
 }
 

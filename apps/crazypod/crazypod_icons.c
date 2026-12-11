@@ -26,6 +26,16 @@ struct icon_slot {
 
 static struct icon_slot slots[CRAZYPOD_ICON_COUNT];
 static int loaded_theme = -1;
+/* Negative cache: a theme with a missing or corrupt icon
+ * must not be re-read from disk on every appearance
+ * refresh. attempted_theme records the last theme we
+ * tried (complete or not); failed_mask marks the slots
+ * that failed so they stay invalid instead of showing
+ * stale pixels from the previous theme. Cleared when
+ * the theme changes or USB disconnects (files may have
+ * been replaced on the host). */
+static int attempted_theme = -1;
+static uint32_t failed_mask;
 
 static const char *const theme_paths[CRAZYPOD_ICON_THEME_COUNT] = {
     "basic", "cel_frame", "anime_pop", "mecha_spec",
@@ -143,6 +153,8 @@ void crazypod_icons_init(void)
 {
     memset(slots, 0, sizeof(slots));
     loaded_theme = -1;
+    attempted_theme = -1;
+    failed_mask = 0;
     crazypod_icons_load_theme(crazypod_appearance_get()->icon_theme);
 }
 
@@ -154,8 +166,10 @@ void crazypod_icons_load_theme(int theme)
 
     if(theme < 0 || theme >= CRAZYPOD_ICON_THEME_COUNT)
         theme = 0;
-    if(theme == loaded_theme)
+    if(theme == loaded_theme || theme == attempted_theme)
         return;
+    attempted_theme = theme;
+    failed_mask = 0;
     for(i = 0; i < CRAZYPOD_ICON_COUNT; ++i) {
         int earlier;
 
@@ -169,18 +183,37 @@ void crazypod_icons_load_theme(int theme)
         if(earlier < i) {
             slots[i].image = slots[earlier].image;
             slots[i].valid = slots[earlier].valid;
-            if(!slots[i].valid)
+            if(!slots[i].valid) {
                 complete = false;
+                failed_mask |= 1u << i;
+            }
             continue;
         }
         snprintf(path, sizeof(path),
                  "/.rockbox/crazypod/icons/%s/%s.bmp",
                  theme_paths[theme], app_paths[i]);
-        if(!load_icon(&slots[i], path))
+        if(!load_icon(&slots[i], path)) {
+            /* Drop any stale pixels from the old theme. */
+            slots[i].valid = false;
+            memset(&slots[i].image, 0,
+                   sizeof(slots[i].image));
             complete = false;
+            failed_mask |= 1u << i;
+        }
     }
     if(complete)
         loaded_theme = theme;
+    else
+        loaded_theme = -1;
+}
+
+void crazypod_icons_invalidate(void)
+{
+    /* Host may have replaced icon files over USB; allow
+     * one retry of the current theme. */
+    attempted_theme = -1;
+    if(failed_mask != 0)
+        loaded_theme = -1;
 }
 
 const struct crazypod_icon *crazypod_icon_get(int index)

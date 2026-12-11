@@ -87,14 +87,48 @@ static void draw_frame(void)
 {
     const uint16_t *pixels = crazypod_gameboy_core_pixels();
     fb_data *target = crazypod_platform_display_framebuffer();
-    int x, y;
+    static fb_data expanded[240];
+    int group;
+    int y;
 
-    /* 1.5x nearest-neighbour, preserving the 10:9 game aspect ratio. */
-    memset(target, 0, LCD_WIDTH * LCD_HEIGHT * sizeof(*target));
-    for(y = 0; y < 216; ++y)
-        for(x = 0; x < 240; ++x)
-            target[(y + 12) * LCD_WIDTH + x + 40] =
-                pixels[(y * 2 / 3) * 160 + x * 2 / 3];
+    /* 1.5x nearest-neighbour, preserving the 10:9 game
+     * aspect ratio: 160x144 at (40,12) on the 320x240
+     * panel. The mapping x*2/3 has period 3, turning
+     * each source pair (s0,s1) into (s0,s0,s1), and rows
+     * repeat the same way, so expand each source row
+     * once and memcpy it to its destination rows. Only
+     * the black borders are cleared; the image area is
+     * fully overwritten either way. */
+    memset(target, 0, 12 * LCD_WIDTH * sizeof(*target));
+    memset(target + (12 + 216) * LCD_WIDTH, 0,
+           12 * LCD_WIDTH * sizeof(*target));
+    for(group = 0; group < 72; ++group) {
+        int repeat;
+
+        for(repeat = 0; repeat < 2; ++repeat) {
+            const uint16_t *source =
+                pixels + (group * 2 + repeat) * 160;
+            int x;
+
+            for(x = 0; x < 80; ++x) {
+                expanded[x * 3] = source[x * 2];
+                expanded[x * 3 + 1] = source[x * 2];
+                expanded[x * 3 + 2] = source[x * 2 + 1];
+            }
+            y = 12 + group * 3 + repeat * 2;
+            memcpy(target + y * LCD_WIDTH + 40, expanded,
+                   sizeof(expanded));
+            if(repeat == 0)
+                memcpy(target + (y + 1) * LCD_WIDTH + 40,
+                       expanded, sizeof(expanded));
+        }
+    }
+    for(y = 12; y < 12 + 216; ++y) {
+        memset(target + y * LCD_WIDTH, 0,
+               40 * sizeof(*target));
+        memset(target + y * LCD_WIDTH + 280, 0,
+               40 * sizeof(*target));
+    }
     lcd_update();
 }
 

@@ -43,6 +43,8 @@ static unsigned char headphone_volume_a;
 static unsigned char headphone_volume_b;
 static unsigned char lineout_volume_a;
 static unsigned char lineout_volume_b;
+static int prescaler_value;
+static bool prescaler_valid;
 
 #define ANALOG_MAX_ATTENUATION 0x40
 #endif
@@ -124,6 +126,7 @@ void audiohw_preinit(void)
     headphone_volume_b = HPBCTL_HPBMUTE;
     lineout_volume_a = LINEACTL_LINEAMUTE;
     lineout_volume_b = LINEBCTL_LINEBMUTE;
+    prescaler_valid = false;
 #endif
 
     /* Ask Cirrus or maybe Apple what the hell this means */
@@ -187,13 +190,26 @@ void audiohw_set_volume(int vol_l, int vol_r)
     vol_r = vol_tenthdb2hw(vol_r);
 #ifdef HAVE_PCM_CODEC_IDLE
     mutex_lock(&codec_power_mutex);
+    /* The UI steps volume in 0.2dB increments but the
+     * codec register moves in 1dB steps, so most calls
+     * during a wheel spin land on the value already in
+     * the hardware. Skip those I2C writes, and skip
+     * writes to a powered-down output entirely; the
+     * cached value is applied when the output is
+     * enabled or the codec wakes. */
+    if (!codec_idle && headphone_power_requested &&
+        (headphone_volume_a !=
+             (unsigned char)(vol_l << HPACTL_HPAVOL_SHIFT) ||
+         headphone_volume_b !=
+             (unsigned char)(vol_r << HPBCTL_HPBVOL_SHIFT)))
+    {
+        cscodec_write(HPACTL,
+                      vol_l << HPACTL_HPAVOL_SHIFT);
+        cscodec_write(HPBCTL,
+                      vol_r << HPBCTL_HPBVOL_SHIFT);
+    }
     headphone_volume_a = vol_l << HPACTL_HPAVOL_SHIFT;
     headphone_volume_b = vol_r << HPBCTL_HPBVOL_SHIFT;
-    if (!codec_idle)
-    {
-        cscodec_write(HPACTL, headphone_volume_a);
-        cscodec_write(HPBCTL, headphone_volume_b);
-    }
     mutex_unlock(&codec_power_mutex);
 #else
     cscodec_setbits(HPACTL, HPACTL_HPAVOL_MASK | HPACTL_HPAMUTE,
@@ -209,13 +225,25 @@ void audiohw_set_lineout_volume(int vol_l, int vol_r)
     vol_r = vol_tenthdb2hw(vol_r);
 #ifdef HAVE_PCM_CODEC_IDLE
     mutex_lock(&codec_power_mutex);
+    /* Lineout is usually unconnected (dock only); do
+     * not spend two I2C writes per volume step on a
+     * powered-down output. The cached value is written
+     * by audiohw_enable_lineout() when it connects. */
+    if (!codec_idle && lineout_power_requested &&
+        (lineout_volume_a !=
+             (unsigned char)(vol_l <<
+                             LINEACTL_LINEAVOL_SHIFT) ||
+         lineout_volume_b !=
+             (unsigned char)(vol_r <<
+                             LINEBCTL_LINEBVOL_SHIFT)))
+    {
+        cscodec_write(LINEACTL,
+                      vol_l << LINEACTL_LINEAVOL_SHIFT);
+        cscodec_write(LINEBCTL,
+                      vol_r << LINEBCTL_LINEBVOL_SHIFT);
+    }
     lineout_volume_a = vol_l << LINEACTL_LINEAVOL_SHIFT;
     lineout_volume_b = vol_r << LINEBCTL_LINEBVOL_SHIFT;
-    if (!codec_idle)
-    {
-        cscodec_write(LINEACTL, lineout_volume_a);
-        cscodec_write(LINEBCTL, lineout_volume_b);
-    }
     mutex_unlock(&codec_power_mutex);
 #else
     cscodec_setbits(LINEACTL, LINEACTL_LINEAVOL_MASK | LINEACTL_LINEAMUTE,
@@ -231,6 +259,12 @@ void audiohw_enable_lineout(bool enable)
     mutex_lock(&codec_power_mutex);
     lineout_power_requested = enable;
     audiohw_apply_output_power();
+    if (enable && !codec_idle)
+    {
+        /* Volume writes were skipped while disconnected. */
+        cscodec_write(LINEACTL, lineout_volume_a);
+        cscodec_write(LINEBCTL, lineout_volume_b);
+    }
     mutex_unlock(&codec_power_mutex);
 #else
     if (enable)
@@ -248,6 +282,11 @@ void audiohw_set_hp_power(bool enable)
     mutex_lock(&codec_power_mutex);
     headphone_power_requested = enable;
     audiohw_apply_output_power();
+    if (enable && !codec_idle)
+    {
+        cscodec_write(HPACTL, headphone_volume_a);
+        cscodec_write(HPBCTL, headphone_volume_b);
+    }
     mutex_unlock(&codec_power_mutex);
 #else
     if (enable)
@@ -396,6 +435,15 @@ void audiohw_set_treble_cutoff(int value)
 
 void audiohw_set_prescaler(int value)
 {
+#ifdef HAVE_PCM_CODEC_IDLE
+    /* Called on every volume step, but the prescale
+     * only changes with tone/EQ boost; each setbits is
+     * a read plus a write on the shared I2C bus. */
+    if (prescaler_valid && prescaler_value == value)
+        return;
+    prescaler_value = value;
+    prescaler_valid = true;
+#endif
     cscodec_setbits(MSTAVOL, MSTAVOL_VOLUME_MASK,
                     (-value / 5) << MSTAVOL_VOLUME_SHIFT);
     cscodec_setbits(MSTBVOL, MSTBVOL_VOLUME_MASK,

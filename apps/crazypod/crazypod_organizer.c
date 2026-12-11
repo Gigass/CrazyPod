@@ -136,6 +136,8 @@ static void read_buffer_reset(void)
     read_buffer_len = 0;
 }
 
+static void read_buffer_discard_line(int fd);
+
 static int read_line(int fd, char *line, size_t size)
 {
     size_t length = 0;
@@ -149,6 +151,13 @@ static int read_line(int fd, char *line, size_t size)
     for(;;) {
         char value;
 
+        if(length + 1 >= size) {
+            /* Overlong line (embedded photo data): the
+             * tail is truncated anyway, so skip it by
+             * buffer scan instead of byte by byte. */
+            read_buffer_discard_line(fd);
+            break;
+        }
         if(read_buffer_pos >= read_buffer_len) {
             ssize_t count = read(
                 fd, read_buffer, sizeof(read_buffer));
@@ -175,6 +184,70 @@ static int read_line(int fd, char *line, size_t size)
     return any || length > 0 ? (int)length : -1;
 }
 
+static bool read_buffer_fill(int fd)
+{
+    ssize_t count;
+
+    if(fd != read_buffer_fd) {
+        read_buffer_fd = fd;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+    }
+    if(read_buffer_pos < read_buffer_len)
+        return true;
+    count = read(fd, read_buffer, sizeof(read_buffer));
+    if(count <= 0) {
+        read_buffer_fd = -1;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+        return false;
+    }
+    read_buffer_pos = 0;
+    read_buffer_len = (size_t)count;
+    return true;
+}
+
+static int read_buffer_peek(int fd)
+{
+    if(!read_buffer_fill(fd))
+        return -1;
+    return (unsigned char)read_buffer[read_buffer_pos];
+}
+
+/* Discard one physical line by scanning the read buffer
+ * for the newline instead of copying byte by byte. */
+static void read_buffer_discard_line(int fd)
+{
+    while(read_buffer_fill(fd)) {
+        const char *newline = memchr(
+            read_buffer + read_buffer_pos, '\n',
+            read_buffer_len - read_buffer_pos);
+
+        if(newline != NULL) {
+            read_buffer_pos =
+                (size_t)(newline - read_buffer) + 1;
+            return;
+        }
+        read_buffer_pos = read_buffer_len;
+    }
+}
+
+static bool is_photo_property(const char *line)
+{
+    static const char name[] = "PHOTO";
+    int i;
+
+    for(i = 0; i < 5; ++i) {
+        char value = line[i];
+
+        if(value >= 'a' && value <= 'z')
+            value = (char)(value - 'a' + 'A');
+        if(value != name[i])
+            return false;
+    }
+    return line[5] == ':' || line[5] == ';';
+}
+
 static int read_unfolded_line(int fd, char *line, size_t size,
                               char *pending, bool *has_pending)
 {
@@ -188,6 +261,20 @@ static int read_unfolded_line(int fd, char *line, size_t size,
     else if(read_line(fd, line, size) < 0)
         return -1;
 
+    if(is_photo_property(line)) {
+        /* Embedded photos are base64 blobs the parser
+         * ignores; skip the value and its folded
+         * continuation lines without copying them. No
+         * size cap: the whole property is consumed, so
+         * following fields still parse. */
+        int next;
+
+        line[5] = '\0';
+        while((next = read_buffer_peek(fd)) == ' ' ||
+              next == '\t')
+            read_buffer_discard_line(fd);
+        return 5;
+    }
     length = strlen(line);
     while(read_line(fd, next, sizeof(next)) >= 0) {
         if(next[0] == ' ' || next[0] == '\t') {
@@ -498,13 +585,16 @@ static void scan_directory(const char *path, const char *suffix,
         int result;
         if(entry->d_name[0] == '.')
             continue;
+        /* Suffix first: unrelated files in these folders
+         * should not cost a FAT directory query each. */
+        if(!ends_with_ignore_case(entry->d_name, suffix))
+            continue;
         result = snprintf(child, sizeof(child), "%s/%s",
                           path, entry->d_name);
         if(result <= 0 || result >= (int)sizeof(child))
             continue;
         info = dir_get_info(directory, entry);
-        if(!(info.attribute & ATTR_DIRECTORY) &&
-           ends_with_ignore_case(child, suffix))
+        if(!(info.attribute & ATTR_DIRECTORY))
             parse(child);
     }
     closedir(directory);
