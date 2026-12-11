@@ -23,6 +23,10 @@ bool crazypod_music_search_input_handle(
         actions->move_selection(-1);
     else if(event->base == BUTTON_SELECT && !event->repeated)
         actions->activate();
+    else if(event->base == BUTTON_MENU && event->repeated)
+        /* First repeat arrives after ~300 ms: a long
+         * press leaves search instead of deleting more. */
+        actions->leave();
     else if(event->base == BUTTON_MENU && !event->repeated) {
         if(crazypod_music_search_query()[0] != '\0') {
             crazypod_music_search_backspace();

@@ -56,6 +56,8 @@ static void handle_search(
         actions->move_selection(-1);
     else if(event->base == BUTTON_SELECT && !event->repeated)
         actions->activate();
+    else if(event->base == BUTTON_MENU && event->repeated)
+        actions->leave();
     else if(event->base == BUTTON_MENU && !event->repeated) {
         if(crazypod_notes_controller_query()[0] != '\0') {
             crazypod_notes_controller_backspace_query();

@@ -263,6 +263,13 @@
       ],
       "keepEnglish": true
     },
+    "%s · %ds": {
+      "keepEnglish": true,
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:130",
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:360"
+      ]
+    },
     "%s · %s": {
       "locations": [
         "apps/crazypod/ui/features/music/crazypod_music_feature.c:209"
@@ -415,6 +422,11 @@
     "ADD EVENT": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:167"
+      ]
+    },
+    "Add playlist files to /Playlists.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:164"
       ]
     },
     "ALBUM": {
@@ -699,6 +711,16 @@
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_feature.c:96",
         "apps/crazypod/ui/features/books/crazypod_books_screen.c:133"
+      ]
+    },
+    "Bookmark removed": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:547"
+      ]
+    },
+    "Bookmark saved": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:548"
       ]
     },
     "BOOKMARKS": {
@@ -1344,6 +1366,13 @@
         "apps/crazypod/ui/shell/crazypod_lock_screen.c:87"
       ]
     },
+    "DELETE": {
+      "locations": [
+        "apps/crazypod/miniapps/runtime/crazypod_miniapp_text_prompt_service.c:66",
+        "apps/crazypod/ui/features/photos/crazypod_photo_screen.c:157",
+        "apps/crazypod/ui/features/photos/crazypod_photos_feature.c:69"
+      ]
+    },
     "DELETE BOOK": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_feature.c:90"
@@ -1536,6 +1565,11 @@
     "EMPTY DELETED": {
       "locations": [
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:120"
+      ]
+    },
+    "Empty Playlist": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:168"
       ]
     },
     "END WORKOUT": {
@@ -1820,6 +1854,12 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:66"
       ]
     },
+    "Game Boy / Game Boy Color": {
+      "keepEnglish": true,
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapps_feature.c:157"
+      ]
+    },
     "GLOW": {
       "locations": [
         "apps/crazypod/ui/features/customize/crazypod_customize_catalog.c:229"
@@ -1941,6 +1981,40 @@
     "Hold Center to Erase": {
       "locations": [
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:205"
+      ]
+    },
+    "No Chapters": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:158"
+      ]
+    },
+    "No Matching Notes": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:153"
+      ]
+    },
+    "No Playlists": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:163"
+      ]
+    },
+    "Preparing first pages": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:849",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:229",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:372",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:383",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:444"
+      ]
+    },
+    "Press MENU to go back. Re-entering will retry.": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:145"
+      ]
+    },
+    "Reading chapter list": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:1297"
       ]
     },
     "Remove Bookmark": {
@@ -2787,6 +2861,26 @@
         "apps/crazypod/ui/features/music/crazypod_music_feature.c:166",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:27",
         "apps/crazypod/ui/features/now_playing/crazypod_now_playing_feature.c:66"
+      ]
+    },
+    "Saving chapter list": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:1300"
+      ]
+    },
+    "TEXT INPUT": {
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapp_screen.c:30"
+      ]
+    },
+    "The theme font could not be loaded. The default font is being used.": {
+      "locations": [
+        "apps/crazypod/ui/app/crazypod_route_renderer.c:118"
+      ]
+    },
+    "THEME FONT ERROR": {
+      "locations": [
+        "apps/crazypod/ui/app/crazypod_route_renderer.c:112"
       ]
     },
     "Themes": {
@@ -3922,6 +4016,26 @@
         "apps/crazypod/ui/app/crazypod_choice_coordinator.c:98"
       ]
     },
+    "THEMES": {
+      "locations": [
+        "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:144"
+      ]
+    },
+    "There is nothing to show here.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:185"
+      ]
+    },
+    "This book has no chapter list.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:159"
+      ]
+    },
+    "This playlist has no songs.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:169"
+      ]
+    },
     "THU": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_calendar_screen.c:29"
@@ -3945,6 +4059,11 @@
     "TODAY": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:158"
+      ]
+    },
+    "Try a different search.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:154"
       ]
     },
     "TUE": {
@@ -4272,6 +4391,11 @@
     "WEDNESDAY": {
       "locations": [
         "apps/crazypod/ui/shell/crazypod_lock_screen.c:82"
+      ]
+    },
+    "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL": {
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapp_screen.c:32"
       ]
     },
     "WORKOUT": {

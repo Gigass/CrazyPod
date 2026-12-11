@@ -535,8 +535,19 @@ static void refresh_reader(void)
 
 static void toggle_bookmark(void)
 {
-    (void)crazypod_books_feature_toggle_reader_bookmark();
+    bool bookmarked =
+        crazypod_books_feature_reader_page_bookmarked();
+    bool saved =
+        crazypod_books_feature_toggle_reader_bookmark();
+
     book_input_context.render(false);
+    if(book_input_context.notify != NULL)
+        book_input_context.notify(
+            saved ? (bookmarked
+                         ? CP_TR("Bookmark removed")
+                         : CP_TR("Bookmark saved"))
+                  : CP_TR("Failed"),
+            saved);
 }
 
 static void show_reader_actions(void)

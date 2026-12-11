@@ -18,6 +18,7 @@
 #include "crazypod_photo_screen.h"
 
 #define WHITE 0xFFFFFF
+#define INK 0x141418
 #define FAVORITE_PROGRESS_WIDTH 126
 #define PHOTO_GRID_MEDIA_SLOTS 8
 
@@ -153,8 +154,8 @@ void crazypod_photo_screen_render_delete_confirmation(
     lv_obj_t *label;
 
     label = crazypod_ui_widget_label(
-        parent, CP_TR("Delete"),
-        &lv_font_montserrat_12, white_color, 170);
+        parent, CP_TR("DELETE"),
+        &lv_font_montserrat_12, INK, 170);
     lv_obj_set_pos(label, 16, 41);
     card = crazypod_ui_widget_box(
         parent, 18, 64, 284, 94, 12,
@@ -249,8 +250,8 @@ void crazypod_photo_screen_render_grid(
         start_row = 0;
     label = crazypod_ui_widget_label(
         parent, title != NULL ? title : "",
-        title_font, WHITE, 150);
-    lv_obj_set_pos(label, 14, 40);
+        title_font, INK, 150);
+    lv_obj_set_pos(label, 16, 34);
     if(count <= 0) {
         render_empty(parent, mode);
         return;
@@ -319,7 +320,7 @@ void crazypod_photo_screen_render_grid(
         crazypod_photo_name(
             crazypod_photo_screen_grid_index(mode, selected)));
     label = crazypod_ui_widget_label(
-        parent, position, &lv_font_montserrat_8, WHITE, 145);
+        parent, position, &lv_font_montserrat_8, INK, 145);
     lv_obj_set_width(label, 292);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);

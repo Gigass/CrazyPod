@@ -263,7 +263,8 @@ def load_object(path: Path) -> dict:
     return value
 
 
-def audit(repo: Path, strict_bare: bool) -> tuple[list[str], list[str]]:
+def audit(repo: Path, strict_bare: bool,
+          allow_unused: bool = False) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
     locale_root = repo / "localization/crazypod"
@@ -308,8 +309,10 @@ def audit(repo: Path, strict_bare: bool) -> tuple[list[str], list[str]]:
     for key, locations in sorted(calls.items()):
         if key not in catalog:
             errors.append(f"{locations[0]}: localization key absent from catalog: {key!r}")
-    for key in sorted(set(catalog) - set(calls)):
-        errors.append(f"localization/crazypod/catalog.json: unused key: {key!r}")
+    if not allow_unused:
+        for key in sorted(set(catalog) - set(calls)):
+            errors.append(
+                f"localization/crazypod/catalog.json: unused key: {key!r}")
 
     expected = set(catalog)
     for locale in LOCALES:
@@ -350,9 +353,14 @@ def main() -> int:
         "--strict-bare", action="store_true",
         help="treat unmarked strings in common UI sinks as errors",
     )
+    parser.add_argument(
+        "--allow-unused", action="store_true",
+        help="only require code keys to be a subset of the catalog",
+    )
     args = parser.parse_args()
     try:
-        errors, warnings = audit(args.repo.resolve(), args.strict_bare)
+        errors, warnings = audit(
+            args.repo.resolve(), args.strict_bare, args.allow_unused)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

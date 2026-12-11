@@ -26,9 +26,10 @@ static void render_text_prompt(void)
     lv_obj_t *label;
     lv_obj_t *field;
     const char *title = crazypod_miniapp_text_prompt_title();
-    const char *heading = title[0] != '\0' ? title : "TEXT INPUT";
-    const char *instruction =
-        "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL";
+    const char *heading =
+        title[0] != '\0' ? title : CP_TR("TEXT INPUT");
+    const char *instruction = CP_TR(
+        "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL");
     struct crazypod_popup_geometry geometry;
     int measured_width;
     int content_width;

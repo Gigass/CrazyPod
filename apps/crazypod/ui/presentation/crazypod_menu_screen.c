@@ -147,10 +147,42 @@ void crazypod_menu_screen_render(
                 LV_SYMBOL_PLAY,
                 CP_TR("No Workouts"),
                 CP_TR("Start a time-only workout first."));
-        else
+        else if(state->route == NOTES_ROUTE_SEARCH_RESULTS)
+            crazypod_empty_state_render(context->parent,
+                LV_SYMBOL_EDIT,
+                CP_TR("No Matching Notes"),
+                CP_TR("Try a different search."));
+        else if(state->route == BOOKS_ROUTE_CHAPTERS)
+            crazypod_empty_state_render(context->parent,
+                LV_SYMBOL_FILE,
+                CP_TR("No Chapters"),
+                CP_TR("This book has no chapter list."));
+        else if(state->route == MUSIC_ROUTE_PLAYLISTS)
+            crazypod_empty_state_render(context->parent,
+                LV_SYMBOL_AUDIO,
+                CP_TR("No Playlists"),
+                CP_TR("Add playlist files to /Playlists."));
+        else if(state->route == MUSIC_ROUTE_PLAYLIST_SONGS)
+            crazypod_empty_state_render(context->parent,
+                LV_SYMBOL_AUDIO,
+                CP_TR("Empty Playlist"),
+                CP_TR("This playlist has no songs."));
+        else if(state->route == MUSIC_ROUTE_ALL ||
+                state->route == MUSIC_ROUTE_ARTISTS ||
+                state->route == MUSIC_ROUTE_ARTIST_SONGS ||
+                state->route == MUSIC_ROUTE_ALBUMS ||
+                state->route == MUSIC_ROUTE_ALBUM_SONGS ||
+                state->route == MUSIC_ROUTE_SONGS ||
+                state->route == MUSIC_ROUTE_SEARCH_RESULTS ||
+                state->route == MUSIC_ROUTE_QUEUE)
             crazypod_empty_state_render(
                 context->parent, LV_SYMBOL_AUDIO, CP_TR("Nothing Here"),
                 CP_TR("Add local music and rescan."));
+        else
+            crazypod_empty_state_render(
+                context->parent, LV_SYMBOL_DIRECTORY,
+                CP_TR("Nothing Here"),
+                CP_TR("There is nothing to show here."));
         return;
     }
 
@@ -269,7 +301,7 @@ void crazypod_menu_screen_render(
 
             lv_obj_set_width(sub, text_width);
             lv_obj_set_pos(sub, text_x, 20);
-            lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+            crazypod_marquee_configure(sub, selected);
             crazypod_menu_list_bind_detail(row, sub);
         }
         marker = make_label(row_box,

@@ -752,14 +752,14 @@ void crazypod_route_actions_activate_overlay_state(
     }
 }
 
-void crazypod_route_actions_move(int direction, long now)
+bool crazypod_route_actions_move(int direction, long now)
 {
     struct route_state *state = current_route();
     int count;
     int next;
 
     if(state == NULL)
-        return;
+        return false;
     if(state->route == SETTINGS_ROUTE_MAIN_MENU &&
        crazypod_settings_feature_main_menu_reordering()) {
         int step = direction < 0 ? -1 : 1;
@@ -776,19 +776,17 @@ void crazypod_route_actions_move(int direction, long now)
             state->selected = crazypod_apps_order_index(id);
             host.render(false);
         }
-        return;
+        return changed;
     }
     count = host.item_count(state);
-    if(crazypod_choice_coordinator_visible()) {
-        crazypod_choice_coordinator_move(direction);
-        return;
-    }
+    if(crazypod_choice_coordinator_visible())
+        return crazypod_choice_coordinator_move(direction);
     if(state->route == MUSIC_ROUTE_NOW_PLAYING) {
         if(crazypod_now_playing_overlay_visible())
             crazypod_now_playing_overlay_move(direction);
         else
             crazypod_now_playing_adjust_volume(direction);
-        return;
+        return true;
     }
     if(state->route == PHOTOS_ROUTE_DETAIL) {
         if(crazypod_ui_routes_depth() > 1) {
@@ -810,20 +808,23 @@ void crazypod_route_actions_move(int direction, long now)
                             parent, parent->selected);
                     state->selected = 0;
                     crazypod_photos_feature_open_detail(100);
+                    host.render(false);
+                    return true;
                 }
             }
         }
         host.render(false);
-        return;
+        return false;
     }
     if(count <= 0)
-        return;
+        return false;
     host.boost(HZ / 3);
     if(state->route == MUSIC_ROUTE_ALBUM_FLOW) {
         next = crazypod_coverflow_step(direction);
-        if(next != state->selected)
-            state->selected = next;
-        return;
+        if(next == state->selected)
+            return false;
+        state->selected = next;
+        return true;
     }
     next = state->selected + direction;
     if(next < 0)
@@ -831,14 +832,14 @@ void crazypod_route_actions_move(int direction, long now)
     if(next >= count)
         next = count - 1;
     if(next == state->selected)
-        return;
+        return false;
     state->selected = next;
     if(crazypod_menu_preview_is_skeuomorphic_route(
            state->route))
         crazypod_preview_motion_set_direction(direction);
     if(state->route == MUSIC_ROUTE_SEARCH) {
         crazypod_render_scheduler_schedule_rows();
-        return;
+        return true;
     }
     if(crazypod_menu_list_matches(state->route)) {
         crazypod_render_scheduler_schedule_rows();
@@ -850,6 +851,7 @@ void crazypod_route_actions_move(int direction, long now)
     }
     else
         crazypod_render_scheduler_schedule_route(now);
+    return true;
 }
 
 bool crazypod_route_actions_alpha_jump(
