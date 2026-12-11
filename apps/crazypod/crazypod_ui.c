@@ -1024,8 +1024,11 @@ void crazypod_ui_run(void)
             bool wheel_touch_active =
                 crazypod_desktop_wheel_touch_active();
 
+            /* Live strip: app name (y=150) and indicators
+             * (y=169) below the native icon band. */
             crazypod_present_set_home_interaction(
-                home_active && wheel_touch_active);
+                home_active && wheel_touch_active,
+                CRAZYPOD_DESKTOP_NATIVE_BOTTOM, 180);
             crazypod_now_capsule_tick(
                 current_tick, home_active, wheel_touch_active);
         }

@@ -54,7 +54,13 @@ void crazypod_frameclock_schedule_next(struct crazypod_frameclock *clock,
 uint32_t crazypod_monotonic_usec(void);
 
 void crazypod_present_init(long now);
-void crazypod_present_set_home_interaction(bool active);
+/* While the Home wheel is touched, ordinary LVGL dirt is held until
+ * release so it cannot tear against the TE-synchronized icon band.
+ * Dirt fully inside [live_y1, live_y2) is exempt: it carries the
+ * selected app name and indicators, which must track the wheel in
+ * the same frame as the icons instead of showing the previous app. */
+void crazypod_present_set_home_interaction(
+    bool active, int live_y1, int live_y2);
 void crazypod_present_queue_rect(int x, int y, int width, int height);
 void crazypod_present_queue_home_rect(
     int x, int y, int width, int height);

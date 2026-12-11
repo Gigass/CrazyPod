@@ -23,6 +23,8 @@ extern struct frame_buffer_t lcd_framebuffer_default;
 static struct crazypod_frameclock present_clock;
 static bool present_initialized;
 static bool home_interaction_active;
+static int home_live_y1;
+static int home_live_y2;
 static bool present_pending;
 static int present_x1;
 static int present_y1;
@@ -88,15 +90,27 @@ void crazypod_present_init(long now)
     crazypod_frameclock_reset(&present_clock, now);
     present_initialized = true;
     home_interaction_active = false;
+    home_live_y1 = 0;
+    home_live_y2 = 0;
     present_pending = false;
     present_sync = PRESENT_SYNC_NONE;
     deferred_present_pending = false;
     memset(&present_diagnostics, 0, sizeof(present_diagnostics));
 }
 
-void crazypod_present_set_home_interaction(bool active)
+void crazypod_present_set_home_interaction(
+    bool active, int live_y1, int live_y2)
 {
     home_interaction_active = active;
+    home_live_y1 = live_y1;
+    home_live_y2 = live_y2;
+}
+
+static bool rect_is_home_live(int y1, int y2)
+{
+    return home_interaction_active &&
+        home_live_y2 > home_live_y1 &&
+        y1 >= home_live_y1 && y2 < home_live_y2;
 }
 
 static void set_present_rect(
@@ -209,11 +223,16 @@ static void queue_present_rect(
        next panel frame; ordinary dirt waits in a separate slot. */
     if(sync == PRESENT_SYNC_NONE &&
        present_sync != PRESENT_SYNC_NONE) {
-        merge_deferred_present_rect(x, y, x2, y2);
-        return;
+        /* The app-name strip rides the icon band's frame so the
+         * name never lags the selected icon while scrolling. */
+        if(!rect_is_home_live(y, y2)) {
+            merge_deferred_present_rect(x, y, x2, y2);
+            return;
+        }
     }
     if(sync != PRESENT_SYNC_NONE &&
-       present_sync == PRESENT_SYNC_NONE) {
+       present_sync == PRESENT_SYNC_NONE &&
+       !rect_is_home_live(present_y1, present_y2)) {
         merge_deferred_present_rect(
             present_x1, present_y1, present_x2, present_y2);
         set_present_rect(x, y, x2, y2, sync);
@@ -347,9 +366,12 @@ void crazypod_present_tick(void)
     /* While a finger remains on the Home wheel, ordinary LVGL dirt can
        continue to arrive from playback progress, status timers, or a frame
        queued just before the touch began. Keep it in the framebuffer until
-       release; only the TE-synchronized Home band may reach the panel. */
+       release; only the TE-synchronized Home band may reach the panel.
+       The app-name strip below the band is exempt so the name tracks
+       the selected icon instead of showing the previous app. */
     if(home_interaction_active && present_sync == PRESENT_SYNC_NONE &&
-       !crazypod_present_is_full())
+       !crazypod_present_is_full() &&
+       !rect_is_home_live(present_y1, present_y2))
         return;
 
     /* Full-screen updates bypass the software frame clock. The LCD driver

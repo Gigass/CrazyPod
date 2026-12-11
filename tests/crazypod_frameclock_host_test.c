@@ -324,7 +324,7 @@ static void test_home_touch_defers_ordinary_lvgl_until_release(void)
 {
     reset_lcd();
     crazypod_present_init(0);
-    crazypod_present_set_home_interaction(true);
+    crazypod_present_set_home_interaction(true, 143, 180);
 
     crazypod_present_queue_rect(70, 225, 100, 3);
     crazypod_present_tick();
@@ -339,7 +339,7 @@ static void test_home_touch_defers_ordinary_lvgl_until_release(void)
     crazypod_present_tick();
     assert(lcd_calls == 1);
 
-    crazypod_present_set_home_interaction(false);
+    crazypod_present_set_home_interaction(false, 143, 180);
     crazypod_present_tick();
     assert(lcd_calls == 2);
     assert(lcd_sync_mode == 0);
@@ -347,6 +347,44 @@ static void test_home_touch_defers_ordinary_lvgl_until_release(void)
     assert(lcd_y == 225);
     assert(lcd_width == 100);
     assert(lcd_height == 3);
+}
+
+static void test_home_name_strip_rides_icon_band_frame(void)
+{
+    int frame;
+
+    reset_lcd();
+    crazypod_present_init(0);
+    crazypod_present_set_home_interaction(true, 143, 180);
+
+    /* Name dirt queued before the icon band (LVGL flush order in
+     * the main loop) must present in the band's frame, every
+     * frame, instead of being deferred behind each new band. */
+    for(frame = 0; frame < 3; ++frame) {
+        test_current_tick = frame * 2;
+        crazypod_present_queue_rect(0, 150, LCD_WIDTH, 20);
+        crazypod_present_queue_home_rect(0, 40, LCD_WIDTH, 103);
+        crazypod_present_tick();
+        assert(lcd_calls == frame + 1);
+        assert(lcd_sync_mode == 1);
+        assert(lcd_y == 40);
+        assert(lcd_y + lcd_height > 169);
+    }
+
+    /* Reverse order merges the same way. */
+    test_current_tick = 6;
+    crazypod_present_queue_home_rect(0, 40, LCD_WIDTH, 103);
+    crazypod_present_queue_rect(0, 150, LCD_WIDTH, 20);
+    crazypod_present_tick();
+    assert(lcd_calls == 4);
+    assert(lcd_y + lcd_height > 169);
+
+    /* Name dirt alone presents during the touch, not on release. */
+    test_current_tick = 8;
+    crazypod_present_queue_rect(0, 150, LCD_WIDTH, 20);
+    crazypod_present_tick();
+    assert(lcd_calls == 5);
+    assert(lcd_y == 150);
 }
 
 int main(void)
@@ -363,5 +401,6 @@ int main(void)
     test_failed_home_sync_retries_without_consuming_frame();
     test_failed_full_sync_retries_without_consuming_frame();
     test_home_touch_defers_ordinary_lvgl_until_release();
+    test_home_name_strip_rides_icon_band_frame();
     return 0;
 }
