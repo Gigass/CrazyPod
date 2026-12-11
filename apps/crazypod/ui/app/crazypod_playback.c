@@ -56,7 +56,25 @@ enum crazypod_playback_command {
     CRAZYPOD_PLAYBACK_COMMAND_NEXT,
     CRAZYPOD_PLAYBACK_COMMAND_PREVIOUS,
     CRAZYPOD_PLAYBACK_COMMAND_SELECT,
+    CRAZYPOD_PLAYBACK_COMMAND_TOGGLE,
+    CRAZYPOD_PLAYBACK_COMMAND_SEEK,
+    CRAZYPOD_PLAYBACK_COMMAND_QUEUE_AUDIO,
 };
+
+/* Queue audio actions waiting for the command thread. The event
+ * queue carries one intptr, so elapsed/offset ride in this ring;
+ * one QUEUE_AUDIO event is posted per entry, keeping FIFO order
+ * against toggle/next/seek commands from any caller. */
+#define QUEUE_AUDIO_PENDING_MAX 8
+struct queue_audio_pending {
+    enum crazypod_queue_audio_action action;
+    unsigned long elapsed;
+    unsigned long offset;
+};
+static struct queue_audio_pending
+    queue_audio_pending[QUEUE_AUDIO_PENDING_MAX];
+static unsigned queue_audio_pending_head;
+static unsigned queue_audio_pending_tail;
 
 struct crazypod_lock_playback_cache {
     char path[MAX_PATH];
@@ -103,7 +121,18 @@ static struct {
     bool seeking;
     bool unlock_refresh_pending;
     bool unlock_capsule_entry;
+    char capsule_track_path[MAX_PATH];
+    uint32_t capsule_elapsed_second;
+    uint32_t capsule_length_ms;
+    unsigned capsule_artwork_generation;
+    unsigned capsule_catalog_generation;
+    int capsule_audio_status;
+    bool capsule_signature_valid;
 } playback;
+
+static void playback_toggle_now(void);
+static void playback_next_now(void);
+static void playback_previous_now(void);
 
 static struct route_state *current_route(void)
 {
@@ -297,6 +326,53 @@ static void lock_metadata_warm_thread(void)
     }
 }
 
+static void queue_audio_execute(
+    enum crazypod_queue_audio_action action,
+    unsigned long elapsed, unsigned long offset)
+{
+    if(action != CRAZYPOD_QUEUE_AUDIO_PLAY)
+        audio_stop();
+    if(action != CRAZYPOD_QUEUE_AUDIO_STOP) {
+        audio_play(elapsed, offset);
+        audio_resume();
+    }
+}
+
+/* Registered as the queue audio hook: playlist_start and
+ * queue_replace update queue state synchronously, then hand their
+ * audio sends to this thread instead of blocking the caller. */
+static void queue_audio_hook(
+    enum crazypod_queue_audio_action action,
+    unsigned long elapsed, unsigned long offset)
+{
+    bool queued = false;
+
+    mutex_lock(&lock_playback_mutex);
+    if(queue_audio_pending_tail - queue_audio_pending_head <
+       QUEUE_AUDIO_PENDING_MAX) {
+        struct queue_audio_pending *entry =
+            &queue_audio_pending[
+                queue_audio_pending_tail %
+                QUEUE_AUDIO_PENDING_MAX];
+
+        entry->action = action;
+        entry->elapsed = elapsed;
+        entry->offset = offset;
+        ++queue_audio_pending_tail;
+        queued = true;
+    }
+    mutex_unlock(&lock_playback_mutex);
+    if(queued)
+        queue_post(
+            &playback_command_queue,
+            CRAZYPOD_PLAYBACK_COMMAND_QUEUE_AUDIO, 0);
+    else
+        /* Ring full: preserve semantics synchronously rather than
+         * dropping a start/stop. Eight pending starts means the
+         * command thread is stuck behind the audio thread. */
+        queue_audio_execute(action, elapsed, offset);
+}
+
 static void playback_command_thread(void)
 {
     struct queue_event event;
@@ -318,18 +394,43 @@ static void playback_command_thread(void)
             crazypod_state_mark_dirty();
             break;
         case CRAZYPOD_PLAYBACK_COMMAND_NEXT:
-            crazypod_playback_next();
+            playback_next_now();
             break;
         case CRAZYPOD_PLAYBACK_COMMAND_PREVIOUS:
-            crazypod_playback_previous_or_restart();
+            playback_previous_now();
             break;
         case CRAZYPOD_PLAYBACK_COMMAND_SELECT:
             if(event.data >= 0 && event.data < crazypod_queue_count()) {
-                playlist_start((int)event.data, 0, 0);
+                crazypod_queue_start_now((int)event.data, 0, 0);
                 crazypod_state_forget_resume();
                 crazypod_state_mark_dirty();
             }
             break;
+        case CRAZYPOD_PLAYBACK_COMMAND_TOGGLE:
+            playback_toggle_now();
+            break;
+        case CRAZYPOD_PLAYBACK_COMMAND_SEEK:
+            audio_ff_rewind((long)event.data);
+            break;
+        case CRAZYPOD_PLAYBACK_COMMAND_QUEUE_AUDIO: {
+            struct queue_audio_pending entry;
+            bool have_entry = false;
+
+            mutex_lock(&lock_playback_mutex);
+            if(queue_audio_pending_head <
+               queue_audio_pending_tail) {
+                entry = queue_audio_pending[
+                    queue_audio_pending_head %
+                    QUEUE_AUDIO_PENDING_MAX];
+                ++queue_audio_pending_head;
+                have_entry = true;
+            }
+            mutex_unlock(&lock_playback_mutex);
+            if(have_entry)
+                queue_audio_execute(
+                    entry.action, entry.elapsed, entry.offset);
+            break;
+        }
         default:
             continue;
         }
@@ -339,6 +440,10 @@ static void playback_command_thread(void)
         mutex_lock(&lock_playback_mutex);
         if(lock_playback.requested_playing == requested_playing)
             lock_playback.requested_playing = -1;
+        if(lock_playback.requested_queue_index >= 0 &&
+           lock_playback.requested_queue_index ==
+               crazypod_queue_index())
+            lock_playback.requested_queue_index = -1;
         mutex_unlock(&lock_playback_mutex);
     }
 }
@@ -401,11 +506,16 @@ void crazypod_playback_initialize(void)
         unsigned int thread_id;
 
         queue_init(&lock_metadata_warm_queue, false);
+        /* Font prewarming reads the disk at track change,
+         * exactly when buffering and artwork compete for
+         * it. It only gates lock-screen metadata, so run
+         * it at background priority like the music scan
+         * instead of user-interface priority. */
         thread_id = create_thread(
             lock_metadata_warm_thread, lock_metadata_warm_stack,
             sizeof(lock_metadata_warm_stack), 0,
             "crazypod lock font"
-            IF_PRIO(, PRIORITY_USER_INTERFACE)
+            IF_PRIO(, PRIORITY_BACKGROUND)
             IF_COP(, CPU));
         lock_metadata_warm_thread_started = thread_id != 0;
     }
@@ -427,6 +537,12 @@ void crazypod_playback_initialize(void)
         if(!playback_command_thread_started)
             panicf("playback command thread");
     }
+#ifndef SIMULATOR
+    /* Simulator snapshots drive music_play then audio_pause()
+     * directly and expect synchronous starts; hardware routes queue
+     * audio sends through the command thread. */
+    crazypod_queue_set_audio_hook(queue_audio_hook);
+#endif
 }
 
 bool crazypod_playback_commands_ready(void)
@@ -440,21 +556,41 @@ void crazypod_playback_headphone_changed(bool inserted)
     int status;
 
     if(global_settings.unplug_mode) {
+        int requested;
+
         status = audio_status();
+        mutex_lock(&lock_playback_mutex);
+        requested = lock_playback.requested_playing;
+        mutex_unlock(&lock_playback_mutex);
         if(inserted) {
             backlight_on();
             if((status & AUDIO_STATUS_PLAY) &&
                headphone_caused_pause &&
+               requested != 0 &&
                global_settings.unplug_mode > 1) {
-                audio_resume();
+                mutex_lock(&lock_playback_mutex);
+                lock_playback.requested_playing = true;
+                mutex_unlock(&lock_playback_mutex);
+                queue_post(
+                    &playback_command_queue,
+                    CRAZYPOD_PLAYBACK_COMMAND_RESUME, 0);
                 crazypod_now_playing_overlay_refresh_after_playback();
             }
             headphone_caused_pause = false;
         }
         else if((status & AUDIO_STATUS_PLAY) &&
-                !(status & AUDIO_STATUS_PAUSE)) {
+                !(status & AUDIO_STATUS_PAUSE) &&
+                requested != 0) {
+            /* requested == 0 means a user pause is already queued;
+             * do not claim it as headphone-caused, or replugging
+             * would undo the user's pause. */
             headphone_caused_pause = true;
-            audio_pause();
+            mutex_lock(&lock_playback_mutex);
+            lock_playback.requested_playing = false;
+            mutex_unlock(&lock_playback_mutex);
+            queue_post(
+                &playback_command_queue,
+                CRAZYPOD_PLAYBACK_COMMAND_PAUSE, 0);
             crazypod_now_playing_overlay_refresh_after_playback();
         }
     }
@@ -472,7 +608,10 @@ int crazypod_playback_initial_album_index(void)
     return playback.track_album_index;
 }
 
-void crazypod_playback_toggle(void)
+/* Runs on the playback command thread. Reading audio_status here,
+ * at execution time, makes rapid toggle presses serialize: each
+ * queued toggle flips the state the previous one left behind. */
+static void playback_toggle_now(void)
 {
     int status = audio_status();
 
@@ -488,10 +627,41 @@ void crazypod_playback_toggle(void)
     else if(status & AUDIO_STATUS_PLAY)
         audio_pause();
     else
-        playlist_start(
+        crazypod_queue_start_now(
             crazypod_queue_index(),
             crazypod_state_take_resume_elapsed(), 0);
+}
+
+void crazypod_playback_toggle(void)
+{
+    bool playing;
+
+    mutex_lock(&lock_playback_mutex);
+    playing = lock_playback.requested_playing >= 0
+        ? lock_playback.requested_playing != 0
+        : (audio_status() &
+           (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)) ==
+            AUDIO_STATUS_PLAY;
+    lock_playback.requested_playing = !playing;
+    mutex_unlock(&lock_playback_mutex);
+    queue_post(
+        &playback_command_queue,
+        CRAZYPOD_PLAYBACK_COMMAND_TOGGLE, 0);
     crazypod_now_playing_overlay_refresh_after_playback();
+}
+
+bool crazypod_playback_playing(void)
+{
+    int requested;
+
+    mutex_lock(&lock_playback_mutex);
+    requested = lock_playback.requested_playing;
+    mutex_unlock(&lock_playback_mutex);
+    if(requested >= 0)
+        return requested != 0;
+    return (audio_status() &
+            (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)) ==
+        AUDIO_STATUS_PLAY;
 }
 
 static bool start_adjacent_from_restored_queue(int direction)
@@ -502,14 +672,14 @@ static bool start_adjacent_from_restored_queue(int direction)
         return false;
     index = playlist_next(direction);
     if(index >= 0) {
-        playlist_start(index, 0, 0);
+        crazypod_queue_start_now(index, 0, 0);
         crazypod_state_forget_resume();
         crazypod_state_mark_dirty();
     }
     return true;
 }
 
-void crazypod_playback_next(void)
+static void playback_next_now(void)
 {
     if(crazypod_queue_count() <= 0 ||
        start_adjacent_from_restored_queue(1))
@@ -517,7 +687,7 @@ void crazypod_playback_next(void)
     audio_next();
 }
 
-void crazypod_playback_previous_or_restart(void)
+static void playback_previous_now(void)
 {
     const struct mp3entry *id3;
 
@@ -540,7 +710,8 @@ bool crazypod_playback_seek_begin(int direction)
     uint32_t initial_step;
 
     if(direction == 0 || id3 == NULL || id3->length <= 0 ||
-       (audio_status() & AUDIO_STATUS_PLAY) == 0)
+       (audio_status() & AUDIO_STATUS_PLAY) == 0 ||
+       !crazypod_playback_playing())
         return false;
     playback.seek_length_ms = (uint32_t)id3->length;
     playback.seek_target_ms = id3->elapsed > 0
@@ -589,7 +760,13 @@ void crazypod_playback_seek_finish(void)
 {
     if(!playback.seeking)
         return;
-    audio_ff_rewind((long)playback.seek_target_ms);
+    /* Through the command queue so a seek cannot overtake a queued
+     * pause/next/select, or be overtaken by one posted after it.
+     * audio_ff_rewind itself stays paused if playback is paused. */
+    queue_post(
+        &playback_command_queue,
+        CRAZYPOD_PLAYBACK_COMMAND_SEEK,
+        (intptr_t)playback.seek_target_ms);
     playback.seeking = false;
     playback.seek_direction = 0;
     crazypod_state_mark_dirty();
@@ -665,7 +842,7 @@ void crazypod_playback_stop_async(void)
         CRAZYPOD_PLAYBACK_COMMAND_STOP, 0);
 }
 
-void crazypod_playback_next_async(void)
+static void playback_next_post(bool always)
 {
     char path[MAX_PATH];
     int index;
@@ -678,7 +855,10 @@ void crazypod_playback_next_async(void)
     if(index >= 0)
         lock_playback.requested_queue_index = index;
     mutex_unlock(&lock_playback_mutex);
-    if(index >= 0)
+    /* Unlocked next at the queue end still reaches the audio thread
+     * (playback ends), as the synchronous version did; the lock
+     * screen form stays a no-op there. */
+    if(index >= 0 || always)
         queue_post(
             &playback_command_queue,
             CRAZYPOD_PLAYBACK_COMMAND_NEXT, 0);
@@ -687,7 +867,12 @@ void crazypod_playback_next_async(void)
         request_lock_metadata_warm(path);
 }
 
-void crazypod_playback_previous_or_restart_async(void)
+void crazypod_playback_next_async(void)
+{
+    playback_next_post(false);
+}
+
+static void playback_previous_post(bool always)
 {
     char path[MAX_PATH];
     bool playing;
@@ -709,17 +894,35 @@ void crazypod_playback_previous_or_restart_async(void)
             playing) >=
             PREVIOUS_RESTART_THRESHOLD_MS
         ? current_index : adjacent_queue_index(current_index, -1);
-    if(requested_index < 0)
+    if(requested_index < 0 && !always)
         return;
-    mutex_lock(&lock_playback_mutex);
-    lock_playback.requested_queue_index = requested_index;
-    mutex_unlock(&lock_playback_mutex);
+    if(requested_index >= 0) {
+        mutex_lock(&lock_playback_mutex);
+        lock_playback.requested_queue_index = requested_index;
+        mutex_unlock(&lock_playback_mutex);
+    }
     queue_post(
         &playback_command_queue,
         CRAZYPOD_PLAYBACK_COMMAND_PREVIOUS, 0);
-    if(crazypod_queue_copy_path(
+    if(requested_index >= 0 &&
+       crazypod_queue_copy_path(
            requested_index, path, sizeof(path)))
         request_lock_metadata_warm(path);
+}
+
+void crazypod_playback_previous_or_restart_async(void)
+{
+    playback_previous_post(false);
+}
+
+void crazypod_playback_next(void)
+{
+    playback_next_post(true);
+}
+
+void crazypod_playback_previous_or_restart(void)
+{
+    playback_previous_post(true);
 }
 
 void crazypod_playback_select_async(int queue_index)
@@ -795,6 +998,44 @@ void crazypod_playback_refresh_lock_screen(void)
     crazypod_lock_screen_update_media(&snapshot);
 }
 
+static bool capsule_signature_unchanged(
+    const struct mp3entry *id3)
+{
+    const char *path = id3 != NULL && id3->path != NULL
+        ? id3->path : "";
+    uint32_t elapsed_second = id3 != NULL && id3->elapsed > 0
+        ? (uint32_t)id3->elapsed / 1000 : 0;
+    uint32_t length_ms = id3 != NULL && id3->length > 0
+        ? (uint32_t)id3->length : 0;
+    unsigned artwork_generation =
+        crazypod_now_playing_artwork_committed_generation();
+    unsigned catalog_generation =
+        crazypod_music_scan_generation();
+    int status = audio_status() &
+        (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE);
+
+    if(playback.capsule_signature_valid &&
+       strcmp(playback.capsule_track_path, path) == 0 &&
+       playback.capsule_elapsed_second == elapsed_second &&
+       playback.capsule_length_ms == length_ms &&
+       playback.capsule_artwork_generation ==
+           artwork_generation &&
+       playback.capsule_catalog_generation ==
+           catalog_generation &&
+       playback.capsule_audio_status == status)
+        return true;
+    snprintf(playback.capsule_track_path,
+             sizeof(playback.capsule_track_path),
+             "%s", path);
+    playback.capsule_elapsed_second = elapsed_second;
+    playback.capsule_length_ms = length_ms;
+    playback.capsule_artwork_generation = artwork_generation;
+    playback.capsule_catalog_generation = catalog_generation;
+    playback.capsule_audio_status = status;
+    playback.capsule_signature_valid = true;
+    return false;
+}
+
 void crazypod_playback_update_timer(lv_timer_t *timer)
 {
     struct crazypod_track track;
@@ -813,9 +1054,19 @@ void crazypod_playback_update_timer(lv_timer_t *timer)
     if(crazypod_music_library_update())
         return;
     crazypod_app_launcher_process_pending();
-    have_track = copy_current_track(&track);
     id3 = audio_current_track();
     crazypod_now_playing_artwork_sync();
+    /* Away from the now-playing page this 250 ms timer
+     * only feeds the capsule, whose title, artwork and
+     * progress width change at most once a second. Skip
+     * the track copy and capsule update on ticks where
+     * the signature is unchanged; a track change, pause
+     * or artwork arrival still lands within one tick. */
+    if((crazypod_ui_routes_depth() <= 0 ||
+        current_route()->route != MUSIC_ROUTE_NOW_PLAYING) &&
+       capsule_signature_unchanged(id3))
+        return;
+    have_track = copy_current_track(&track);
     crazypod_now_capsule_update(
         have_track ? &track : NULL,
         id3 != NULL ? (uint32_t)id3->elapsed : 0,
