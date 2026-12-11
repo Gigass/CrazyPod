@@ -40,7 +40,10 @@ static struct {
 } reader_view;
 
 #define READER_TOOLBAR_VISIBLE_TICKS (2 * HZ)
-#define READER_PROGRESS_FLUSH_TICKS (30 * HZ)
+/* Checkpoint soon after a page turn so a crash or forced
+ * restart loses at most a page or two; lock, screen-off,
+ * leaving the reader, shutdown and USB flush immediately. */
+#define READER_PROGRESS_FLUSH_TICKS (2 * HZ)
 
 int crazypod_books_feature_item_count(
     const struct route_state *state)

@@ -254,6 +254,11 @@ void crazypod_runtime_services_tick(
            state->route, now, HZ) &&
        !crazypod_choice_coordinator_visible())
         render_route(false);
+    /* Locking must not strand the latest reading progress
+     * in memory: the reader checkpoint is paused while
+     * locked, so flush it here (a no-op when clean). */
+    if(locked)
+        crazypod_books_feature_flush_progress();
     if(!locked && routed &&
        !crazypod_choice_coordinator_visible() &&
        crazypod_books_feature_service_reader(state, now))

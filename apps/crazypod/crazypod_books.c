@@ -18,6 +18,7 @@
 #define BOOKS_STATE_DIRECTORY "/.crazypod/books"
 #define BOOKS_STATE_PATH BOOKS_STATE_DIRECTORY "/library.bin"
 #define BOOKS_STATE_TEMP BOOKS_STATE_DIRECTORY "/library.tmp"
+#define BOOKS_STATE_BACKUP BOOKS_STATE_DIRECTORY "/library.bak"
 #define BOOKS_CATALOG_PATH BOOKS_STATE_DIRECTORY "/catalog.bin"
 #define BOOKS_CATALOG_TEMP BOOKS_STATE_DIRECTORY "/catalog.tmp"
 #define BOOKS_MAGIC 0x4350424bu
@@ -500,7 +501,16 @@ static bool state_save(void)
     if(fsync(fd) < 0)
         success = false;
     close(fd);
-    if(!success || rename(BOOKS_STATE_TEMP, BOOKS_STATE_PATH) < 0) {
+    if(!success) {
+        remove(BOOKS_STATE_TEMP);
+        return false;
+    }
+    /* Keep the previous record as a backup until the new
+     * one is in place: power loss anywhere in this sequence
+     * leaves a valid main, backup or temp file to load. */
+    (void)rename(BOOKS_STATE_PATH, BOOKS_STATE_BACKUP);
+    if(rename(BOOKS_STATE_TEMP, BOOKS_STATE_PATH) < 0) {
+        (void)rename(BOOKS_STATE_BACKUP, BOOKS_STATE_PATH);
         remove(BOOKS_STATE_TEMP);
         return false;
     }
@@ -808,11 +818,32 @@ static void scan_directory(const char *path, int depth)
     closedir(directory);
 }
 
+static bool load_state_file(
+    const char *path, struct books_state_disk *loaded)
+{
+    int fd = open(path, O_RDONLY);
+    bool valid;
+
+    if(fd < 0)
+        return false;
+    valid = read_exact(fd, loaded, sizeof(*loaded)) &&
+        loaded->magic == BOOKS_MAGIC &&
+        (loaded->version == BOOKS_VERSION ||
+         loaded->version == BOOKS_VERSION_LEGACY) &&
+        loaded->size == sizeof(*loaded) &&
+        loaded->count <= BOOKS_MAX &&
+        loaded->checksum == state_checksum(loaded);
+    close(fd);
+    return valid;
+}
+
 void crazypod_books_init(void)
 {
     static struct books_state_disk loaded;
+    static struct books_state_disk candidate;
     bool migrate_legacy = false;
-    int fd;
+    bool repair_state = false;
+    bool have_state = false;
 
     close_page_fd();
     progress_dirty = false;
@@ -827,33 +858,43 @@ void crazypod_books_init(void)
     persisted.size = sizeof(persisted);
     persisted.next_sequence = 1;
     persisted.font_size = 1;
-    fd = open(BOOKS_STATE_PATH, O_RDONLY);
-    if(fd >= 0) {
-        if(read_exact(fd, &loaded, sizeof(loaded)) &&
-           loaded.magic == BOOKS_MAGIC &&
-           (loaded.version == BOOKS_VERSION ||
-            loaded.version == BOOKS_VERSION_LEGACY) &&
-           loaded.size == sizeof(loaded) &&
-           loaded.count <= BOOKS_MAX &&
-           loaded.checksum == state_checksum(&loaded)) {
-            persisted = loaded;
-            if(persisted.version == BOOKS_VERSION_LEGACY) {
-                uint32_t i;
-
-                persisted.version = BOOKS_VERSION;
-                for(i = 0; i < persisted.count; ++i) {
-                    if(persisted.entries[i].bookmark == 0)
-                        persisted.entries[i].bookmark =
-                            CRAZYPOD_BOOKMARK_NONE;
-                }
-                migrate_legacy = true;
-            }
-            if(persisted.next_sequence == 0)
-                persisted.next_sequence = 1;
-        }
-        close(fd);
+    /* Newest valid record wins: a crash between writing the
+     * temp file and renaming it leaves the latest progress
+     * in the temp file, and a torn main file falls back to
+     * the backup instead of losing every record. */
+    if(load_state_file(BOOKS_STATE_PATH, &loaded))
+        have_state = true;
+    if(load_state_file(BOOKS_STATE_BACKUP, &candidate) &&
+       (!have_state ||
+        candidate.next_sequence > loaded.next_sequence)) {
+        loaded = candidate;
+        have_state = true;
+        repair_state = true;
     }
-    if(migrate_legacy)
+    if(load_state_file(BOOKS_STATE_TEMP, &candidate) &&
+       (!have_state ||
+        candidate.next_sequence > loaded.next_sequence)) {
+        loaded = candidate;
+        have_state = true;
+        repair_state = true;
+    }
+    if(have_state) {
+        persisted = loaded;
+        if(persisted.version == BOOKS_VERSION_LEGACY) {
+            uint32_t i;
+
+            persisted.version = BOOKS_VERSION;
+            for(i = 0; i < persisted.count; ++i) {
+                if(persisted.entries[i].bookmark == 0)
+                    persisted.entries[i].bookmark =
+                        CRAZYPOD_BOOKMARK_NONE;
+            }
+            migrate_legacy = true;
+        }
+        if(persisted.next_sequence == 0)
+            persisted.next_sequence = 1;
+    }
+    if(migrate_legacy || repair_state)
         (void)state_save();
     if(books_catalog_load()) {
         books_scan_loaded = true;

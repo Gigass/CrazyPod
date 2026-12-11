@@ -12,6 +12,7 @@
 #define CATALOG_TEMP "/.crazypod/books/catalog.tmp"
 #define LIBRARY_PATH "/.crazypod/books/library.bin"
 #define LIBRARY_TEMP "/.crazypod/books/library.tmp"
+#define LIBRARY_BACKUP "/.crazypod/books/library.bak"
 
 struct test_file {
     unsigned char data[2048];
@@ -33,6 +34,7 @@ static struct test_file catalog;
 static struct test_file temporary;
 static struct test_file library;
 static struct test_file library_temporary;
+static struct test_file library_backup;
 static int probe_call_count;
 static int fsync_call_count;
 static struct open_file handles[4];
@@ -50,6 +52,8 @@ static struct test_file *test_file_at(const char *path)
         return &library;
     if(strcmp(path, LIBRARY_TEMP) == 0)
         return &library_temporary;
+    if(strcmp(path, LIBRARY_BACKUP) == 0)
+        return &library_backup;
     return NULL;
 }
 
@@ -375,6 +379,27 @@ int main(void)
     assert(crazypod_books_flush_progress());
     assert(!crazypod_books_progress_dirty());
     assert(library.exists && fsync_call_count == 1);
+
+    /* The previous record is kept as a backup: a torn main
+     * file falls back to it instead of losing progress. */
+    assert(crazypod_book_set_progress(0, 84));
+    assert(crazypod_books_flush_progress());
+    assert(library_backup.exists);
+    library.data[20] ^= 1;
+    crazypod_books_init();
+    assert(crazypod_books_count() == 2);
+    assert(crazypod_book_get(0)->progress == 42);
+
+    /* A complete temp file (crash before rename) is also
+     * recovered when main and backup are both unusable. */
+    assert(crazypod_book_set_progress(0, 126));
+    assert(crazypod_books_flush_progress());
+    library_temporary = library;
+    library.data[20] ^= 1;
+    library_backup.data[20] ^= 1;
+    crazypod_books_init();
+    assert(crazypod_books_count() == 2);
+    assert(crazypod_book_get(0)->progress == 126);
 
     /* A failed probe is cached, not retried per render. */
     probe_call_count = 0;

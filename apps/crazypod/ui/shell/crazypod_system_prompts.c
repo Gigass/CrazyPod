@@ -127,6 +127,8 @@ static void execute(enum shutdown_type type)
     }
     /* Save first so the resume position still reflects live playback. */
     crazypod_state_save(true);
+    /* Latest reading progress must survive reboot/power-off. */
+    (void)crazypod_books_flush_progress();
     /* shutdown_hw() skips audio_stop() on iPod 6G and then waits for the
      * disk to spin down. While the audio thread keeps buffering from the
      * disk that wait never ends, freezing the device. */
