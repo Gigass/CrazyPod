@@ -926,7 +926,9 @@ bool crazypod_ui_settings_apply_choice(int item, int index)
     default:
         break;
     }
+    /* Debounced by the state tick (about 2 s, 10 s max); forced
+     * saves on shutdown/USB still flush immediately. Confirming a
+     * setting must not fsync on the UI thread. */
     crazypod_state_mark_dirty();
-    crazypod_state_save(false);
     return true;
 }

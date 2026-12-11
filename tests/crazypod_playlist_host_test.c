@@ -128,6 +128,70 @@ int main(void)
         assert(test_core_alloc_pin_count() == 1);
     }
 
+    /* Shuffle swaps order indices only: unshuffle restores the exact
+     * original order and the current track follows its entry. */
+    playlist_init();
+    assert(crazypod_queue_replace(paths, 4, 1));
+    crazypod_queue_set_shuffle(true);
+    assert(strcmp(current_path(), paths[1]) == 0);
+    crazypod_queue_set_shuffle(false);
+    assert(crazypod_queue_index() == 1);
+    {
+        int index;
+
+        for(index = 0; index < 4; ++index) {
+            char path[MAX_PATH];
+
+            assert(crazypod_queue_copy_path(
+                index, path, sizeof(path)));
+            assert(strcmp(path, paths[index]) == 0);
+        }
+    }
+
+    /* Repeat must not bump the queue content generation. */
+    {
+        unsigned generation = crazypod_queue_generation();
+
+        crazypod_queue_set_repeat(REPEAT_ALL);
+        assert(crazypod_queue_generation() == generation);
+        assert(crazypod_queue_repeat() == REPEAT_ALL);
+        crazypod_queue_set_repeat(REPEAT_OFF);
+    }
+
+    /* Insert and skip keep original order consistent. */
+    assert(playlist_insert_track(
+        NULL, "/music/e.mp3", 1, false, false) == 1);
+    assert(crazypod_queue_count() == 5);
+    crazypod_queue_set_shuffle(true);
+    crazypod_queue_set_shuffle(false);
+    {
+        static const char *const expected[] = {
+            "/music/a.mp3", "/music/e.mp3", "/music/b.mp3",
+            "/music/c.mp3", "/music/d.mp3",
+        };
+        int index;
+
+        for(index = 0; index < 5; ++index) {
+            char path[MAX_PATH];
+
+            assert(crazypod_queue_copy_path(
+                index, path, sizeof(path)));
+            assert(strcmp(path, expected[index]) == 0);
+        }
+    }
+    playlist_skip_entry(NULL, 0);
+    assert(crazypod_queue_count() == 4);
+    crazypod_queue_set_shuffle(true);
+    crazypod_queue_set_shuffle(false);
+    {
+        char path[MAX_PATH];
+
+        assert(crazypod_queue_copy_path(0, path, sizeof(path)));
+        assert(strcmp(path, "/music/a.mp3") == 0);
+        assert(crazypod_queue_copy_path(1, path, sizeof(path)));
+        assert(strcmp(path, "/music/b.mp3") == 0);
+    }
+
     playlist_init();
     assert(test_core_alloc_active_handles() == 0);
     assert(test_core_alloc_pin_count() == 0);
