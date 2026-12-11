@@ -63,6 +63,11 @@ void crazypod_books_feature_flush_progress(void);
 void crazypod_books_feature_service_background(void);
 bool crazypod_books_feature_opening_pending(void);
 bool crazypod_books_feature_background_pending(void);
+/* Wait for pending book work: opening slices keep the
+ * caller's cadence (the loading page is live), background
+ * extraction sleeps until its next throttled slice. */
+int crazypod_books_feature_background_wait_ticks(
+    long now, int opening_wait_ticks);
 const uint32_t *crazypod_books_feature_page_colors(void);
 const uint32_t *crazypod_books_feature_ink_colors(void);
 void crazypod_books_feature_reset_view(void);

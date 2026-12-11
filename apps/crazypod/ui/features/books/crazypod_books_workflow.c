@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "file.h"
+#include "kernel.h"
 
 #include "../../../crazypod_books.h"
 #include "../../presentation/crazypod_ui_widgets.h"
@@ -261,6 +262,11 @@ static bool opening_ready;
 static long opening_started_tick;
 static long background_last_tick;
 
+/* Background chapter slices are paced half a second apart;
+ * the main loop sleeps until the next slice is due. */
+#define BACKGROUND_SLICE_INTERVAL_TICKS \
+    ((HZ / 2) > 0 ? (HZ / 2) : 1)
+
 /* Opening diagnostics write one line per slice to the
  * mechanical disk; that is useful while debugging the
  * reader but pure overhead in production, so the log is
@@ -359,10 +365,26 @@ bool crazypod_books_workflow_background_due(void)
      * reaching unprepared content still extracts that
      * chapter immediately on the priority path. */
     if(background_last_tick != 0 &&
-       now - background_last_tick < 50)
+       now - background_last_tick <
+           BACKGROUND_SLICE_INTERVAL_TICKS)
         return false;
     background_last_tick = now;
     return true;
+}
+
+int crazypod_books_workflow_background_wait_ticks(long now)
+{
+    long remaining;
+
+    if(background_last_tick == 0)
+        return 1;
+    remaining = background_last_tick +
+        BACKGROUND_SLICE_INTERVAL_TICKS - now;
+    if(remaining < 1)
+        return 1;
+    if(remaining > BACKGROUND_SLICE_INTERVAL_TICKS)
+        return BACKGROUND_SLICE_INTERVAL_TICKS;
+    return (int)remaining;
 }
 
 bool crazypod_books_workflow_opening_pending(void)

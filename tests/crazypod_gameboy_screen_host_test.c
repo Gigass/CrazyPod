@@ -18,7 +18,8 @@ long current_tick;
 static long posted_event;
 static intptr_t posted_data;
 static unsigned frames, saves, closed, restored, frequency, locks;
-static unsigned suspension, resumes, boosts;
+static unsigned suspension, resumes;
+static int boost_balance;
 static unsigned received_buttons;
 static bool opened, reserve_released;
 static uint16_t framebuffer[320 * 240], pixels[160 * 144];
@@ -48,6 +49,18 @@ long button_get(bool block)
     return BUTTON_NONE;
 }
 
+long button_get_w_tmo(int ticks)
+{
+    /* Only the pause menu blocks: one-second timeout, or
+     * brief polls while Center release is pending, with
+     * the CPU boost already released. Advance one scripted
+     * tick per wait to keep scenario timing. */
+    assert(ticks == HZ || ticks == HZ / 20);
+    assert(boost_balance == 0);
+    ++current_tick;
+    return button_get(false);
+}
+
 int button_status(void)
 {
     return current_tick == 3 || current_tick == 117 || current_tick == 120 ||
@@ -60,7 +73,9 @@ void button_queue_post(long event, intptr_t data)
     posted_event = event; posted_data = data;
 }
 bool button_hold(void) { return scenario == HOLD && current_tick >= 20; }
-int wheel_status(void) { return current_tick >= 5 ? 0 : -1; }
+/* Resume lands on tick 4 now that the pause menu blocks
+ * instead of sleeping a tick after the resume tap. */
+int wheel_status(void) { return current_tick >= 4 ? 0 : -1; }
 void sleep(int ticks) { current_tick += ticks; }
 void yield(void)
 {
@@ -99,7 +114,11 @@ void crazypod_lcd_draw_text(const char *text, int x, int y,
                             int maximum_x, uint32_t color)
 { (void)text; (void)x; (void)y; (void)maximum_x; (void)color; }
 void panicf(const char *format, ...) { (void)format; abort(); }
-void cpu_boost(bool value) { boosts += value ? 1 : 10; }
+void cpu_boost(bool value)
+{
+    boost_balance += value ? 1 : -1;
+    assert(boost_balance >= 0 && boost_balance <= 1);
+}
 bool crazypod_screen_recording_stop(long now) { (void)now; return true; }
 void crazypod_music_set_scan_suspended(bool value)
 { if(value) ++suspension; else ++resumes; }
@@ -147,13 +166,15 @@ int main(void)
     for(scenario = USB; scenario <= REBOOT; ++scenario) {
         enum crazypod_gameboy_result result;
         current_tick = 1;
-        frames = saves = closed = restored = suspension = resumes = boosts = 0;
+        frames = saves = closed = restored = suspension = resumes = 0;
+        boost_balance = 0;
         received_buttons = 0;
         frequency = 48000;
         posted_event = posted_data = 0;
         result = crazypod_gameboy_screen_run(0);
         assert(closed == 1 && !opened && !reserve_released);
-        assert(resumes == suspension && boosts == 11 && locks == 0);
+        assert(resumes == suspension && boost_balance == 0 &&
+               locks == 0);
         assert(frequency == 48000 && pcm_callback == NULL);
         if(scenario == BAD_ROM) {
             assert(result == CRAZYPOD_GAMEBOY_BAD_ROM);

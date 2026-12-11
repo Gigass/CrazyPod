@@ -95,16 +95,28 @@ void crazypod_runtime_services_start(void)
     crazypod_now_capsule_refresh_material();
 }
 
+/* Home (desktop) and now-playing animate playback state
+ * (capsule, progress, wave) and keep the 100 ms cadence;
+ * other pages only need the 250 ms capsule refresh, which
+ * matches the playback update timer. Button input wakes
+ * the wait immediately either way. */
+static int playback_wait_ticks(void)
+{
+    if(!crazypod_shell_product_active())
+        return CRAZYPOD_PLAYBACK_WAIT_TICKS;
+    if(crazypod_ui_routes_depth() > 0 &&
+       crazypod_ui_routes_current()->route ==
+           MUSIC_ROUTE_NOW_PLAYING)
+        return CRAZYPOD_PLAYBACK_WAIT_TICKS;
+    return CRAZYPOD_CLOCK_WAIT_TICKS;
+}
+
 static int runtime_wait_ticks(long now)
 {
     int status;
+    int wait;
 
     if(crazypod_miniapps_feature_rescan_pending())
-        return CRAZYPOD_MEDIA_WAIT_TICKS;
-    /* Keep background book extraction slices flowing
-     * without pinning the CPU: wake at media cadence,
-     * extract one chapter, handle input in between. */
-    if(crazypod_books_feature_background_pending())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
     if(crazypod_lock_screen_is_locked()) {
         if(crazypod_lock_screen_motion_active())
@@ -114,8 +126,10 @@ static int runtime_wait_ticks(long now)
                 return CRAZYPOD_MEDIA_WAIT_TICKS;
             status = audio_status();
             if((status & AUDIO_STATUS_PLAY) != 0)
-                return CRAZYPOD_PLAYBACK_WAIT_TICKS;
+                return CRAZYPOD_CLOCK_WAIT_TICKS;
         }
+        /* Background book extraction does not run while
+         * locked, so it must not shorten this wait. */
         return CRAZYPOD_STATIC_WAIT_TICKS;
     }
     /* Only animations that can actually move pin the
@@ -129,25 +143,58 @@ static int runtime_wait_ticks(long now)
     if(crazypod_artwork_busy() || crazypod_photos_busy() ||
        crazypod_videos_busy())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
+    wait = active_route_wait_ticks(now);
     if(crazypod_music_is_scanning() ||
        crazypod_music_catalog_validation() ==
-           CRAZYPOD_MUSIC_VALIDATION_RUNNING)
-        return CRAZYPOD_CLOCK_WAIT_TICKS;
+           CRAZYPOD_MUSIC_VALIDATION_RUNNING) {
+        if(CRAZYPOD_CLOCK_WAIT_TICKS < wait)
+            wait = CRAZYPOD_CLOCK_WAIT_TICKS;
+    }
     status = audio_status();
     if((status & AUDIO_STATUS_PLAY) != 0 &&
-       (status & AUDIO_STATUS_PAUSE) == 0)
-        return CRAZYPOD_PLAYBACK_WAIT_TICKS;
-    return active_route_wait_ticks(now);
+       (status & AUDIO_STATUS_PAUSE) == 0) {
+        int playback_wait = playback_wait_ticks();
+
+        if(playback_wait < wait)
+            wait = playback_wait;
+    }
+    /* Background extraction slices are throttled to one
+     * chapter per half second; sleep until the next slice
+     * is due instead of waking at media cadence between
+     * slices. Opening slices keep media cadence. A shorter
+     * wait above still services extraction when it wakes. */
+    if(crazypod_books_feature_background_pending()) {
+        int books_wait =
+            crazypod_books_feature_background_wait_ticks(
+                now, CRAZYPOD_MEDIA_WAIT_TICKS);
+
+        if(books_wait < wait)
+            wait = books_wait;
+    }
+    return wait;
 }
 
 static int screen_off_wait_ticks(void)
 {
     uint32_t now = crazypod_miniapp_host_epoch_seconds();
-
-    if(crazypod_miniapp_alarm_save_pending())
-        return HZ > 0 ? HZ : 1;
-    return crazypod_screen_off_alarm_wait(
+    int wait = crazypod_screen_off_alarm_wait(
         now, crazypod_miniapp_alarm_next_epoch(), HZ);
+
+    if(crazypod_miniapp_alarm_save_pending()) {
+        uint32_t save_epoch =
+            crazypod_miniapp_alarm_next_save_epoch();
+        int save_wait;
+
+        /* A backed-off save retry can be minutes away;
+         * sleep until then instead of waking every second.
+         * Epoch 0 means the save is due now. */
+        save_wait = save_epoch == 0 ? 1 :
+            crazypod_screen_off_alarm_wait(
+                now, save_epoch, HZ);
+        wait = crazypod_screen_off_shorter_wait(
+            wait, save_wait);
+    }
+    return wait;
 }
 
 static void screen_off_alarm_tick(void)

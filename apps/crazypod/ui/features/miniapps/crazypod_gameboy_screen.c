@@ -214,6 +214,10 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     int selected = 0;
     bool paused = true, wait_release = true, save_failed = false;
     bool saved = false;
+    /* cpu_boost is reference counted: track this session's
+     * hold so pause can release it and cleanup never
+     * releases a hold it does not own. */
+    bool cpu_boosted = false;
     int old_audio_state = audio_status();
     struct mp3entry *track = audio_current_track();
     unsigned long old_elapsed = track != NULL ? track->elapsed : 0;
@@ -228,6 +232,7 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     audio_hard_stop();
     crazypod_audio_reserve_release();
     cpu_boost(true);
+    cpu_boosted = true;
     result = crazypod_gameboy_open(index, audio_submit);
     if(result != CRAZYPOD_GAMEBOY_OK)
         goto cleanup;
@@ -236,9 +241,24 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     mixer_channel_set_amplitude(PCM_MIXER_CHAN_PLAYBACK, MIX_AMP_UNITY);
     deadline = pause_tick = current_tick;
     draw_menu(selected, false);
+    /* The session starts in the pause menu: drop the boost
+     * until play actually resumes. */
+    cpu_boost(false);
+    cpu_boosted = false;
 
     for(;;) {
-        long event = button_get(false);
+        /* Paused: block for a key instead of polling at
+         * 100 Hz. The one-second timeout wake still
+         * refreshes the backlight and poweroff timers below,
+         * so the menu stays lit exactly as before; only the
+         * wake rate and the CPU boost change. While waiting
+         * for Center to be released (launch tap, pause hold)
+         * poll briefly so the release is noticed promptly
+         * and a quick first tap is not swallowed; that state
+         * ends as soon as the button comes up. */
+        long event = paused
+            ? button_get_w_tmo(wait_release ? HZ / 20 : HZ)
+            : button_get(false);
         int physical = button_status();
         int base = event & ~(BUTTON_REL | BUTTON_REPEAT);
         bool center_released = base == BUTTON_SELECT &&
@@ -290,13 +310,14 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
                     pulse_frames = 4;
                     crazypod_gameboy_core_clock_advance(
                         (uint32_t)(current_tick - pause_tick) / HZ);
+                    cpu_boost(true);
+                    cpu_boosted = true;
                     paused = false;
                     hold_since = 0;
                     deadline = current_tick;
                     draw_frame();
                 }
             }
-            sleep(1);
             continue;
         }
         if(physical & BUTTON_SELECT) {
@@ -309,6 +330,8 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
                 selected = 0;
                 game_audio_stop();
                 draw_menu(selected, save_failed);
+                cpu_boost(false);
+                cpu_boosted = false;
                 continue;
             }
         }
@@ -356,7 +379,8 @@ cleanup:
         if(old_audio_state & AUDIO_STATUS_PAUSE)
             audio_pause();
     }
-    cpu_boost(false);
+    if(cpu_boosted)
+        cpu_boost(false);
     crazypod_videos_resume();
     crazypod_photos_resume();
     crazypod_artwork_resume();
