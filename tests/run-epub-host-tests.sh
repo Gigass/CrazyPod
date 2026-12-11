@@ -160,5 +160,79 @@ PY
 mkdir "$test_root/epub2-fixture"
 "$test_root/zip_extract_test" \
     "$test_root/epub2-fixture.epub" "$test_root/epub2-fixture"
+
+# Unpacked .epub directory, the layout Apple Books stores.
+python3 - "$test_root/directory-book.epub" <<'PY'
+import base64
+import os
+import sys
+
+root = sys.argv[1]
+os.makedirs(os.path.join(root, "META-INF"))
+os.makedirs(os.path.join(root, "OEBPS"))
+files = {
+    "mimetype": "application/epub+zip",
+    "META-INF/container.xml": '''<?xml version="1.0"?>
+<container version="1.0"
+ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+ <rootfiles>
+  <rootfile full-path="OEBPS/content.opf"
+   media-type="application/oebps-package+xml"/>
+ </rootfiles>
+</container>
+''',
+    "OEBPS/content.opf": '''<?xml version="1.0" encoding="UTF-8"?>
+<package version="3.0" unique-identifier="book-id"
+ xmlns="http://www.idpf.org/2007/opf">
+ <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:identifier id="book-id">directory-book</dc:identifier>
+  <dc:title>Directory Book</dc:title>
+  <dc:creator>CrazyPod Tests</dc:creator>
+  <dc:language>en</dc:language>
+  <meta name="cover" content="cover"/>
+ </metadata>
+ <manifest>
+  <item id="cover" href="cover.jpg" media-type="image/jpeg"
+   properties="cover-image"/>
+  <item id="chapter1" href="chapter1.xhtml"
+   media-type="application/xhtml+xml"/>
+  <item id="chapter2" href="chapter2.xhtml"
+   media-type="application/xhtml+xml"/>
+ </manifest>
+ <spine>
+  <itemref idref="chapter1"/>
+  <itemref idref="chapter2"/>
+ </spine>
+</package>
+''',
+    "OEBPS/chapter1.xhtml": '''<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+ <head><title>First Chapter</title></head>
+ <body><h1>First Chapter</h1><p>Directory books read in place.</p></body>
+</html>
+''',
+    "OEBPS/chapter2.xhtml": '''<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+ <head><title>Second Chapter</title></head>
+ <body><h1>Second Chapter</h1><p>No archive was harmed.</p></body>
+</html>
+''',
+}
+for name, content in files.items():
+    with open(os.path.join(root, name), "w") as handle:
+        handle.write(content)
+jpeg = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////"
+    "////////////////////////////////////////////////2wBDAf//////"
+    "////////////////////////////////////////////////////////"
+    "////////////wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAA"
+    "AAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAA"
+    "AAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMR"
+    "AD8AvwH/2Q==")
+with open(os.path.join(root, "OEBPS/cover.jpg"), "wb") as handle:
+    handle.write(jpeg)
+PY
 "$test_root/epub_parser_test" \
-    "$test_root/epub2-fixture" "$test_root/epub2-fixture.epub"
+    "$test_root/epub2-fixture" "$test_root/epub2-fixture.epub" \
+    "$test_root/directory-book.epub"
+test -f "$test_root/directory-book.epub/OEBPS/chapter1.xhtml"

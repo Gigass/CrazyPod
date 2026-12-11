@@ -13,7 +13,8 @@
 
 #define EPUB_CACHE_MAGIC 0x43504550u
 #define EPUB_INFO_MAGIC 0x43504549u
-#define EPUB_CACHE_VERSION 4u
+/* Version 5: chapter table grew from 128 to 256 entries. */
+#define EPUB_CACHE_VERSION 5u
 
 struct epub_cache_disk {
     uint32_t magic;

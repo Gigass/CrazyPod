@@ -24,6 +24,7 @@ struct open_file {
 
 struct crazypod_books_test_directory {
     int next;
+    bool plain;
 };
 
 static struct test_file catalog;
@@ -137,18 +138,26 @@ int books_test_remove(const char *path)
 
 DIR *opendir(const char *path)
 {
-    if(strcmp(path, "/Books") != 0)
+    if(strcmp(path, "/Books") != 0 &&
+       strcmp(path, "/Books/Plain") != 0)
         return NULL;
     ++directory_open_count;
     books_directory.next = 0;
+    books_directory.plain = strcmp(path, "/Books/Plain") == 0;
     return &books_directory;
 }
 
 struct DIRENT *readdir(DIR *directory)
 {
-    if(directory->next++ != 0)
+    static const char *const names[] = {
+        "Novel.epub", "Series.epub", "Plain"
+    };
+    int index = directory->next++;
+
+    if(directory->plain || index >= 3)
         return NULL;
-    snprintf(book_entry.d_name, sizeof(book_entry.d_name), "Novel.epub");
+    snprintf(book_entry.d_name, sizeof(book_entry.d_name),
+             "%s", names[index]);
     return &book_entry;
 }
 
@@ -157,7 +166,8 @@ struct dirinfo dir_get_info(DIR *directory, struct DIRENT *entry)
     struct dirinfo info = { 1234, 5678, 0 };
 
     (void)directory;
-    (void)entry;
+    if(strcmp(entry->d_name, "Novel.epub") != 0)
+        info.attribute = ATTR_DIRECTORY;
     return info;
 }
 
@@ -266,6 +276,16 @@ void crazypod_epub_remove_cache(const char *path)
     (void)path;
 }
 
+bool crazypod_epub_directory_is_book(const char *path)
+{
+    return strcmp(path, "/Books/Series.epub") == 0;
+}
+
+bool crazypod_epub_remove_directory_book(const char *path)
+{
+    return crazypod_epub_directory_is_book(path);
+}
+
 int main(void)
 {
     const struct crazypod_book *book;
@@ -274,15 +294,19 @@ int main(void)
     assert(crazypod_books_scan_needed());
     crazypod_books_scan();
     assert(catalog.exists);
-    assert(crazypod_books_count() == 1);
-    assert(directory_open_count == 1);
+    /* Novel.epub file plus Series.epub directory book; the
+     * plain folder is recursed, the book folder is not. */
+    assert(crazypod_books_count() == 2);
+    assert(directory_open_count == 2);
+    assert(strcmp(crazypod_book_get(1)->path,
+                  "/Books/Series.epub") == 0);
     assert(crazypod_book_prepare(0));
     assert(crazypod_book_get(0)->content_size == 900);
 
     directory_open_count = 0;
     crazypod_books_init();
     assert(!crazypod_books_scan_needed());
-    assert(crazypod_books_count() == 1);
+    assert(crazypod_books_count() == 2);
     assert(directory_open_count == 0);
     book = crazypod_book_get(0);
     assert(book != NULL);

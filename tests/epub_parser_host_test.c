@@ -125,6 +125,51 @@ static bool test_html_layout(const char *root)
     return strcmp(output, expected) == 0;
 }
 
+static bool test_directory_book(const char *root, const char *book)
+{
+    char title[96];
+    char author[96];
+    char cover[MAX_PATH];
+    char text_path[MAX_PATH];
+    char chapter[MAX_PATH];
+    char plain[MAX_PATH];
+    char empty_book[MAX_PATH];
+    uint32_t text_size = 0;
+
+    if(snprintf(chapter, sizeof(chapter),
+                "%s/OEBPS/chapter1.xhtml", book) >=
+       (int)sizeof(chapter) ||
+       snprintf(plain, sizeof(plain),
+                "%s/.plain-directory", root) >=
+       (int)sizeof(plain) ||
+       snprintf(empty_book, sizeof(empty_book),
+                "%s/.empty.epub", root) >=
+       (int)sizeof(empty_book))
+        return false;
+    mkdir(plain);
+    mkdir(empty_book);
+    if(!crazypod_epub_directory_is_book(book) ||
+       crazypod_epub_directory_is_book(plain) ||
+       crazypod_epub_directory_is_book(empty_book) ||
+       crazypod_epub_directory_is_book(chapter))
+        return false;
+    if(!crazypod_epub_probe(
+           book, 0, 0, title, sizeof(title),
+           author, sizeof(author), cover, sizeof(cover)) ||
+       title[0] == '\0' ||
+       (cover[0] != '\0' && !file_exists(cover)))
+        return false;
+    if(!crazypod_epub_prepare(
+           book, 0, 0, text_path, sizeof(text_path),
+           &text_size) ||
+       text_size == 0 || !file_exists(text_path) ||
+       crazypod_epub_chapter_count() != 2)
+        return false;
+    /* Reading must never delete the user's book folder. */
+    return file_exists(chapter) &&
+        crazypod_epub_directory_is_book(book);
+}
+
 int main(int argc, char **argv)
 {
     char opf_path[MAX_PATH];
@@ -133,9 +178,10 @@ int main(int argc, char **argv)
     off_t output_size;
     int i;
 
-    if(argc != 2 && argc != 3) {
+    if(argc < 2 || argc > 4) {
         fprintf(stderr,
-                "usage: %s EXTRACTED_EPUB_ROOT [EPUB_ARCHIVE]\n",
+                "usage: %s EXTRACTED_EPUB_ROOT [EPUB_ARCHIVE]"
+                " [DIRECTORY_BOOK.epub]\n",
                 argv[0]);
         return 2;
     }
@@ -178,7 +224,7 @@ int main(int argc, char **argv)
     for(i = 0; i < epub_chapter_count && i < 5; ++i)
         printf("chapter[%d]=%s\n", i, epub_chapters[i].title);
 
-    if(argc == 3) {
+    if(argc >= 3) {
         struct stat source;
         char probe_title[96];
         char probe_author[96];
@@ -242,6 +288,13 @@ int main(int argc, char **argv)
         crazypod_epub_set_progress_callback(NULL, NULL);
         printf("cached_text_bytes=%lu\n",
                (unsigned long)cached_text_size);
+    }
+    if(argc == 4) {
+        if(!test_directory_book(argv[1], argv[3])) {
+            fprintf(stderr, "directory book failed\n");
+            return 1;
+        }
+        printf("directory_book=ok\n");
     }
     return 0;
 }

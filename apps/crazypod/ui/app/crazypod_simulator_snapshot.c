@@ -1455,6 +1455,11 @@ bool crazypod_simulator_snapshot_prepare(
     }
     else if(strcmp(screen, "books") == 0)
         host->open_app(CRAZYPOD_APP_BOOKS);
+    else if(strcmp(screen, "books-library") == 0) {
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        select_bounded(host, (books_has_continue() ? 1 : 0) + 1);
+        host->activate_selected();
+    }
     else if(strcmp(screen, "books-reading") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);
         select_bounded(host, (books_has_continue() ? 1 : 0) + 4);

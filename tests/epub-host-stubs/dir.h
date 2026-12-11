@@ -21,11 +21,20 @@ static inline struct dirinfo dir_get_info(
     DIR *directory, const struct dirent *entry)
 {
     struct dirinfo result = {0, 0, 0};
-    (void)directory;
+
 #ifdef DT_DIR
-    result.attribute =
-        entry->d_type == DT_DIR ? ATTR_DIRECTORY : 0;
+    if(entry->d_type == DT_DIR)
+        result.attribute = ATTR_DIRECTORY;
+    else if(entry->d_type == DT_UNKNOWN) {
+        /* Some Linux filesystems report no entry type. */
+        struct stat info;
+
+        if(fstatat(dirfd(directory), entry->d_name,
+                   &info, 0) == 0 && S_ISDIR(info.st_mode))
+            result.attribute = ATTR_DIRECTORY;
+    }
 #else
+    (void)directory;
     (void)entry;
 #endif
     return result;

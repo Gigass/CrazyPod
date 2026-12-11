@@ -14,7 +14,7 @@
 #define EPUB_CACHE_DIRECTORY EPUB_CACHE_PARENT "/books"
 #endif
 
-#define CRAZYPOD_EPUB_CHAPTER_MAX 128
+#define CRAZYPOD_EPUB_CHAPTER_MAX 256
 
 struct crazypod_epub_cache_chapter {
     uint32_t offset;

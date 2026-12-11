@@ -721,8 +721,17 @@ static void scan_directory(const char *path, int depth)
            !append_path(child, sizeof(child), path, entry->d_name))
             continue;
         info = dir_get_info(directory, entry);
-        if(info.attribute & ATTR_DIRECTORY)
-            scan_directory(child, depth + 1);
+        if(info.attribute & ATTR_DIRECTORY) {
+            /*
+             * An unpacked .epub directory (Apple Books
+             * layout) is one book; do not recurse into
+             * its chapters and images.
+             */
+            if(crazypod_epub_directory_is_book(child))
+                add_book(child, &info, CRAZYPOD_BOOK_EPUB);
+            else
+                scan_directory(child, depth + 1);
+        }
         else if(book_format(child, &format))
             add_book(child, &info, format);
     }
@@ -1197,7 +1206,11 @@ bool crazypod_book_delete(int index)
         return false;
     snprintf(path, sizeof(path), "%s", books[index].path);
     hash = path_hash(path);
-    if(remove(path) < 0)
+    if(crazypod_epub_directory_is_book(path)) {
+        if(!crazypod_epub_remove_directory_book(path))
+            return false;
+    }
+    else if(remove(path) < 0)
         return false;
     if(books[index].format == CRAZYPOD_BOOK_EPUB)
         crazypod_epub_remove_cache(path);

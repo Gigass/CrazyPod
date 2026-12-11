@@ -32,6 +32,56 @@ static int extract_filter_callback(
     return -1;
 }
 
+bool crazypod_epub_extraction_is_directory(const char *path)
+{
+    DIR *directory = opendir(path);
+
+    if(directory == NULL)
+        return false;
+    closedir(directory);
+    return true;
+}
+
+static bool path_has_epub_suffix(const char *path)
+{
+    static const char suffix[] = ".epub";
+    size_t path_length = strlen(path);
+    size_t suffix_length = sizeof(suffix) - 1;
+    size_t i;
+
+    if(path_length <= suffix_length)
+        return false;
+    path += path_length - suffix_length;
+    for(i = 0; i < suffix_length; ++i) {
+        if(crazypod_epub_ascii_lower((unsigned char)path[i]) !=
+           suffix[i])
+            return false;
+    }
+    return true;
+}
+
+static bool directory_contains(const char *root, const char *name)
+{
+    char child[MAX_PATH];
+
+    return crazypod_epub_join_path(
+               child, sizeof(child), root, name) &&
+        file_exists(child);
+}
+
+/*
+ * Apple Books stores each book as an unpacked .epub directory.
+ * Recognize that layout so the folder can be copied to /Books
+ * as-is, without repacking it into a single archive file.
+ */
+bool crazypod_epub_extraction_directory_is_book(const char *path)
+{
+    return path_has_epub_suffix(path) &&
+        crazypod_epub_extraction_is_directory(path) &&
+        (directory_contains(path, "META-INF/container.xml") ||
+         directory_contains(path, "OEBPS/content.opf"));
+}
+
 bool crazypod_epub_extraction_remove_tree(const char *path)
 {
     while(true) {
