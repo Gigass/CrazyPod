@@ -428,8 +428,11 @@ static lv_obj_t *create_underlay(
 
         lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
         crazypod_desktop_native_discard_modal_underlay();
+        /* Start below the status bar so the time and
+         * battery stay visible, like other light pages. */
         underlay = crazypod_ui_widget_box(
-            layer, 0, 0, LCD_WIDTH, LCD_HEIGHT, 0, 0xF4F4F6, 255);
+            layer, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
+            0xFFFFFF, 255);
         crazypod_ui_widget_light_layer_push(underlay);
         return underlay;
     }

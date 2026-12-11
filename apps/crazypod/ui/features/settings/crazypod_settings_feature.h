@@ -30,6 +30,9 @@ const char *crazypod_settings_feature_title(
 bool crazypod_settings_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
+bool crazypod_settings_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 enum crazypod_menu_icon crazypod_settings_feature_item_icon(
     const struct route_state *state, int index);
 bool crazypod_settings_feature_item_is_current(

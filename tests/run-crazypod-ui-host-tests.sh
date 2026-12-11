@@ -207,3 +207,12 @@ python3 "$repo_root/tests/test-crazypod-usb-disconnect.py"
 
 python3 "$repo_root/tests/test-crazypod-menu-icons.py"
 python3 "$repo_root/tests/test-crazypod-photo-cache-policy.py"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-time-sync-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_time_sync.c" \
+    "$repo_root/tests/crazypod_time_sync_host_test.c" \
+    -o "$test_root/crazypod_time_sync_host_test"
+
+"$test_root/crazypod_time_sync_host_test"

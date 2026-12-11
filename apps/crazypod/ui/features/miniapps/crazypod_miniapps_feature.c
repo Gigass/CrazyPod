@@ -56,6 +56,22 @@ const char *crazypod_miniapps_feature_title(
     return CP_TR("MINI APPS");
 }
 
+bool crazypod_miniapps_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    const struct crazypod_miniapp_metadata *metadata;
+
+    *detail = NULL;
+    if(state->route != UTILITIES_ROUTE_MENU ||
+       index == MINIAPP_GAMEBOY_ROW)
+        return true;
+    metadata = crazypod_miniapps_metadata(
+        index - MINIAPP_PACKAGE_ROW_OFFSET);
+    *detail = metadata != NULL ? metadata->summary : NULL;
+    return true;
+}
+
 bool crazypod_miniapps_feature_item_title(
     const struct route_state *state, int index,
     const char **title)

@@ -7,11 +7,13 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../crazypod_runtime_font.h"
 #include "crazypod_choice_overlay.h"
 #include "crazypod_popup_layout.h"
 #include "crazypod_ui_widgets.h"
 
-#define CHOICE_ROWS 4
+#define CHOICE_ROWS 5
+#define CHOICE_ROWS_DARK 4
 #define COLOR_PANEL 0x1B1B22
 #define COLOR_LIGHT_INK 0x141418
 #define COLOR_LIGHT_MUTED 0x6E6E78
@@ -59,6 +61,24 @@ struct choice_overlay_view {
 
 static struct choice_overlay_view view;
 static bool crazypod_choice_overlay_light;
+
+static int visible_cap(void)
+{
+    return crazypod_choice_overlay_light
+        ? CHOICE_ROWS : CHOICE_ROWS_DARK;
+}
+
+static int row_height(void)
+{
+    return crazypod_choice_overlay_light
+        ? 34 : POPUP_ROW_HEIGHT;
+}
+
+static int row_step(void)
+{
+    return crazypod_choice_overlay_light
+        ? 36 : POPUP_ROW_HEIGHT;
+}
 static void refresh(void);
 
 static void hold_feedback_anim(void *target, int32_t value)
@@ -144,11 +164,12 @@ static struct crazypod_popup_geometry calculate_geometry(void)
     width = crazypod_popup_clamp_width(
         content_width, 0,
         POPUP_MIN_WIDTH, POPUP_MAX_WIDTH);
-    visible_rows = view.count < CHOICE_ROWS
-        ? view.count : CHOICE_ROWS;
+    visible_rows = view.count < visible_cap()
+        ? view.count : visible_cap();
     if(visible_rows < 1)
         visible_rows = 1;
-    view.row_y = view.action_layout
+    view.row_y = crazypod_choice_overlay_light ? 24
+        : view.action_layout
         ? POPUP_ACTION_ROW_Y : POPUP_CHOICE_ROW_Y;
     height = view.row_y +
         visible_rows * POPUP_ROW_HEIGHT +
@@ -201,14 +222,14 @@ static void refresh(void)
         CP_LV_LABEL_SET_TEXT(view.value, value);
     }
 
-    if(view.count <= CHOICE_ROWS)
+    if(view.count <= visible_cap())
         start = 0;
     else {
-        start = view.selected - CHOICE_ROWS / 2;
+        start = view.selected - visible_cap() / 2;
         if(start < 0)
             start = 0;
-        if(start > view.count - CHOICE_ROWS)
-            start = view.count - CHOICE_ROWS;
+        if(start > view.count - visible_cap())
+            start = view.count - visible_cap();
     }
 
     view.visible_start = start;
@@ -219,7 +240,7 @@ static void refresh(void)
         uint32_t swatch_color = COLOR_WHITE;
         bool has_color;
 
-        if(index >= view.count) {
+        if(index >= view.count || row >= visible_cap()) {
             lv_obj_add_flag(view.rows[row], LV_OBJ_FLAG_HIDDEN);
             continue;
         }
@@ -251,8 +272,7 @@ static void refresh(void)
             if(view.bars[row] == NULL) {
                 view.bars[row] = crazypod_ui_widget_box(
                     view.rows[row], 1, 6, 3,
-                    POPUP_ROW_HEIGHT - 12, 2,
-                    COLOR_LIGHT_INK, 200);
+                    row_height() - 12, 2, 0x2A2A31, 200);
             }
             if(selected)
                 lv_obj_remove_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
@@ -260,7 +280,10 @@ static void refresh(void)
                 lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
         }
         lv_obj_set_style_text_opa(
-            view.labels[row], selected ? 255 : 180, 0);
+            view.labels[row],
+            crazypod_choice_overlay_light
+                ? (selected ? 255 : 195)
+                : (selected ? 255 : 180), 0);
         lv_obj_set_style_text_opa(
             view.markers[row], current ? 235 :
             selected ? 190 : 80, 0);
@@ -272,17 +295,34 @@ static void refresh(void)
         lv_obj_set_style_bg_color(
             view.swatches[row],
             lv_color_hex(has_color ? swatch_color : COLOR_WHITE), 0);
-        lv_obj_set_style_bg_opa(
-            view.swatches[row],
-            has_color ? LV_OPA_COVER : selected ? 72 : 28, 0);
+        if(crazypod_choice_overlay_light && !has_color) {
+            /* No color to show: drop the empty circle and
+             * let the label use the full row width. */
+            lv_obj_add_flag(
+                view.swatches[row], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_x(view.labels[row], 12);
+            lv_obj_set_width(view.labels[row], 272);
+        }
+        else if(crazypod_choice_overlay_light) {
+            lv_obj_remove_flag(
+                view.swatches[row], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_x(view.labels[row], 38);
+            lv_obj_set_width(view.labels[row], 248);
+        }
+        else
+            lv_obj_set_style_bg_opa(
+                view.swatches[row],
+                has_color ? LV_OPA_COVER
+                          : selected ? 72 : 28, 0);
     }
 
-    if(view.count > CHOICE_ROWS) {
-        const int track_y = view.row_y + 3;
-        const int track_height =
-            CHOICE_ROWS * POPUP_ROW_HEIGHT - 6;
+    if(view.count > visible_cap()) {
+        const int track_y = view.row_y +
+            (crazypod_choice_overlay_light ? 8 : 3);
+        const int track_height = crazypod_choice_overlay_light
+            ? 168 : CHOICE_ROWS_DARK * POPUP_ROW_HEIGHT - 6;
         int thumb_height =
-            track_height * CHOICE_ROWS / view.count;
+            track_height * visible_cap() / view.count;
         int thumb_y;
 
         if(thumb_height < 12)
@@ -349,7 +389,8 @@ void crazypod_choice_overlay_show(
     view.metadata_font = metadata_font;
     view.count = callbacks->count(kind, id, callbacks->context);
     view.geometry = calculate_geometry();
-    view.row_width = view.geometry.width - 24;
+    view.row_width = view.geometry.width -
+        (crazypod_choice_overlay_light ? 16 : 24);
     view.selected = selected < 0
         ? callbacks->current_index(kind, id, callbacks->context)
         : selected;
@@ -369,52 +410,87 @@ void crazypod_choice_overlay_show(
         return;
     }
 
-    view.title = crazypod_ui_widget_label(
-        view.panel, "", &lv_font_montserrat_10,
-        crazypod_choice_overlay_light ? COLOR_LIGHT_INK
-                                      : COLOR_WHITE, 180);
-    lv_obj_set_width(view.title, view.geometry.width - 24);
-    lv_obj_set_style_text_align(
-        view.title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(view.title, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(view.title, 12, 12);
-
-    view.value = crazypod_ui_widget_label(
-        view.panel, "", &lv_font_montserrat_8,
-        crazypod_choice_overlay_light ? COLOR_LIGHT_MUTED
-                                      : COLOR_WHITE, 170);
-    lv_obj_set_width(view.value, view.geometry.width - 24);
-    lv_obj_set_style_text_align(
-        view.value, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(view.value, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(view.value, 12, 29);
+    if(crazypod_choice_overlay_light) {
+        /* Match the light menu pages: header at y=34
+         * absolute (panel starts below the status bar),
+         * left aligned, value/count at the right. */
+        view.title = crazypod_ui_widget_label(
+            view.panel, "",
+            crazypod_runtime_font_at_size_weight(18, 700),
+            COLOR_LIGHT_INK, 230);
+        lv_obj_set_width(view.title, 196);
+        lv_label_set_long_mode(
+            view.title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(view.title, 16, 2);
+        view.value = crazypod_ui_widget_label(
+            view.panel, "",
+            crazypod_runtime_font_at_size_weight(10, 400),
+            COLOR_LIGHT_MUTED, LV_OPA_COVER);
+        lv_obj_set_width(view.value, 92);
+        lv_obj_set_style_text_align(
+            view.value, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_label_set_long_mode(
+            view.value, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(view.value, 212, 9);
+    }
+    else {
+        view.title = crazypod_ui_widget_label(
+            view.panel, "", &lv_font_montserrat_10,
+            COLOR_WHITE, 180);
+        lv_obj_set_width(view.title, view.geometry.width - 24);
+        lv_obj_set_style_text_align(
+            view.title, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(
+            view.title, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(view.title, 12, 12);
+        view.value = crazypod_ui_widget_label(
+            view.panel, "", &lv_font_montserrat_8,
+            COLOR_WHITE, 170);
+        lv_obj_set_width(view.value, view.geometry.width - 24);
+        lv_obj_set_style_text_align(
+            view.value, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(
+            view.value, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(view.value, 12, 29);
+    }
     if(view.action_layout)
         lv_obj_add_flag(view.value, LV_OBJ_FLAG_HIDDEN);
 
     for(row = 0; row < CHOICE_ROWS; ++row) {
-        int y = view.row_y + row * POPUP_ROW_HEIGHT;
+        bool light = crazypod_choice_overlay_light;
+        int y = view.row_y + row * row_step();
 
         view.rows[row] = crazypod_ui_widget_box(
-            view.panel, 12, y,
-            view.row_width, POPUP_ROW_HEIGHT, 8,
+            view.panel, light ? 8 : 12, y,
+            view.row_width, row_height(), light ? 12 : 8,
             COLOR_WHITE, LV_OPA_TRANSP);
         view.hold_fills[row] = crazypod_ui_widget_box(
             view.rows[row], 0, 0, 0,
-            POPUP_ROW_HEIGHT, 8,
+            row_height(), light ? 12 : 8,
             COLOR_SUCCESS, 68);
         view.swatches[row] = crazypod_ui_widget_box(
-            view.rows[row], 9, 9, 9, 9,
-            LV_RADIUS_CIRCLE, COLOR_WHITE, 35);
+            view.rows[row],
+            light ? 6 : 9, light ? 5 : 9,
+            light ? 24 : 9, light ? 24 : 9,
+            LV_RADIUS_CIRCLE,
+            light ? COLOR_LIGHT_INK : COLOR_WHITE,
+            light ? 12 : 35);
         view.labels[row] = crazypod_ui_widget_label(
-            view.rows[row], "", metadata_font,
-            crazypod_choice_overlay_light ? COLOR_LIGHT_INK
-                                          : COLOR_WHITE, 180);
+            view.rows[row], "",
+            light ? crazypod_runtime_font_at_size_weight(15, 400)
+                  : metadata_font,
+            light ? COLOR_LIGHT_INK : COLOR_WHITE, 180);
         lv_obj_set_width(
-            view.labels[row], view.row_width - 48);
+            view.labels[row],
+            light ? 248 : view.row_width - 48);
         lv_obj_set_style_text_align(
             view.labels[row], LV_TEXT_ALIGN_LEFT, 0);
-        crazypod_ui_widget_align_row_label(
-            view.labels[row], 24, CRAZYPOD_UI_ROW_LABEL_TEXT);
+        if(light)
+            lv_obj_set_pos(view.labels[row], 38, 8);
+        else
+            crazypod_ui_widget_align_row_label(
+                view.labels[row], 24,
+                CRAZYPOD_UI_ROW_LABEL_TEXT);
         lv_label_set_long_mode(
             view.labels[row], LV_LABEL_LONG_MODE_DOTS);
         view.markers[row] = crazypod_ui_widget_label(
@@ -431,15 +507,28 @@ void crazypod_choice_overlay_show(
     }
 
     track = crazypod_ui_widget_box(
-        view.panel, view.geometry.width - 8,
-        view.row_y + 3, 2,
-        CHOICE_ROWS * POPUP_ROW_HEIGHT - 6, 1,
-        COLOR_WHITE, 24);
+        view.panel,
+        crazypod_choice_overlay_light
+            ? 313 : view.geometry.width - 8,
+        view.row_y +
+            (crazypod_choice_overlay_light ? 8 : 3), 2,
+        crazypod_choice_overlay_light
+            ? 168 : CHOICE_ROWS_DARK * POPUP_ROW_HEIGHT - 6,
+        1,
+        crazypod_choice_overlay_light
+            ? COLOR_LIGHT_INK : COLOR_WHITE,
+        crazypod_choice_overlay_light ? 14 : 24);
     view.scroll_track = track;
     view.scroll_thumb = crazypod_ui_widget_box(
-        view.panel, view.geometry.width - 8,
-        view.row_y + 3, 2, 20, 1,
-        COLOR_WHITE, 150);
+        view.panel,
+        crazypod_choice_overlay_light
+            ? 313 : view.geometry.width - 8,
+        view.row_y +
+            (crazypod_choice_overlay_light ? 8 : 3),
+        2, 20, 1,
+        crazypod_choice_overlay_light
+            ? COLOR_LIGHT_INK : COLOR_WHITE,
+        crazypod_choice_overlay_light ? 90 : 150);
 
     refresh();
     if(callbacks->animate_panel != NULL)

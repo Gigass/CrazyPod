@@ -152,6 +152,29 @@ bool crazypod_books_feature_item_detail(
                          : (int)(book->progress * 100u /
                                  book->content_size));
             *detail = books_detail_buffer;
+            return true;
+        }
+        {
+            int logical = index - (can_continue ? 1 : 0);
+
+            *detail = logical == 0
+                ? (crazypod_books_recent_count() > 0
+                    ? CP_TR("Latest reading activity")
+                    : CP_TR("No recent reading"))
+                : logical == 1
+                ? (crazypod_books_count() > 0
+                    ? CP_TR("Browse the local library")
+                    : CP_TR("Add EPUB, TXT or Markdown "
+                            "files to /Books."))
+                : logical == 2
+                ? (crazypod_books_favorite_count() > 0
+                    ? CP_TR("Your favorite books")
+                    : CP_TR("No favorites yet"))
+                : logical == 3
+                ? CP_TR("Library and progress totals")
+                : logical == 4
+                ? CP_TR("Font, size and page theme")
+                : NULL;
         }
         return true;
     }

@@ -48,6 +48,9 @@ const char *crazypod_photos_feature_title(
 bool crazypod_photos_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
+bool crazypod_photos_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 enum crazypod_menu_icon crazypod_photos_feature_item_icon(
     const struct route_state *state, int index);
 int crazypod_photos_feature_route_index(

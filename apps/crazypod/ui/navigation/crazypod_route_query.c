@@ -62,10 +62,35 @@ const char *crazypod_route_query_item_detail(
     const char *detail = NULL;
 
     if(feature == NULL)
-        return NULL;
+        return crazypod_route_registry_is_shell(state->route)
+            ? CP_TR("Hidden from Main Menu") : NULL;
     switch(feature->id) {
     case CRAZYPOD_FEATURE_BOOKS:
         (void)crazypod_books_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_SETTINGS:
+        (void)crazypod_settings_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_NOTES:
+        (void)crazypod_notes_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_ORGANIZER:
+        (void)crazypod_organizer_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_CUSTOMIZE:
+        (void)crazypod_customize_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_PHOTOS:
+        (void)crazypod_photos_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_MINIAPPS:
+        (void)crazypod_miniapps_feature_item_detail(
             state, index, &detail);
         break;
     default:

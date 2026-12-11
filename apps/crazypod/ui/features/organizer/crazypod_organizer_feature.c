@@ -184,6 +184,97 @@ const char *crazypod_organizer_feature_title(
     }
 }
 
+bool crazypod_organizer_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    static char buffer[96];
+
+    *detail = NULL;
+    switch(state->route) {
+    case CLOCK_ROUTE_MENU:
+        *detail = index == 0
+            ? CP_TR("Device local time")
+            : index == 1
+            ? (get_sleep_timer_active()
+                ? CP_TR("Timer is running")
+                : CP_TR("Power off after playback"))
+            : CP_TR("Precise elapsed time");
+        break;
+    case WORKOUT_ROUTE_MENU:
+        *detail = index == 0
+            ? CP_TR("Choose a time-only workout")
+            : index == 1
+            ? CP_TR("Saved workout history")
+            : CP_TR("Elapsed-time totals");
+        break;
+    case WORKOUT_ROUTE_TYPES:
+        *detail = CP_TR("Manual elapsed-time tracking");
+        break;
+    case WORKOUT_ROUTE_HISTORY: {
+        const struct crazypod_workout *workout =
+            crazypod_workout_get(index);
+
+        if(workout != NULL) {
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%04d-%02d-%02d \u00b7 %lu min"),
+                     (int)(workout->date / 10000),
+                     (int)(workout->date / 100 % 100),
+                     (int)(workout->date % 100),
+                     (unsigned long)(
+                         workout->duration_seconds / 60u));
+            *detail = buffer;
+        }
+        break;
+    }
+    case CALENDAR_ROUTE_MENU: {
+        static const char *const details[] = {
+            CP_TR("Events on the current date"),
+            CP_TR("Future calendar events"),
+            CP_TR("Browse the month grid"),
+            CP_TR("Create a local event")
+        };
+
+        *detail = index >= 0 && index < 4
+            ? details[index] : NULL;
+        break;
+    }
+    case CALENDAR_ROUTE_TODAY:
+    case CALENDAR_ROUTE_UPCOMING:
+    case CALENDAR_ROUTE_DAY_EVENTS: {
+        int count = event_count(state);
+        const struct crazypod_calendar_event *event =
+            index < count
+                ? crazypod_calendar_event_get(
+                      event_index(state, index))
+                : NULL;
+
+        if(event != NULL) {
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d \u00b7 %s"), event->date,
+                     event->time[0] != '\0'
+                        ? event->time : CP_FMT("All day"));
+            *detail = buffer;
+        }
+        else if(index == count)
+            *detail = CP_TR("Create an event on this iPod");
+        break;
+    }
+    case CONTACTS_ROUTE_LIST: {
+        const struct crazypod_contact *contact =
+            crazypod_contact_get(index);
+
+        *detail = contact != NULL &&
+                contact->phone[0] != '\0'
+            ? contact->phone : CP_TR("Imported contact");
+        break;
+    }
+    default:
+        break;
+    }
+    return true;
+}
+
 bool crazypod_organizer_feature_item_title(
     const struct route_state *state, int index,
     bool stopwatch_running, bool workout_running,

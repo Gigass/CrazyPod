@@ -194,6 +194,41 @@ bool crazypod_customize_feature_item_is_current(
     }
 }
 
+bool crazypod_customize_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    *detail = NULL;
+    if(state->route == DIY_ROUTE_MENU)
+        *detail = index == 0
+            ? CP_TR("Save and reuse appearances")
+            : index == 1
+            ? CP_TR("16 complete icon themes")
+            : index == 2
+            ? CP_TR("Wave, size, glow and colors")
+            : index == 3
+            ? CP_TR("Home, menu and lock pictures")
+            : index == 4 ? CP_TR("Themes")
+            : index == 5
+            ? CP_TR("Choose the insert animation")
+            : CP_TR("Screen corner radius");
+    else if(state->route == DIY_ROUTE_PRESETS)
+        *detail = index == 0
+            ? CP_TR("Store the complete current appearance")
+            : index == 1
+            ? CP_TR("Apply, export or edit saved appearances")
+            : CP_TR("Copy import.upodtheme to /.crazypod");
+    else if(state->route == DIY_ROUTE_PRESET_LIBRARY) {
+        const struct crazypod_preset *preset =
+            crazypod_preset_get(index);
+
+        *detail = preset != NULL && preset->builtin
+            ? CP_TR("Built-in appearance")
+            : CP_TR("User appearance");
+    }
+    return true;
+}
+
 bool crazypod_customize_feature_item_title(
     const struct route_state *state, int index,
     const char **title)

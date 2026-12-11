@@ -1207,6 +1207,10 @@ bool crazypod_simulator_snapshot_prepare(
         if(strcmp(screen, "settings-language-receipt") == 0)
             host->activate_selected();
     }
+    else if(strcmp(screen, "settings-brightness-choice") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_DISPLAY);
+        host->activate_selected();
+    }
     else if(strcmp(screen, "settings-reduce-motion") == 0) {
         host->open_root_route(SETTINGS_ROUTE_DISPLAY);
         select_bounded(host, item_count() - 1);

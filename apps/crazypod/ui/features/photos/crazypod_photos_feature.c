@@ -2,6 +2,8 @@
 
 #include "../../../crazypod_l10n.h"
 
+#include <stdio.h>
+
 #ifdef IPOD_6G
 
 #include "kernel.h"
@@ -70,6 +72,36 @@ const char *crazypod_photos_feature_title(
     default:
         return "";
     }
+}
+
+bool crazypod_photos_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    static char buffer[48];
+    int count;
+
+    *detail = NULL;
+    if(state->route != PHOTOS_ROUTE_MENU ||
+       index < 0 || index > 3)
+        return true;
+    count = index == 0 ? crazypod_photo_count()
+        : index == 1 ? crazypod_video_count()
+        : index == 2 ? crazypod_photo_favorite_count()
+        : crazypod_photo_count() + crazypod_video_count();
+    if(index == 3)
+        snprintf(buffer, sizeof(buffer),
+                 CP_FMT("%d"), count);
+    else
+        snprintf(buffer, sizeof(buffer),
+                 index == 1
+                    ? (count == 1 ? CP_FMT("%d video")
+                                  : CP_FMT("%d videos"))
+                    : (count == 1 ? CP_FMT("%d photo")
+                                  : CP_FMT("%d photos")),
+                 count);
+    *detail = buffer;
+    return true;
 }
 
 bool crazypod_photos_feature_item_title(

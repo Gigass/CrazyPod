@@ -56,6 +56,7 @@
 #include "crazypod_presets.h"
 #include "crazypod_runtime_limits.h"
 #include "crazypod_state.h"
+#include "crazypod_time_sync.h"
 #include "crazypod_ui.h"
 #include "crazypod_workouts.h"
 
@@ -198,6 +199,10 @@ static void crazypod_platform_init(void)
     mount_count = disk_mount_all();
     if(mount_count <= 0)
         panicf("no filesystem: %d", mount_count);
+
+    /* One-shot RTC sync from /.crazypod/time-sync.txt;
+     * no-op when the file is absent. */
+    crazypod_time_sync_apply();
 
     init_battery_tables();
     pcm_init();

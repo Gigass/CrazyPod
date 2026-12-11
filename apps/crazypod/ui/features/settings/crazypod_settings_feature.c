@@ -2,6 +2,8 @@
 
 #include "../../../crazypod_l10n.h"
 
+#include <stdio.h>
+
 #ifdef IPOD_6G
 
 #include "button.h"
@@ -80,6 +82,44 @@ bool crazypod_settings_feature_item_is_current(
         return false;
     return state->route == SETTINGS_ROUTE_MAIN_MENU &&
         crazypod_apps_is_enabled(crazypod_apps_ordered_id(index));
+}
+
+bool crazypod_settings_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    static char buffer[48];
+
+    *detail = NULL;
+    switch(state->route) {
+    case SETTINGS_ROUTE_MENU:
+        *detail = crazypod_ui_settings_group_detail(index);
+        return true;
+    case SETTINGS_ROUTE_MAIN_MENU: {
+        enum crazypod_app_id id =
+            crazypod_apps_ordered_id(index);
+
+        snprintf(buffer, sizeof(buffer),
+                 CP_FMT("%s \u00b7 Position %d"),
+                 crazypod_apps_is_enabled(id)
+                    ? CP_FMT("Visible") : CP_FMT("In More"),
+                 index + 1);
+        *detail = buffer;
+        return true;
+    }
+    case SETTINGS_ROUTE_SOUND:
+    case SETTINGS_ROUTE_DISPLAY:
+    case SETTINGS_ROUTE_DATE_TIME:
+    case SETTINGS_ROUTE_PLAYBACK:
+    case SETTINGS_ROUTE_POWER:
+    case SETTINGS_ROUTE_CONTROLS:
+        *detail = crazypod_ui_settings_item_value_label(
+            crazypod_settings_catalog_item(
+                state->route, index));
+        return true;
+    default:
+        return true;
+    }
 }
 
 bool crazypod_settings_feature_item_title(

@@ -125,6 +125,44 @@ const char *crazypod_notes_feature_title(
     }
 }
 
+bool crazypod_notes_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    const struct crazypod_note *note = NULL;
+
+    *detail = NULL;
+    if(state->route == NOTES_ROUTE_MENU) {
+        bool draft =
+            crazypod_notes_controller_draft_available();
+        int note_start = draft ? 2 : 1;
+        int count = note_start +
+            crazypod_notes_count(false) + 2;
+
+        if(index == 0)
+            *detail = CP_TR("Write with the click wheel");
+        else if(draft && index == 1)
+            *detail = CP_TR("Resume unsaved changes");
+        else if(index == count - 2)
+            *detail = CP_TR("Search title and body");
+        else if(index == count - 1)
+            *detail = CP_TR("Restore or erase notes");
+        else
+            note = crazypod_note_get(
+                false, index - note_start);
+    }
+    else if(state->route == NOTES_ROUTE_SEARCH_RESULTS)
+        note = crazypod_notes_search_get(
+            crazypod_notes_controller_query(), index);
+    else if(state->route == NOTES_ROUTE_DELETED)
+        note = crazypod_note_get(true, index);
+    if(note != NULL)
+        *detail = note->pinned ? CP_TR("Pinned note") :
+            note->deleted ? CP_TR("Recently deleted")
+                          : CP_TR("Saved note");
+    return true;
+}
+
 bool crazypod_notes_feature_item_title(
     const struct route_state *state, int index,
     const char **title)
