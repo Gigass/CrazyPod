@@ -1384,12 +1384,21 @@ static void dismiss_now_overlay(bool refresh_now_playing)
     }
     clear_now_overlay_objects();
     now_overlay = CRAZYPOD_NOW_OVERLAY_NONE;
-    if(display != NULL)
-        lv_refr_now(display);
     if(overlay_host.teardown_complete != NULL)
         overlay_host.teardown_complete(overlay_host.context);
-    if(refresh_now_playing && overlay_host.render != NULL)
-        overlay_host.render(overlay_host.context);
+    /* When the route render definitely runs it rebuilds
+     * the page and invalidates it, so refreshing here
+     * would redraw the pre-render page only to draw the
+     * rebuilt one again on the next frame. The pending
+     * invalidation keeps the main loop on the frame
+     * deadline, so the rebuilt page still presents
+     * promptly. Without a render, refresh now to erase
+     * the overlay. */
+    if(refresh_now_playing && overlay_host.render != NULL &&
+       overlay_host.render(overlay_host.context))
+        return;
+    if(display != NULL)
+        lv_refr_now(display);
 }
 
 static void notify_now_overlay(

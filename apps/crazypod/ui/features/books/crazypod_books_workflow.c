@@ -261,8 +261,14 @@ static bool opening_ready;
 static long opening_started_tick;
 static long background_last_tick;
 
+/* Opening diagnostics write one line per slice to the
+ * mechanical disk; that is useful while debugging the
+ * reader but pure overhead in production, so the log is
+ * compiled out unless CRAZYPOD_BOOKS_DIAGNOSTICS is set
+ * (build-hw.sh CRAZYPOD_BOOKS_DIAGNOSTICS=1). */
 static void opening_log(const char *stage, long value)
 {
+#ifdef CRAZYPOD_BOOKS_DIAGNOSTICS
     char line[96];
     int fd;
     int length;
@@ -280,6 +286,17 @@ static void opening_log(const char *stage, long value)
     if(length > 0)
         (void)write(fd, line, (size_t)length);
     close(fd);
+#else
+    (void)stage;
+    (void)value;
+#endif
+}
+
+static void opening_log_reset(void)
+{
+#ifdef CRAZYPOD_BOOKS_DIAGNOSTICS
+    remove("/.crazypod/books-open.log");
+#endif
 }
 
 static void opening_finish(void)
@@ -404,7 +421,7 @@ void crazypod_books_workflow_begin_reader(
 
         opening_started_tick =
             workflow_host.now != NULL ? workflow_host.now() : 0;
-        remove("/.crazypod/books-open.log");
+        opening_log_reset();
         opening_log("begin", index);
         ready = crazypod_book_prepare_at(
             index, offset, NULL, NULL);
@@ -437,7 +454,7 @@ void crazypod_books_workflow_begin_reader(
     opening_ready = false;
     opening_started_tick =
         workflow_host.now != NULL ? workflow_host.now() : 0;
-    remove("/.crazypod/books-open.log");
+    opening_log_reset();
     opening_log("begin", index);
     render_loading(
         book, CP_TR("Preparing Book"),

@@ -11,7 +11,10 @@
 
 #include "crazypod_platform_display.h"
 
-#define DRAW_ROWS 40
+/* 80 rows halves the partial-render strip count for a
+ * full frame (3 strips instead of 6) at a BSS cost of
+ * 320 * 40 * 2 = 25.6 KB over the previous 40 rows. */
+#define DRAW_ROWS 80
 #define DISPLAY_REFRESH_PERIOD_MS 20
 
 static struct crazypod_platform_display_host display_host;

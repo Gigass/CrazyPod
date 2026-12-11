@@ -59,6 +59,18 @@ bool crazypod_frameclock_due(const struct crazypod_frameclock *clock, long now)
     return !TIME_BEFORE(now, clock->next_tick);
 }
 
+int crazypod_frameclock_wait_ticks(
+    const struct crazypod_frameclock *clock, long now)
+{
+    int32_t remaining;
+
+    if(!TIME_BEFORE(now, clock->next_tick))
+        return 0;
+    remaining = (int32_t)(
+        (uint32_t)clock->next_tick - (uint32_t)now);
+    return remaining > 0 ? (int)remaining : 0;
+}
+
 void crazypod_frameclock_schedule_next(struct crazypod_frameclock *clock,
                                        long now)
 {

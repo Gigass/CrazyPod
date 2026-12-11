@@ -101,6 +101,19 @@ void lv_refr_now(lv_display_t * disp)
     }
 }
 
+bool lv_display_refresh_pending(lv_display_t * disp)
+{
+    if(disp)
+        return disp->inv_p > 0;
+    disp = lv_display_get_next(NULL);
+    while(disp) {
+        if(disp->inv_p > 0)
+            return true;
+        disp = lv_display_get_next(disp);
+    }
+    return false;
+}
+
 void lv_obj_redraw(lv_layer_t * layer, lv_obj_t * obj)
 {
     LV_PROFILER_REFR_BEGIN;

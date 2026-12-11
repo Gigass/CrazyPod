@@ -100,6 +100,8 @@ Environment:
                            build the one-shot harness in build-hw-ipod6g-repro/
   CRAZYPOD_IAP_DIAGNOSTICS=1
                            capture raw iAP frames in build-hw-ipod6g-iap/
+  CRAZYPOD_BOOKS_DIAGNOSTICS=1
+                           log book opening stages in build-hw-ipod6g-books/
   CROSS_COMPILE=prefix-   default arm-none-eabi-
   JOBS=N                  parallel job count
 EOF
@@ -119,15 +121,20 @@ CRAZYPOD_BUILD_DEFINES=""
 CRAZYPOD_BUILD_VARIANT="production"
 repro_diagnostics="${CRAZYPOD_REPRO_DIAGNOSTICS:-}"
 iap_diagnostics="${CRAZYPOD_IAP_DIAGNOSTICS:-}"
+books_diagnostics="${CRAZYPOD_BOOKS_DIAGNOSTICS:-}"
 repro_enabled=0
 iap_enabled=0
+books_enabled=0
 case "$repro_diagnostics" in
     1|yes|true|YES|TRUE) repro_enabled=1 ;;
 esac
 case "$iap_diagnostics" in
     1|yes|true|YES|TRUE) iap_enabled=1 ;;
 esac
-if [ "$repro_enabled" -eq 1 ] && [ "$iap_enabled" -eq 1 ]; then
+case "$books_diagnostics" in
+    1|yes|true|YES|TRUE) books_enabled=1 ;;
+esac
+if [ $((repro_enabled + iap_enabled + books_enabled)) -gt 1 ]; then
     echo "Error: select only one CrazyPod diagnostic build variant." >&2
     exit 2
 fi
@@ -135,6 +142,12 @@ case "$iap_diagnostics" in
     1|yes|true|YES|TRUE)
         CRAZYPOD_BUILD_DEFINES="-DCRAZYPOD_IAP_DIAGNOSTICS"
         CRAZYPOD_BUILD_VARIANT="iap"
+        ;;
+esac
+case "$books_diagnostics" in
+    1|yes|true|YES|TRUE)
+        CRAZYPOD_BUILD_DEFINES="-DCRAZYPOD_BOOKS_DIAGNOSTICS"
+        CRAZYPOD_BUILD_VARIANT="books"
         ;;
 esac
 if [ "$repro_enabled" -eq 1 ]; then
@@ -169,6 +182,9 @@ if [ "$CRAZYPOD_BUILD_VARIANT" = "repro" ]; then
 elif [ "$CRAZYPOD_BUILD_VARIANT" = "iap" ]; then
     BUILDDIR="build-hw-ipod6g-iap"
     STAMP="crazypod hardware ipod6g lvgl iap diagnostics"
+elif [ "$CRAZYPOD_BUILD_VARIANT" = "books" ]; then
+    BUILDDIR="build-hw-ipod6g-books"
+    STAMP="crazypod hardware ipod6g lvgl books diagnostics"
 else
     BUILDDIR="build-hw-ipod6g"
     STAMP="crazypod hardware ipod6g lvgl production"
