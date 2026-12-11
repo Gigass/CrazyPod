@@ -232,6 +232,9 @@ static long ui_now(void)
     return current_tick;
 }
 
+static const char *route_item_detail(
+    const struct route_state *state, int index);
+
 static void configure_composition(void)
 {
     const struct crazypod_composition_host host = {
@@ -239,6 +242,7 @@ static void configure_composition(void)
         .now = ui_now,
         .render = render_current_route,
         .item_count = route_item_count,
+        .item_detail = route_item_detail,
         .item_title = route_item_title,
         .item_is_current = route_item_is_current,
         .render_artwork = crazypod_artwork_widget_create,
@@ -343,6 +347,12 @@ static int route_item_count(const struct route_state *state)
 {
     return crazypod_route_query_item_count(
         state, crazypod_music_search_query());
+}
+
+static const char *route_item_detail(
+    const struct route_state *state, int index)
+{
+    return crazypod_route_query_item_detail(state, index);
 }
 
 static const char *route_item_title(const struct route_state *state, int index)

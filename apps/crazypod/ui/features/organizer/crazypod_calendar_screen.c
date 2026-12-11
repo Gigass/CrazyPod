@@ -50,7 +50,7 @@ void crazypod_calendar_screen_render_grid(
         previous_year, previous_month);
     crazypod_ui_widget_box(
         content, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
-        0xF9F9F7, LV_OPA_COVER);
+        0xFFFFFF, LV_OPA_COVER);
     panel = crazypod_ui_widget_box(
         content, 10, 38, 300, 194, 12, 0xFFFFFF, LV_OPA_COVER);
     lv_obj_set_style_border_width(panel, 1, 0);
@@ -61,16 +61,16 @@ void crazypod_calendar_screen_render_grid(
         0x949494, LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 14, 5);
-    snprintf(text, sizeof(text), CP_FMT("%s %d"),
-             months[date->month], date->year);
+    snprintf(text, sizeof(text), "%s %d",
+             crazypod_l10n_text(months[date->month]), date->year);
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_16,
         0x0E0E0E, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 22);
-    snprintf(text, sizeof(text), CP_FMT("%s %d"),
-             compact_weekdays[
+    snprintf(text, sizeof(text), "%s %d",
+             crazypod_l10n_text(compact_weekdays[
                  crazypod_ui_calendar_weekday(
-                     date->year, date->month, date->day)],
+                     date->year, date->month, date->day)]),
              date->day);
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_10,

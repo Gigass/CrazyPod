@@ -12,6 +12,8 @@ struct crazypod_route_renderer_host {
     int (*item_count)(const struct route_state *state);
     const char *(*item_title)(
         const struct route_state *state, int index);
+    const char *(*item_detail)(
+        const struct route_state *state, int index);
     bool (*item_is_current)(
         const struct route_state *state, int index);
     lv_obj_t *(*render_artwork)(

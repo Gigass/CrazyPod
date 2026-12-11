@@ -214,6 +214,7 @@ void crazypod_composition_configure(
         .metadata_font = new_host->metadata_font,
         .item_count = new_host->item_count,
         .item_title = new_host->item_title,
+        .item_detail = new_host->item_detail,
         .item_is_current = new_host->item_is_current,
         .render_artwork = new_host->render_artwork,
         .boost = new_host->boost,

@@ -6,6 +6,8 @@
 
 int crazypod_route_query_item_count(
     const struct route_state *state, const char *music_search_query);
+const char *crazypod_route_query_item_detail(
+    const struct route_state *state, int index);
 const char *crazypod_route_query_item_title(
     const struct route_state *state, int index,
     const char *music_search_query,

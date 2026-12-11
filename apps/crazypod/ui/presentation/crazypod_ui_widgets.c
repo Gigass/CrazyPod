@@ -291,3 +291,37 @@ void crazypod_ui_widget_icon_set_color(lv_obj_t *obj, uint32_t color)
         lv_obj_set_style_text_color(child, lv_color_hex(color), 0);
     }
 }
+
+static bool light_mode;
+#define CRAZYPOD_LIGHT_LAYER_MAX 4
+static lv_obj_t *light_layer_objects[CRAZYPOD_LIGHT_LAYER_MAX];
+static int light_layer_count;
+
+void crazypod_ui_widget_light_layer_push(lv_obj_t *obj)
+{
+    if(obj == NULL || light_layer_count >= CRAZYPOD_LIGHT_LAYER_MAX)
+        return;
+    light_layer_objects[light_layer_count++] = obj;
+}
+
+void crazypod_ui_widget_light_layer_clear(void)
+{
+    int index;
+
+    for(index = 0; index < light_layer_count; ++index) {
+        if(light_layer_objects[index] != NULL)
+            lv_obj_delete(light_layer_objects[index]);
+        light_layer_objects[index] = NULL;
+    }
+    light_layer_count = 0;
+}
+
+void crazypod_ui_widget_set_light_mode(bool light)
+{
+    light_mode = light;
+}
+
+bool crazypod_ui_widget_light_mode(void)
+{
+    return light_mode;
+}

@@ -42,6 +42,9 @@
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_MUTED 0x9A9AA4
 #define COLOR_CYAN 0x26CFF5
+#define COLOR_LIGHT_PANEL 0xFFFFFF
+#define COLOR_LIGHT_SELECTED 0xE4E4E8
+#define COLOR_LIGHT_TEXT 0x141418
 
 static struct crazypod_route_renderer_host host;
 
@@ -72,6 +75,12 @@ static uint32_t secondary_color(void)
 {
     return crazypod_appearance_color(
         crazypod_appearance_get()->secondary_color);
+}
+
+/* 音乐（Apple Music）保持深色，其余 App 走浅色 */
+static bool light_app_route(const struct route_state *state)
+{
+    return (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING;
 }
 
 static void render_theme_font_error(void)
@@ -158,24 +167,43 @@ static lv_obj_t *make_search_panel(
 static void render_menu(const struct route_state *state)
 {
     int item_count = host.item_count(state);
+    bool light = light_app_route(state);
+    bool wide = light;   /* 音乐保留左右分栏 + 封面预览 */
     const struct crazypod_menu_screen_context context = {
         .parent = crazypod_shell_product_content(),
         .item_count = item_count,
-        .primary_color = primary_color(),
-        .secondary_color = secondary_color(),
-        .panel_color = COLOR_PANEL,
-        .gradient_highlight =
-            crazypod_appearance_get()->highlight_style != 0,
+        .primary_color =
+            light ? COLOR_LIGHT_SELECTED
+            : ((int)state->route <= (int)MUSIC_ROUTE_NOW_PLAYING
+                ? 0x26262C : primary_color()),
+        .secondary_color =
+            light ? COLOR_LIGHT_SELECTED : secondary_color(),
+        .panel_color = light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+        .text_color = light ? COLOR_LIGHT_TEXT : COLOR_WHITE,
+        .gradient_highlight = false,
+        .light_theme = light,
+        .wide_layout = wide,
         .metadata_font = host.metadata_font,
+        .header_font = light
+            ? crazypod_runtime_font_at_size_weight(18, 700)
+            : NULL,
+        .row_font = light
+            ? crazypod_runtime_font_at_size_weight(15, 400)
+            : NULL,
         .item_title = host.item_title,
+        .item_detail = host.item_detail,
+        .detail_font = light
+            ? crazypod_runtime_font_at_size_weight(10, 400)
+            : NULL,
         .item_is_current = host.item_is_current,
     };
 
-    create_panel_backgrounds();
-    if(item_count <= 0)
+    if(!light)
+        create_panel_backgrounds();
+    if(item_count <= 0 && !wide)
         crazypod_menu_preview_render(state, false);
     crazypod_menu_screen_render(state, &context);
-    if(item_count > 0)
+    if(item_count > 0 && !wide)
         crazypod_menu_preview_render(state, false);
 }
 
@@ -315,14 +343,21 @@ void crazypod_route_renderer_render(
     bool hide_status = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_HIDE_STATUS);
     int theme = crazypod_books_theme();
+    bool lightly = light_app_route(state) &&
+        !book_reader && !solid_black;
+    bool light = lightly && !fullscreen;
+
+    crazypod_ui_widget_set_light_mode(light);
     uint32_t background = book_reader
         ? crazypod_books_feature_page_colors()[theme]
         : solid_black ? 0x000000
+        : lightly ? COLOR_LIGHT_PANEL
         : fullscreen
             ? crazypod_organizer_feature_background(state->route)
             : crazypod_appearance_menu_color();
     uint32_t foreground = book_reader
         ? crazypod_books_feature_ink_colors()[theme]
+        : lightly ? COLOR_LIGHT_TEXT
         : fullscreen &&
           crazypod_route_registry_has_flag(
               state->route,
@@ -369,7 +404,7 @@ void crazypod_route_renderer_render(
         content,
         0, 0, LCD_WIDTH, LCD_HEIGHT, 0,
         background, LV_OPA_COVER);
-    menu_wallpaper = solid_black || book_reader || fullscreen
+    menu_wallpaper = solid_black || book_reader || fullscreen || lightly
         ? NULL : crazypod_custom_menu_wallpaper();
     if(menu_wallpaper != NULL) {
         lv_obj_t *image =

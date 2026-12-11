@@ -4,6 +4,7 @@
 
 #include "crazypod_empty_state.h"
 #include "crazypod_overlay_glass.h"
+#include "crazypod_ui_widgets.h"
 #include "crazypod_popup_layout.h"
 #include "crazypod_ui_widgets.h"
 
@@ -48,17 +49,29 @@ void crazypod_empty_state_render(
         parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
     lv_obj_remove_flag(root, LV_OBJ_FLAG_CLICKABLE);
-    crazypod_overlay_glass_prepare(true);
-    panel = crazypod_overlay_glass_panel(
-        root, geometry.x, geometry.y,
-        geometry.width, geometry.height);
+    if(crazypod_ui_widget_light_mode()) {
+        panel = crazypod_ui_widget_box(
+            root, geometry.x, geometry.y,
+            geometry.width, geometry.height, 14, 0xFFFFFF, 246);
+        lv_obj_set_style_border_width(panel, 1, 0);
+        lv_obj_set_style_border_color(
+            panel, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(panel, 10, 0);
+    }
+    else {
+        crazypod_overlay_glass_prepare(true);
+        panel = crazypod_overlay_glass_panel(
+            root, geometry.x, geometry.y,
+            geometry.width, geometry.height);
+    }
     lv_obj_remove_flag(panel, LV_OBJ_FLAG_CLICKABLE);
 
     y = 16;
     if(has_symbol) {
         label = crazypod_ui_widget_label(
             panel, symbol, &lv_font_montserrat_24,
-            COLOR_WHITE, 155);
+            crazypod_ui_widget_light_mode() ? 0x9A9AA4
+                                            : COLOR_WHITE, 155);
         lv_obj_set_width(label, geometry.width);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);
@@ -67,7 +80,9 @@ void crazypod_empty_state_render(
     }
     label = crazypod_ui_widget_label(
         panel, title, &lv_font_montserrat_12,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_ui_widget_light_mode() ? 0x141418
+                                        : COLOR_WHITE,
+        LV_OPA_COVER);
     lv_obj_set_width(label, content_width);
     lv_obj_set_style_text_align(
         label, LV_TEXT_ALIGN_CENTER, 0);
@@ -76,7 +91,8 @@ void crazypod_empty_state_render(
         &lv_font_montserrat_12) + 8;
     label = crazypod_ui_widget_label(
         panel, message, &lv_font_montserrat_8,
-        COLOR_WHITE, 135);
+        crazypod_ui_widget_light_mode() ? 0x6E6E78
+                                        : COLOR_WHITE, 200);
     lv_obj_set_width(label, content_width);
     lv_obj_set_height(label, message_height);
     lv_obj_set_style_text_align(

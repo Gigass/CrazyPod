@@ -38,6 +38,9 @@ int crazypod_books_feature_item_count(
     const struct route_state *state);
 const char *crazypod_books_feature_title(
     const struct route_state *state);
+bool crazypod_books_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 bool crazypod_books_feature_item_title(
     const struct route_state *state, int index,
     const char **title);

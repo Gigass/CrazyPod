@@ -23,6 +23,7 @@
 #include "../navigation/crazypod_route_query.h"
 #include "../presentation/crazypod_choice_overlay.h"
 #include "../presentation/crazypod_overlay_glass.h"
+#include "../presentation/crazypod_ui_widgets.h"
 #include "../presentation/crazypod_popup_motion.h"
 #include "../shell/crazypod_app_catalog.h"
 #include "../shell/crazypod_desktop_native.h"
@@ -400,6 +401,18 @@ static lv_obj_t *create_panel(
     int width, int height, void *context)
 {
     (void)context;
+    if(crazypod_ui_widget_light_mode()) {
+        lv_obj_t *layer = lv_layer_top();
+        lv_obj_t *panel = crazypod_ui_widget_box(
+            layer, x, y, width, height,
+            x == 0 && width >= LCD_WIDTH ? 0 : 14,
+            0xFFFFFF, 255);
+
+        lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_pos(panel, x, y);
+        crazypod_ui_widget_light_layer_push(panel);
+        return panel;
+    }
     return crazypod_overlay_glass_panel(
         parent, x, y, width, height);
 }
@@ -408,6 +421,17 @@ static lv_obj_t *create_underlay(
     lv_obj_t *parent, void *context)
 {
     (void)context;
+    if(crazypod_ui_widget_light_mode()) {
+        lv_obj_t *layer = lv_layer_top();
+
+        lv_obj_t *underlay;
+
+        lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+        underlay = crazypod_ui_widget_box(
+            layer, 0, 0, LCD_WIDTH, LCD_HEIGHT, 0, 0xF4F4F6, 255);
+        crazypod_ui_widget_light_layer_push(underlay);
+        return underlay;
+    }
     return crazypod_desktop_native_create_modal_underlay(parent);
 }
 

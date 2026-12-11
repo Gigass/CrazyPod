@@ -5,6 +5,7 @@
 #ifdef IPOD_6G
 
 #include "kernel.h"
+#include <stdio.h>
 
 #include "../../../crazypod_books.h"
 #include "crazypod_book_session.h"
@@ -121,6 +122,60 @@ static int book_index(
     if(state->route == BOOKS_ROUTE_FAVORITES)
         return crazypod_books_favorite_at(position);
     return state->group;
+}
+
+static char books_detail_buffer[112];
+
+static char books_detail_buffer[112];
+
+bool crazypod_books_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    const struct crazypod_book *book;
+
+    switch(state->route) {
+    case BOOKS_ROUTE_MENU: {
+        bool can_continue = has_continue();
+
+        *detail = NULL;
+        if(can_continue && index == 0) {
+            int position = crazypod_books_recent_at(0);
+
+            book = crazypod_book_get(position);
+            if(book == NULL || book->title[0] == '\0')
+                return true;
+            snprintf(books_detail_buffer,
+                     sizeof(books_detail_buffer),
+                     "%s · %d%%", book->title,
+                     book->content_size == 0 ? 0
+                         : (int)(book->progress * 100u /
+                                 book->content_size));
+            *detail = books_detail_buffer;
+        }
+        return true;
+    }
+    case BOOKS_ROUTE_RECENTS:
+    case BOOKS_ROUTE_LIBRARY:
+    case BOOKS_ROUTE_FAVORITES: {
+        int resolved_index = book_index(state, index);
+
+        *detail = NULL;
+        book = crazypod_book_get(resolved_index);
+        if(book == NULL || book->author[0] == '\0')
+            return true;
+        snprintf(books_detail_buffer, sizeof(books_detail_buffer),
+                 "%s · %d%%", book->author,
+                 book->content_size == 0 ? 0
+                     : (int)(book->progress * 100u /
+                             book->content_size));
+        *detail = books_detail_buffer;
+        return true;
+    }
+    default:
+        *detail = NULL;
+        return true;
+    }
 }
 
 bool crazypod_books_feature_item_title(

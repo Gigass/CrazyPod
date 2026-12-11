@@ -15,7 +15,7 @@
 #include "crazypod_marquee.h"
 #include "crazypod_menu_screen.h"
 
-#define COLOR_WHITE 0xFFFFFF
+#define COLOR_ROW_BORDER 0xFFFFFF
 #define CRAZYPOD_VISIBLE_ROWS 6
 #define CRAZYPOD_MENU_HEADER_X 16
 #define CRAZYPOD_MENU_HEADER_Y 38
@@ -54,15 +54,26 @@ void crazypod_menu_screen_render(
     int start;
     int row;
     lv_obj_t *header;
+    bool light = context->light_theme;
+    bool wide = context->wide_layout;
+    int row_x = wide ? 8 : CRAZYPOD_MENU_ROW_X;
+    int row_y = wide ? 56 : CRAZYPOD_MENU_ROW_Y;
+    int row_width = wide ? 304 : CRAZYPOD_MENU_ROW_WIDTH;
+    int row_height = wide ? 34 : CRAZYPOD_MENU_ROW_HEIGHT;
+    int row_step = wide ? 36 : CRAZYPOD_MENU_ROW_STEP;
+    int visible = wide ? 5 : CRAZYPOD_VISIBLE_ROWS;
 
     crazypod_menu_list_reset(state->route);
     header = make_label(context->parent, crazypod_route_query_title(state),
-                        context->metadata_font,
-                        COLOR_WHITE, 85);
+                        context->header_font != NULL
+                            ? context->header_font
+                            : context->metadata_font,
+                        context->text_color, light ? 230 : 85);
     lv_obj_set_pos(header, CRAZYPOD_MENU_HEADER_X,
-                   CRAZYPOD_MENU_HEADER_Y);
-    lv_obj_set_width(header, CRAZYPOD_MENU_HEADER_WIDTH);
-    lv_obj_set_height(header, CRAZYPOD_MENU_HEADER_HEIGHT);
+                   wide ? 34 : CRAZYPOD_MENU_HEADER_Y);
+    lv_obj_set_width(header, wide ? 288 : CRAZYPOD_MENU_HEADER_WIDTH);
+    lv_obj_set_height(header,
+                      wide ? 24 : CRAZYPOD_MENU_HEADER_HEIGHT);
     lv_label_set_long_mode(header, LV_LABEL_LONG_MODE_DOTS);
 
     if(count <= 0) {
@@ -144,11 +155,11 @@ void crazypod_menu_screen_render(
     }
 
     start = crazypod_ui_menu_window_start(
-        count, state->selected, CRAZYPOD_VISIBLE_ROWS);
+        count, state->selected, visible);
 
-    for(row = 0; row < CRAZYPOD_VISIBLE_ROWS; ++row) {
+    for(row = 0; row < visible; ++row) {
         int index = start + row;
-        int y = CRAZYPOD_MENU_ROW_Y + row * CRAZYPOD_MENU_ROW_STEP;
+        int y = row_y + row * row_step;
         bool selected = index == state->selected;
         lv_obj_t *row_box;
         lv_obj_t *label;
@@ -160,21 +171,35 @@ void crazypod_menu_screen_render(
         if(index >= count)
             break;
         row_box = make_box(context->parent,
-                           CRAZYPOD_MENU_ROW_X, y,
-                           CRAZYPOD_MENU_ROW_WIDTH,
-                           CRAZYPOD_MENU_ROW_HEIGHT, 8,
+                           row_x, y,
+                           row_width,
+                           row_height, wide ? 12 : 8,
                            selected ? context->primary_color : context->panel_color,
-                           selected ? 220 : LV_OPA_TRANSP);
-        if(selected) {
+                           selected ? (context->light_theme ? LV_OPA_COVER : 220)
+                                    : LV_OPA_TRANSP);
+        if(context->light_theme) {
+            /* 浅色：每行都挂一条竖线，只有选中行显示 */
+            lv_obj_t *row_bar = make_box(
+                row_box, 1, 6, 3, row_height - 12, 2,
+                0x2A2A31, 200);
+
+            lv_obj_set_style_bg_opa(row_box, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_border_width(row_box, 0, 0);
+            if(!selected)
+                lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
+        }
+        if(selected && !context->light_theme) {
+            lv_obj_t *accent = make_box(
+                row_box, 0, 8, 3, row_height - 16, 2,
+                0xFA233B, LV_OPA_COVER);
+
+            (void)accent;
             if(context->gradient_highlight) {
                 lv_obj_set_style_bg_grad_color(
                     row_box, lv_color_hex(context->secondary_color), 0);
                 lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
             }
-            lv_obj_set_style_border_width(row_box, 1, 0);
-            lv_obj_set_style_border_color(row_box,
-                                           lv_color_hex(COLOR_WHITE), 0);
-            lv_obj_set_style_border_opa(row_box, 90, 0);
+            lv_obj_set_style_border_width(row_box, 0, 0);
         }
 
         {
@@ -185,61 +210,94 @@ void crazypod_menu_screen_render(
 
             if(icon_asset != NULL) {
                 lv_obj_t *circle = make_box(
-                    row_box, 0, 0, 21, 21,
-                    LV_RADIUS_CIRCLE, COLOR_WHITE,
-                    selected ? 45 : 18);
+                    row_box, 0, 0, wide ? 24 : 21,
+                    wide ? 24 : 21,
+                    LV_RADIUS_CIRCLE, context->text_color,
+                    context->light_theme
+                        ? (selected ? 20 : 12)
+                        : (selected ? 45 : 18));
                 lv_obj_t *icon = lv_image_create(circle);
 
                 lv_obj_align(circle, LV_ALIGN_LEFT_MID, 6, 0);
                 lv_image_set_src(icon, icon_asset);
                 lv_obj_set_style_image_recolor(
-                    icon, lv_color_hex(COLOR_WHITE), 0);
+                    icon, lv_color_hex(context->text_color), 0);
                 lv_obj_set_style_image_recolor_opa(
                     icon, LV_OPA_COVER, 0);
                 lv_obj_set_style_opa(
                     icon, selected ? 255 : 170, 0);
                 lv_obj_center(icon);
                 crazypod_menu_list_bind_icon(row, circle, icon);
-                text_x = 34;
-                text_width = 88;
+                text_x = wide ? 38 : 34;
+                text_width = wide ? 236 : 88;
             }
         }
         title = context->item_title(state, index);
         if(title == NULL)
             title = "";
-        label = make_label(row_box, title, context->metadata_font,
-                           COLOR_WHITE, selected ? 255 : 195);
+        label = make_label(row_box, title,
+                           context->row_font != NULL
+                               ? context->row_font
+                               : context->metadata_font,
+                           context->text_color, selected ? 255 : 195);
         lv_obj_set_width(label, text_width);
-        crazypod_ui_widget_align_row_label(
-            label, text_x, CRAZYPOD_UI_ROW_LABEL_TEXT);
+        if(wide) {
+            lv_obj_set_pos(label, text_x, 5);
+        }
+        else {
+            crazypod_ui_widget_align_row_label(
+                label, text_x, CRAZYPOD_UI_ROW_LABEL_TEXT);
+        }
         crazypod_marquee_configure(label, selected);
 
+        if(wide && context->item_detail != NULL) {
+            const char *detail =
+                context->item_detail(state, index);
+
+            if(detail != NULL && detail[0] != '\0') {
+                lv_obj_t *sub = make_label(
+                    row_box, detail,
+                    context->detail_font != NULL
+                        ? context->detail_font
+                        : context->row_font,
+                    context->text_color, selected ? 170 : 120);
+
+                lv_obj_set_width(sub, text_width);
+                lv_obj_set_pos(sub, text_x, 20);
+                lv_label_set_long_mode(sub, LV_LABEL_LONG_MODE_DOTS);
+            }
+        }
         marker = make_label(row_box,
                             context->item_is_current(state, index)
                                 ? LV_SYMBOL_OK :
                             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET,
                             &lv_font_montserrat_8,
-                            COLOR_WHITE, selected ? 205 : 90);
+                            context->text_color, selected ? 205 : 90);
         crazypod_ui_widget_align_row_label(
-            marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);
+            marker, wide ? row_width - 16 : 128,
+            CRAZYPOD_UI_ROW_LABEL_MARKER);
         crazypod_menu_list_bind_row(row, row_box, label, marker);
     }
 
-    if(count > CRAZYPOD_VISIBLE_ROWS) {
-        int track_height = CRAZYPOD_MENU_SCROLL_HEIGHT;
+    if(count > visible) {
+        int track_height = wide ? 168 : CRAZYPOD_MENU_SCROLL_HEIGHT;
         int thumb_height;
         int thumb_y;
         lv_obj_t *bar;
         crazypod_ui_menu_scroll_thumb(
-            count, state->selected, CRAZYPOD_VISIBLE_ROWS,
-            CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
+            count, state->selected, visible,
+            wide ? 64 : CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
             &thumb_y, &thumb_height);
-        bar = make_box(context->parent, CRAZYPOD_MENU_SCROLL_X,
-                       CRAZYPOD_MENU_SCROLL_Y, 2, track_height, 1,
-                       COLOR_WHITE, 25);
+        bar = make_box(context->parent,
+                       wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
+                       light ? 52 : CRAZYPOD_MENU_SCROLL_Y,
+                       2, track_height, 1,
+                       context->text_color, 25);
         (void)bar;
-        bar = make_box(context->parent, CRAZYPOD_MENU_SCROLL_X,
-                       thumb_y, 2, thumb_height, 1, COLOR_WHITE, 155);
+        bar = make_box(context->parent,
+                       wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
+                       thumb_y, 2, thumb_height, 1,
+                       context->text_color, 155);
         crazypod_menu_list_bind_scroll_thumb(bar);
     }
 

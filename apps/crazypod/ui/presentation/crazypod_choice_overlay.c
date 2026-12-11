@@ -13,6 +13,8 @@
 
 #define CHOICE_ROWS 4
 #define COLOR_PANEL 0x1B1B22
+#define COLOR_LIGHT_INK 0x141418
+#define COLOR_LIGHT_MUTED 0x6E6E78
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_SUCCESS 0x34DB7A
 #define COLOR_FAILURE 0xFF4D59
@@ -45,6 +47,7 @@ struct choice_overlay_view {
     lv_obj_t *receipt_ring;
     lv_obj_t *receipt_symbol;
     lv_obj_t *receipt_label;
+    lv_obj_t *bars[CHOICE_ROWS];
     struct crazypod_popup_geometry geometry;
     int row_width;
     int row_y;
@@ -55,6 +58,7 @@ struct choice_overlay_view {
 };
 
 static struct choice_overlay_view view;
+static bool crazypod_choice_overlay_light;
 static void refresh(void);
 
 static void hold_feedback_anim(void *target, int32_t value)
@@ -149,6 +153,15 @@ static struct crazypod_popup_geometry calculate_geometry(void)
     height = view.row_y +
         visible_rows * POPUP_ROW_HEIGHT +
         POPUP_BOTTOM_PADDING;
+    if(crazypod_choice_overlay_light) {
+        struct crazypod_popup_geometry page;
+
+        page.x = 0;
+        page.y = 32;
+        page.width = LCD_WIDTH;
+        page.height = LCD_HEIGHT - 32;
+        return page;
+    }
     return crazypod_popup_centered_geometry(width, height);
 }
 
@@ -224,15 +237,27 @@ static void refresh(void)
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
         lv_obj_set_style_bg_color(
             view.rows[row],
-            lv_color_hex(selected ? COLOR_WHITE : COLOR_PANEL), 0);
+            lv_color_hex(crazypod_choice_overlay_light
+                             ? (selected ? 0x000000 : COLOR_PANEL)
+                             : (selected ? COLOR_WHITE : COLOR_PANEL)), 0);
         lv_obj_set_style_bg_opa(
-            view.rows[row], selected ? 32 : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(
-            view.rows[row], selected ? 1 : 0, 0);
-        lv_obj_set_style_border_color(
-            view.rows[row], lv_color_hex(COLOR_WHITE), 0);
-        lv_obj_set_style_border_opa(
-            view.rows[row], selected ? 72 : 0, 0);
+            view.rows[row],
+            crazypod_choice_overlay_light ? LV_OPA_TRANSP
+                : (selected ? 32 : LV_OPA_TRANSP), 0);
+        lv_obj_set_style_border_width(view.rows[row], 0, 0);
+        lv_obj_set_style_border_opa(view.rows[row], 0, 0);
+        if(crazypod_choice_overlay_light) {
+            if(view.bars[row] == NULL) {
+                view.bars[row] = crazypod_ui_widget_box(
+                    view.rows[row], 1, 6, 3,
+                    POPUP_ROW_HEIGHT - 12, 2,
+                    COLOR_LIGHT_INK, 200);
+            }
+            if(selected)
+                lv_obj_remove_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
+            else
+                lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
+        }
         lv_obj_set_style_text_opa(
             view.labels[row], selected ? 255 : 180, 0);
         lv_obj_set_style_text_opa(
@@ -284,6 +309,7 @@ void crazypod_choice_overlay_reset(void)
 void crazypod_choice_overlay_dismiss(void)
 {
     stop_hold_feedback(false);
+    crazypod_ui_widget_light_layer_clear();
     if(view.root != NULL) {
         lv_anim_delete(view.panel, NULL);
         if(view.receipt_ring != NULL)
@@ -312,6 +338,8 @@ void crazypod_choice_overlay_show(
         return;
 
     crazypod_choice_overlay_dismiss();
+    crazypod_choice_overlay_light =
+        crazypod_ui_widget_light_mode();
     view.kind = kind;
     view.id = id;
     view.callbacks = *callbacks;
@@ -342,7 +370,8 @@ void crazypod_choice_overlay_show(
 
     view.title = crazypod_ui_widget_label(
         view.panel, "", &lv_font_montserrat_10,
-        COLOR_WHITE, 100);
+        crazypod_choice_overlay_light ? COLOR_LIGHT_INK
+                                      : COLOR_WHITE, 180);
     lv_obj_set_width(view.title, view.geometry.width - 24);
     lv_obj_set_style_text_align(
         view.title, LV_TEXT_ALIGN_CENTER, 0);
@@ -351,7 +380,8 @@ void crazypod_choice_overlay_show(
 
     view.value = crazypod_ui_widget_label(
         view.panel, "", &lv_font_montserrat_8,
-        COLOR_WHITE, 170);
+        crazypod_choice_overlay_light ? COLOR_LIGHT_MUTED
+                                      : COLOR_WHITE, 170);
     lv_obj_set_width(view.value, view.geometry.width - 24);
     lv_obj_set_style_text_align(
         view.value, LV_TEXT_ALIGN_CENTER, 0);
@@ -376,7 +406,8 @@ void crazypod_choice_overlay_show(
             LV_RADIUS_CIRCLE, COLOR_WHITE, 35);
         view.labels[row] = crazypod_ui_widget_label(
             view.rows[row], "", metadata_font,
-            COLOR_WHITE, 180);
+            crazypod_choice_overlay_light ? COLOR_LIGHT_INK
+                                          : COLOR_WHITE, 180);
         lv_obj_set_width(
             view.labels[row], view.row_width - 48);
         lv_obj_set_style_text_align(
@@ -387,7 +418,9 @@ void crazypod_choice_overlay_show(
             view.labels[row], LV_LABEL_LONG_MODE_DOTS);
         view.markers[row] = crazypod_ui_widget_label(
             view.rows[row], LV_SYMBOL_BULLET,
-            &lv_font_montserrat_8, COLOR_WHITE, 80);
+            &lv_font_montserrat_8,
+            crazypod_choice_overlay_light ? COLOR_LIGHT_INK
+                                          : COLOR_WHITE, 90);
         lv_obj_set_width(view.markers[row], 24);
         lv_obj_set_style_text_align(
             view.markers[row], LV_TEXT_ALIGN_CENTER, 0);

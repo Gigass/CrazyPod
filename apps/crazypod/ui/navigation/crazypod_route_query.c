@@ -54,6 +54,26 @@ int crazypod_route_query_item_count(
     return 0;
 }
 
+const char *crazypod_route_query_item_detail(
+    const struct route_state *state, int index)
+{
+    const struct crazypod_feature *feature =
+        crazypod_route_registry_feature(state->route);
+    const char *detail = NULL;
+
+    if(feature == NULL)
+        return NULL;
+    switch(feature->id) {
+    case CRAZYPOD_FEATURE_BOOKS:
+        (void)crazypod_books_feature_item_detail(
+            state, index, &detail);
+        break;
+    default:
+        return NULL;
+    }
+    return detail;
+}
+
 const char *crazypod_route_query_item_title(
     const struct route_state *state, int index,
     const char *music_search_query,
