@@ -209,6 +209,9 @@ void crazypod_menu_list_refresh_row(
     if(!visible) {
         crazypod_marquee_configure(
             view.labels[row], false);
+        if(view.details[row] != NULL)
+            crazypod_marquee_configure(
+                view.details[row], false);
         lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
         return;
     }
@@ -220,9 +223,8 @@ void crazypod_menu_list_refresh_row(
         lv_obj_set_style_text_opa(view.labels[row], label_opa, 0);
     }
     if(view.details[row] != NULL) {
-        if(strcmp(lv_label_get_text(view.details[row]),
-                  detail) != 0)
-            CP_LV_LABEL_SET_TEXT(view.details[row], detail);
+        crazypod_marquee_set_text(
+            view.details[row], detail, selected);
         lv_obj_set_style_text_opa(
             view.details[row], selected ? 170 : 120, 0);
         if(light && view.labels[row] != NULL)

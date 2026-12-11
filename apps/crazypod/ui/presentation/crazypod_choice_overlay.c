@@ -353,13 +353,13 @@ static void refresh(void)
             lv_obj_add_flag(
                 view.swatches[row], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_x(view.labels[row], 12);
-            lv_obj_set_width(view.labels[row], 272);
+            lv_obj_set_width(view.labels[row], 258);
         }
         else if(crazypod_choice_overlay_light) {
             lv_obj_remove_flag(
                 view.swatches[row], LV_OBJ_FLAG_HIDDEN);
             lv_obj_set_x(view.labels[row], 38);
-            lv_obj_set_width(view.labels[row], 248);
+            lv_obj_set_width(view.labels[row], 232);
         }
         else
             lv_obj_set_style_bg_opa(
@@ -546,7 +546,7 @@ void crazypod_choice_overlay_show(
             light ? COLOR_LIGHT_INK : COLOR_WHITE, 180);
         lv_obj_set_width(
             view.labels[row],
-            light ? 248 : view.row_width - 48);
+            light ? 232 : view.row_width - 54);
         lv_obj_set_style_text_align(
             view.labels[row], LV_TEXT_ALIGN_LEFT, 0);
         if(light)
@@ -601,13 +601,13 @@ void crazypod_choice_overlay_show(
             callbacks->context);
 }
 
-void crazypod_choice_overlay_move(int direction)
+bool crazypod_choice_overlay_move(int direction)
 {
     int next;
 
     if(!crazypod_choice_overlay_visible() ||
        view.receipt_visible || view.count <= 0)
-        return;
+        return false;
     stop_hold_feedback(true);
     next = view.selected + direction;
     if(next < 0)
@@ -615,9 +615,10 @@ void crazypod_choice_overlay_move(int direction)
     if(next >= view.count)
         next = view.count - 1;
     if(next == view.selected)
-        return;
+        return false;
     view.selected = next;
     refresh();
+    return true;
 }
 
 void crazypod_choice_overlay_begin_hold_feedback(int duration_ms)

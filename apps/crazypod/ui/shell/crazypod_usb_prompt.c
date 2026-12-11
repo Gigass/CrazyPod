@@ -459,8 +459,6 @@ bool crazypod_usb_prompt_handle_button(
                 ? USB_MODE_CHARGE : USB_MODE_MASS_STORAGE);
     else if(base == BUTTON_MENU && !repeated)
         crazypod_usb_prompt_finish(USB_MODE_CHARGE);
-    else if(base == BUTTON_PLAY && !repeated)
-        crazypod_usb_prompt_finish(USB_MODE_MASS_STORAGE);
     return true;
 }
 

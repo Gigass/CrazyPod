@@ -66,7 +66,7 @@ const char *crazypod_photos_feature_title(
     case PHOTOS_ROUTE_DELETE_VIDEOS:
     case PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM:
     case PHOTOS_ROUTE_DELETE_VIDEO_CONFIRM:
-        return CP_TR("Delete");
+        return CP_TR("DELETE");
     case PHOTOS_ROUTE_DETAIL:
         return CP_TR("PHOTO");
     default:

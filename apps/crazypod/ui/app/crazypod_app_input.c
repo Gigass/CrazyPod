@@ -124,7 +124,7 @@ static int wheel_step(intptr_t data, int maximum)
     return step;
 }
 
-static void move_wheel(
+static bool move_wheel(
     struct route_state *state, int direction,
     intptr_t data, long now)
 {
@@ -145,10 +145,10 @@ static void move_wheel(
            ALPHA_JUMP_WINDOW_TICKS,
            ALPHA_JUMP_STEP_THRESHOLD) &&
        crazypod_route_actions_alpha_jump(direction, now))
-        return;
+        return true;
     if(!alpha_available)
         crazypod_alpha_jump_reset(&alpha_jump);
-    crazypod_route_actions_move(direction * steps, now);
+    return crazypod_route_actions_move(direction * steps, now);
 }
 
 static void wheel_feedback(long button)
@@ -800,6 +800,7 @@ void crazypod_app_input_handle(
     long button, intptr_t data, long now)
 {
     long base;
+    bool defer_wheel_feedback = false;
     bool play_initial_press = false;
     bool play_short_release = false;
     bool home_menu_short_release = false;
@@ -1009,9 +1010,35 @@ void crazypod_app_input_handle(
     }
     /* Album Flow samples absolute wheel position and emits feedback only
        after a complete album detent. Do not also click for queued Rockbox
-       scroll events that this route discards below. */
-    if(!album_flow_owns_wheel_feedback(base))
+       scroll events that this route discards below. Inside a product
+       route the click waits until the move actually happens, so
+       pushing against the top or bottom of a list stays silent. */
+    defer_wheel_feedback =
+        (base == BUTTON_SCROLL_FWD ||
+         base == BUTTON_SCROLL_BACK) &&
+        crazypod_shell_product_active() &&
+        crazypod_ui_routes_depth() > 0 &&
+        !crazypod_now_playing_overlay_visible();
+    if(!defer_wheel_feedback &&
+       !album_flow_owns_wheel_feedback(base))
         wheel_feedback(button);
+    if(crazypod_choice_coordinator_receipt_visible()) {
+        /* A Saved receipt must not swallow the next input:
+         * wheel and PLAY close it and take effect, while
+         * SELECT and MENU only close it so a confirming
+         * press cannot stack onto the page below. */
+        if(base == BUTTON_SELECT || base == BUTTON_MENU) {
+            if((button & BUTTON_REL) == 0) {
+                (void)crazypod_choice_coordinator_back();
+                return;
+            }
+        }
+        else if(base == BUTTON_SCROLL_FWD ||
+                base == BUTTON_SCROLL_BACK ||
+                base == BUTTON_RIGHT || base == BUTTON_LEFT ||
+                base == BUTTON_PLAY)
+            (void)crazypod_choice_coordinator_back();
+    }
     if(handle_now_playing_direction_button(button))
         return;
     if(crazypod_shell_product_active() &&
@@ -1023,8 +1050,11 @@ void crazypod_app_input_handle(
         if(crazypod_feature_input_dispatch(
                crazypod_ui_routes_current(), &event,
                CRAZYPOD_FEATURE_INPUT_RAW,
-               host.feature_bindings))
+               host.feature_bindings)) {
+            if(defer_wheel_feedback)
+                wheel_feedback(button);
             return;
+        }
     }
     if(play_initial_press)
         return;
@@ -1067,6 +1097,8 @@ void crazypod_app_input_handle(
     if(crazypod_home_actions_visible()) {
         (void)crazypod_home_actions_handle_button(
             base, repeated, data);
+        if(defer_wheel_feedback)
+            wheel_feedback(button);
         return;
     }
     if(crazypod_shell_product_active() &&
@@ -1121,12 +1153,18 @@ void crazypod_app_input_handle(
     }
     state = crazypod_ui_routes_current();
     if(crazypod_choice_coordinator_visible()) {
-        if(base == BUTTON_SCROLL_FWD)
-            crazypod_choice_coordinator_move(
-                wheel_step(data, 12));
-        else if(base == BUTTON_SCROLL_BACK)
-            crazypod_choice_coordinator_move(
-                -wheel_step(data, 12));
+        if(base == BUTTON_SCROLL_FWD) {
+            if(crazypod_choice_coordinator_move(
+                   wheel_step(data, 12)) &&
+               defer_wheel_feedback)
+                wheel_feedback(button);
+        }
+        else if(base == BUTTON_SCROLL_BACK) {
+            if(crazypod_choice_coordinator_move(
+                   -wheel_step(data, 12)) &&
+               defer_wheel_feedback)
+                wheel_feedback(button);
+        }
         else if(base == BUTTON_RIGHT)
             crazypod_choice_coordinator_move(1);
         else if(base == BUTTON_LEFT)
@@ -1140,12 +1178,24 @@ void crazypod_app_input_handle(
     {
         const struct crazypod_input_event event =
             crazypod_input_event_make(button, data);
+        int selected_before = state->selected;
+        bool list_route =
+            state->route == MUSIC_ROUTE_SEARCH ||
+            state->route == NOTES_ROUTE_SEARCH ||
+            state->route == NOTES_ROUTE_COMPOSER ||
+            state->route == CALENDAR_ROUTE_EDITOR ||
+            state->route == CALENDAR_ROUTE_TITLE_EDITOR;
 
         if(crazypod_feature_input_dispatch(
                state, &event,
                CRAZYPOD_FEATURE_INPUT_PRESSED,
-               host.feature_bindings))
+               host.feature_bindings)) {
+            if(defer_wheel_feedback &&
+               (!list_route ||
+                state->selected != selected_before))
+                wheel_feedback(button);
             return;
+        }
     }
     if(state->route == MUSIC_ROUTE_NOW_PLAYING &&
        crazypod_now_playing_overlay_visible() &&
@@ -1160,10 +1210,16 @@ void crazypod_app_input_handle(
         base == BUTTON_SCROLL_BACK))
         return;
 #endif
-    if(base == BUTTON_SCROLL_FWD)
-        move_wheel(state, 1, data, now);
-    else if(base == BUTTON_SCROLL_BACK)
-        move_wheel(state, -1, data, now);
+    if(base == BUTTON_SCROLL_FWD) {
+        if(move_wheel(state, 1, data, now) &&
+           defer_wheel_feedback)
+            wheel_feedback(button);
+    }
+    else if(base == BUTTON_SCROLL_BACK) {
+        if(move_wheel(state, -1, data, now) &&
+           defer_wheel_feedback)
+            wheel_feedback(button);
+    }
     else if(base == BUTTON_RIGHT) {
         crazypod_alpha_jump_reset(&alpha_jump);
         if(state->route == MUSIC_ROUTE_NOW_PLAYING)

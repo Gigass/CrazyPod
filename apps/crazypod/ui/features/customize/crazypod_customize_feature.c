@@ -141,7 +141,7 @@ const char *crazypod_customize_feature_title(
     case DIY_ROUTE_LAYOUT:
         return CP_TR("LAYOUT");
     case DIY_ROUTE_NOW_PLAYING_THEMES:
-        return CP_TR("Themes");
+        return CP_TR("THEMES");
     case DIY_ROUTE_HEADPHONE_POPUP:
         return CP_TR("HEADPHONES");
     default:

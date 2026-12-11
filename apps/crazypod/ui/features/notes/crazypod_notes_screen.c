@@ -13,6 +13,7 @@
 
 #define CRAZYPOD_NOTES_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_NOTES_WHITE 0xFFFFFF
+#define CRAZYPOD_NOTES_INK 0x141418
 #define CRAZYPOD_NOTES_AMBER 0xFFD166
 /* The body label is 232x44 at 14px: at most three lines
  * are visible, and no glyph advances less than about
@@ -179,7 +180,7 @@ void crazypod_notes_screen_render_reader(
         first = maximum;
     label = crazypod_ui_widget_label(content,
                        note != NULL ? note->title : CP_TR("Missing Note"),
-                       CRAZYPOD_NOTES_FONT, CRAZYPOD_NOTES_WHITE, LV_OPA_COVER);
+                       CRAZYPOD_NOTES_FONT, CRAZYPOD_NOTES_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 42);
     lv_obj_set_width(label, 250);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -208,7 +209,7 @@ void crazypod_notes_screen_render_reader(
     snprintf(progress, sizeof(progress), CP_FMT("%d / %d  ·  Center: Actions"),
              first + 1, lines);
     label = crazypod_ui_widget_label(content, progress, &lv_font_montserrat_8,
-                       CRAZYPOD_NOTES_WHITE, 125);
+                       CRAZYPOD_NOTES_INK, 125);
     lv_obj_set_width(label, 292);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 14, 216);

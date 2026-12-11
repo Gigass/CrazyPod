@@ -143,9 +143,12 @@ static void test_alpha_jump_burst(void)
     assert(crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         1, 4, 110, 32, 7));
-    assert(crazypod_alpha_jump_consume(
+    assert(!crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         1, 1, 120, 32, 7));
+    assert(crazypod_alpha_jump_consume(
+        &state, MUSIC_ROUTE_SONGS, -1,
+        1, 6, 125, 32, 7));
     assert(!crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         -1, 1, 121, 32, 7));

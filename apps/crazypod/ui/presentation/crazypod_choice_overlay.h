@@ -33,7 +33,7 @@ void crazypod_choice_overlay_show(
     const struct crazypod_choice_overlay_callbacks *callbacks);
 void crazypod_choice_overlay_reset(void);
 void crazypod_choice_overlay_dismiss(void);
-void crazypod_choice_overlay_move(int direction);
+bool crazypod_choice_overlay_move(int direction);
 void crazypod_choice_overlay_begin_hold_feedback(int duration_ms);
 void crazypod_choice_overlay_cancel_hold_feedback(void);
 void crazypod_choice_overlay_show_receipt(

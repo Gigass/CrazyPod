@@ -38,6 +38,14 @@ bool crazypod_alpha_jump_consume(
         state->valid = true;
     }
     state->last_tick = now;
+    if(state->jumping && steps == 1) {
+        /* The wheel slowed to single steps: leave letter
+         * jumping and move normally. Rebuild the burst
+         * from this step if it speeds up again. */
+        state->jumping = false;
+        state->steps = steps;
+        return false;
+    }
     if(state->steps < threshold) {
         state->steps += steps;
         if(state->steps > threshold)

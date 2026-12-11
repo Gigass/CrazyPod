@@ -634,10 +634,15 @@ bool crazypod_choice_coordinator_back(void)
     return true;
 }
 
-void crazypod_choice_coordinator_move(int direction)
+bool crazypod_choice_coordinator_move(int direction)
 {
     cancel_hold(true);
-    crazypod_choice_overlay_move(direction);
+    return crazypod_choice_overlay_move(direction);
+}
+
+bool crazypod_choice_coordinator_receipt_visible(void)
+{
+    return crazypod_choice_overlay_receipt_visible();
 }
 
 void crazypod_choice_coordinator_activate(long now)

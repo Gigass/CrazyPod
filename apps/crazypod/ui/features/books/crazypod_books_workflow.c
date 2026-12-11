@@ -227,7 +227,7 @@ bool crazypod_books_workflow_prepare_book(int index)
      * list rendering, where it froze the previous frame. */
     render_loading(
         book, CP_TR("Preparing Book"),
-        CP_TR("Preparing the first pages"));
+        CP_TR("Preparing first pages"));
     ready = crazypod_book_prepare_with_progress(
         index, update_progress, NULL);
     update_progress(
@@ -480,7 +480,7 @@ void crazypod_books_workflow_begin_reader(
     opening_log("begin", index);
     render_loading(
         book, CP_TR("Preparing Book"),
-        CP_TR("Preparing the first pages"));
+        CP_TR("Preparing first pages"));
     opening_log("loading-presented", 0);
     update_progress(5, CP_TR("Checking book cache"), NULL);
     opening_stage = OPENING_METADATA;

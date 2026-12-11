@@ -60,7 +60,8 @@ void crazypod_choice_coordinator_show_receipt(
     bool refresh_route);
 void crazypod_choice_coordinator_dismiss(bool refresh_route);
 bool crazypod_choice_coordinator_back(void);
-void crazypod_choice_coordinator_move(int direction);
+bool crazypod_choice_coordinator_move(int direction);
+bool crazypod_choice_coordinator_receipt_visible(void);
 void crazypod_choice_coordinator_activate(long now);
 const struct route_state *
 crazypod_choice_coordinator_tick(long now);

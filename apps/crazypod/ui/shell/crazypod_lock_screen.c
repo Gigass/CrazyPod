@@ -1237,7 +1237,7 @@ lv_obj_t *crazypod_lock_screen_create(
         lock_state.hint_progress, "",
         crazypod_runtime_font_at_size_weight(8, 700),
         COLOR_WHITE, 220);
-    lv_label_set_text(
+    CP_LV_LABEL_SET_TEXT(
         lock_state.hint_label, CP_TR("Hold Center to Unlock"));
     lv_obj_set_size(
         lock_state.hint_label,

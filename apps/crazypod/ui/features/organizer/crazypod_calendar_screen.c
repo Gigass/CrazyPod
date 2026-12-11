@@ -219,127 +219,18 @@ void crazypod_calendar_screen_render_grid(
 
 
 /*
- * The day overlay (25,49,270x172, opaque) covers almost
- * all of the month grid, so building all 42 cells under
- * it wasted about 50 objects per render. Only the parts
- * outside the overlay can show: the white background,
- * the panel frame, the CALENDAR caption and a sliver of
- * the month title above/left of it, the selected/today
- * box when it sits in the first/last column or the
- * bottom row, and the bottom row's event dots below the
- * overlay. Draw exactly those, in the same order.
+ * The day view is its own page: an opaque full-page
+ * background under the schedule card, so no sliver of
+ * the month title or grid peeks out around it.
  */
 static void calendar_render_day_background(
     lv_obj_t *content,
     const struct crazypod_calendar_screen_date *date)
 {
-    static const char *const months[] = {
-        CP_TR("January"), CP_TR("February"), CP_TR("March"),
-        CP_TR("April"), CP_TR("May"), CP_TR("June"),
-        CP_TR("July"), CP_TR("August"), CP_TR("September"),
-        CP_TR("October"), CP_TR("November"), CP_TR("December")
-    };
-    lv_obj_t *panel;
-    lv_obj_t *label;
-    char text[48];
-    int first = crazypod_ui_calendar_weekday(
-        date->year, date->month, 1);
-    int count = crazypod_ui_calendar_days_in_month(
-        date->year, date->month);
-    int previous_month = date->month - 1;
-    int previous_year = date->year;
-    int previous_count;
-    uint64_t has_event_mask;
-    int slot;
-
-    if(previous_month < 0) {
-        previous_month = 11;
-        --previous_year;
-    }
-    previous_count = crazypod_ui_calendar_days_in_month(
-        previous_year, previous_month);
-    has_event_mask = calendar_has_event_mask(
-        date, first, count, previous_year, previous_month,
-        previous_count);
+    (void)date;
     crazypod_ui_widget_box(
         content, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
         0xFFFFFF, LV_OPA_COVER);
-    panel = crazypod_ui_widget_box(
-        content, 10, 38, 300, 194, 12, 0xFFFFFF, LV_OPA_COVER);
-    lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_border_color(panel, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_border_opa(panel, 34, 0);
-    label = crazypod_ui_widget_label(
-        panel, CP_TR("CALENDAR"), &lv_font_montserrat_8,
-        0x949494, LV_OPA_COVER);
-    lv_obj_set_style_text_letter_space(label, 2, 0);
-    lv_obj_set_pos(label, 14, 5);
-    snprintf(text, sizeof(text), "%s %d",
-             crazypod_l10n_text(months[date->month]), date->year);
-    label = crazypod_ui_widget_label(
-        panel, text, &lv_font_montserrat_16,
-        0x0E0E0E, LV_OPA_COVER);
-    lv_obj_set_pos(label, 14, 22);
-    /* Divider ends peek out beside the overlay. */
-    crazypod_ui_widget_box(
-        panel, 12, 50, 276, 1, 0, 0x0E0E0E, 205);
-
-    for(slot = 0; slot < 42; ++slot) {
-        int column = slot % 7;
-        int row = slot / 7;
-        int x = 10 + column * 40;
-        int y = 75 + row * 19;
-        int relative_day = slot - first + 1;
-        int day;
-        int year = date->year;
-        int month = date->month;
-        bool in_month = true;
-        int cell_date;
-        bool selected;
-        bool is_today;
-        bool box_visible;
-
-        if(relative_day < 1) {
-            day = previous_count + relative_day;
-            year = previous_year;
-            month = previous_month;
-            in_month = false;
-        }
-        else if(relative_day > count) {
-            day = relative_day - count;
-            if(++month > 11) {
-                month = 0;
-                ++year;
-            }
-            in_month = false;
-        }
-        else
-            day = relative_day;
-        cell_date = year * 10000 + (month + 1) * 100 + day;
-        selected = in_month && day == date->day;
-        is_today = cell_date == date->today;
-        box_visible = column == 0 || column == 6 || row == 5;
-        if(box_visible && selected)
-            crazypod_ui_widget_box(
-                panel, x + 2, y - 1, 36, 19, 7,
-                0x0E0E0E, LV_OPA_COVER);
-        else if(box_visible && is_today) {
-            lv_obj_t *today_box = crazypod_ui_widget_box(
-                panel, x + 2, y - 1, 36, 19, 7,
-                0xFFFFFF, LV_OPA_TRANSP);
-            lv_obj_set_style_border_width(today_box, 1, 0);
-            lv_obj_set_style_border_color(
-                today_box, lv_color_hex(0x0E0E0E), 0);
-            lv_obj_set_style_border_opa(today_box, 210, 0);
-        }
-        if(row == 5 &&
-           (has_event_mask & (1ull << slot)) != 0)
-            crazypod_ui_widget_box(
-                panel, x + 19, y + 15, 3, 3,
-                LV_RADIUS_CIRCLE,
-                selected ? CALENDAR_WHITE : 0x0E0E0E,
-                in_month ? 205 : 70);
-    }
 }
 
 void crazypod_calendar_screen_render_day(

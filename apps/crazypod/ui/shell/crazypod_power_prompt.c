@@ -30,8 +30,8 @@ struct power_prompt_state {
     lv_obj_t *root;
     lv_obj_t *panel;
     lv_obj_t *hold_root;
-    lv_obj_t *rows[2];
-    lv_obj_t *markers[2];
+    lv_obj_t *rows[3];
+    lv_obj_t *markers[3];
     struct crazypod_hold_feedback hold_feedback;
     int selected;
     bool light;
@@ -118,7 +118,7 @@ static void refresh_prompt(void)
 
     if(!crazypod_power_prompt_visible())
         return;
-    for(index = 0; index < 2; ++index) {
+    for(index = 0; index < 3; ++index) {
         bool selected = index == prompt.selected;
 
         lv_obj_set_style_bg_color(
@@ -188,9 +188,11 @@ void crazypod_power_prompt_dismiss(void)
 
 void crazypod_power_prompt_show(void)
 {
-    static const char *const titles[] = { CP_TR("Restart"), CP_TR("Shutdown") };
+    static const char *const titles[] = {
+        CP_TR("Restart"), CP_TR("Shutdown"), CP_TR("Cancel")
+    };
     static const char *const symbols[] = {
-        LV_SYMBOL_REFRESH, LV_SYMBOL_POWER
+        LV_SYMBOL_REFRESH, LV_SYMBOL_POWER, LV_SYMBOL_CLOSE
     };
     lv_obj_t *title;
     lv_obj_t *detail;
@@ -218,7 +220,7 @@ void crazypod_power_prompt_show(void)
         return;
     if(prompt.callbacks.before_show != NULL)
         prompt.callbacks.before_show();
-    prompt.selected = 0;
+    prompt.selected = 2;
     prompt.light = crazypod_ui_widget_light_mode();
     ink = prompt.light ? COLOR_INK : COLOR_WHITE;
     prompt.root = make_box(
@@ -240,7 +242,7 @@ void crazypod_power_prompt_show(void)
         content_width = crazypod_popup_text_width(
             CP_TR("POWER"), &lv_font_montserrat_10) +
             2 * option_inset;
-    for(index = 0; index < 2; ++index) {
+    for(index = 0; index < 3; ++index) {
         int symbol_width = crazypod_popup_text_width(
             symbols[index], &lv_font_montserrat_12);
         int label_width = crazypod_popup_text_width(
@@ -269,7 +271,7 @@ void crazypod_power_prompt_show(void)
     geometry = crazypod_popup_centered_geometry(
         crazypod_popup_clamp_width(
             content_width, 0, 236, LCD_WIDTH - 32),
-        options_y + option_height + 11);
+        options_y + 2 * option_height + option_gap + 11);
     if(prompt.light) {
         /* Full light page under the status bar, with the
          * dialog content centered in it. */
@@ -308,10 +310,16 @@ void crazypod_power_prompt_show(void)
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(detail, option_inset, detail_y);
 
-    for(index = 0; index < 2; ++index) {
+    for(index = 0; index < 3; ++index) {
         lv_obj_t *symbol;
         lv_obj_t *label;
-        int x = option_inset + index * (option_width + option_gap);
+        int row_width = index == 2
+            ? 2 * option_width + option_gap : option_width;
+        int x = index == 2 ? option_inset
+            : option_inset + index * (option_width + option_gap);
+        int y = index == 2
+            ? options_y + option_height + option_gap
+            : options_y;
         int label_width = crazypod_popup_text_width(
             titles[index], &lv_font_montserrat_10);
         int group_width;
@@ -321,11 +329,11 @@ void crazypod_power_prompt_show(void)
             label_width = maximum_label_width;
         group_width = symbol_column_width + 2 * text_gap +
             label_width + marker_width;
-        group_x = (option_width - group_width) / 2;
+        group_x = (row_width - group_width) / 2;
 
         prompt.rows[index] = make_box(
-            prompt.panel, x, options_y,
-            option_width, option_height, 9,
+            prompt.panel, x, y,
+            row_width, option_height, 9,
             ink, LV_OPA_TRANSP);
         symbol = make_label(
             prompt.rows[index], symbols[index],
@@ -372,8 +380,8 @@ static void move_selection(int direction)
     next = prompt.selected + (direction > 0 ? 1 : -1);
     if(next < 0)
         next = 0;
-    if(next > 1)
-        next = 1;
+    if(next > 2)
+        next = 2;
     if(next == prompt.selected)
         return;
     prompt.selected = next;
@@ -388,7 +396,7 @@ static void activate_selection(void)
         return;
     selected = prompt.selected;
     crazypod_power_prompt_dismiss();
-    if(prompt.callbacks.execute != NULL)
+    if(selected != 2 && prompt.callbacks.execute != NULL)
         prompt.callbacks.execute(selected);
 }
 

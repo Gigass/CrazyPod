@@ -5,6 +5,11 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 test_root=$(mktemp -d)
 trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 
+# Every CP_TR/CP_FMT key in code must exist in the catalog
+# with a translation for each locale.
+python3 "$repo_root/tools/check-crazypod-l10n.py" \
+    --repo "$repo_root" --allow-unused
+
 cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod" \
     -I"$repo_root/apps/crazypod/ui" \

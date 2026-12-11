@@ -12,6 +12,7 @@
 
 #define CRAZYPOD_BOOKS_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_BOOKS_WHITE 0xFFFFFF
+#define CRAZYPOD_BOOKS_INK 0x141418
 #define CRAZYPOD_BOOKS_PANEL 0x1B1B22
 
 void crazypod_books_screen_render_reader(
@@ -100,7 +101,7 @@ void crazypod_books_screen_render_stats(lv_obj_t *content)
 
     label = crazypod_ui_widget_label(content, CP_TR("READING STATS"),
                        &lv_font_montserrat_16,
-                       CRAZYPOD_BOOKS_WHITE, LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
     panel = crazypod_ui_widget_box(content, 14, 74, 292, 126, 10,
                      CRAZYPOD_BOOKS_PANEL, 220);
@@ -133,7 +134,7 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
 
     label = crazypod_ui_widget_label(content, CP_TR("BOOK INFO"),
                        &lv_font_montserrat_16,
-                       CRAZYPOD_BOOKS_WHITE, LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
     panel = crazypod_ui_widget_box(content, 14, 74, 292, 132, 10,
                      CRAZYPOD_BOOKS_PANEL, 220);
