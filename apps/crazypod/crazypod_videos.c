@@ -844,11 +844,6 @@ cleanup:
     return result;
 }
 
-enum crazypod_video_result crazypod_video_last_result(void)
-{
-    return last_video_result;
-}
-
 const char *crazypod_video_result_message(
     enum crazypod_video_result result)
 {

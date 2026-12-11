@@ -43,7 +43,5 @@ enum crazypod_feature_media_update {
     CRAZYPOD_FEATURE_MEDIA_PREVIEW,
 };
 
-const struct crazypod_feature *crazypod_feature_get(
-    enum crazypod_feature_id id);
 
 #endif

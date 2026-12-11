@@ -261,11 +261,6 @@ static void open_note_reader(uint32_t id)
         NOTES_ROUTE_READER, (int)id, 0);
 }
 
-bool crazypod_route_actions_note_dirty(void)
-{
-    return crazypod_notes_feature_editor_dirty();
-}
-
 void crazypod_route_actions_service_notes(void)
 {
     crazypod_notes_feature_service_editor();

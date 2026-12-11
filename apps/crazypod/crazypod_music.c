@@ -1950,17 +1950,6 @@ bool crazypod_music_copy_search_track(const char *query, int result_index,
     return copied;
 }
 
-bool crazypod_music_play_track(int library_index)
-{
-    struct crazypod_track track;
-    const char *path[1];
-
-    if(!crazypod_music_copy_track(library_index, &track))
-        return false;
-    path[0] = track.path;
-    return crazypod_queue_replace(path, 1, 0);
-}
-
 static const char **allocate_queue_paths(int count, int *handle,
                                          char **path_storage)
 {

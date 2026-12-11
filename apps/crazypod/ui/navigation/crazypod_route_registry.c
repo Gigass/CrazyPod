@@ -48,14 +48,6 @@ static const struct crazypod_feature features[CRAZYPOD_FEATURE_COUNT] = {
     },
 };
 
-const struct crazypod_feature *crazypod_feature_get(
-    enum crazypod_feature_id id)
-{
-    if((unsigned int)id >= CRAZYPOD_FEATURE_COUNT)
-        return NULL;
-    return &features[id];
-}
-
 static const struct crazypod_route_descriptor
 routes[CRAZYPOD_ROUTE_COUNT] = {
     FEATURE_ROUTE_FLAGS(

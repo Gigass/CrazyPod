@@ -17,8 +17,6 @@ void crazypod_render_scheduler_schedule_rows(void);
 void crazypod_render_scheduler_refresh_rows(void);
 void crazypod_render_scheduler_schedule_route(long due);
 void crazypod_render_scheduler_schedule_preview(long due);
-void crazypod_render_scheduler_cancel_preview(void);
-bool crazypod_render_scheduler_route_pending(void);
 bool crazypod_render_scheduler_preview_pending(void);
 bool crazypod_render_scheduler_blocked(void);
 int crazypod_render_scheduler_wait_ticks(long now);

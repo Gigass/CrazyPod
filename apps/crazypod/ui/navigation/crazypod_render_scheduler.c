@@ -62,16 +62,6 @@ void crazypod_render_scheduler_schedule_preview(long due)
     scheduler.preview_pending = true;
 }
 
-void crazypod_render_scheduler_cancel_preview(void)
-{
-    scheduler.preview_pending = false;
-}
-
-bool crazypod_render_scheduler_route_pending(void)
-{
-    return scheduler.route_pending;
-}
-
 bool crazypod_render_scheduler_preview_pending(void)
 {
     return scheduler.preview_pending;
