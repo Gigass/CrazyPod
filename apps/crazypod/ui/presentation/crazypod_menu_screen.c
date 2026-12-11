@@ -166,7 +166,7 @@ void crazypod_menu_screen_render(
         lv_obj_t *marker;
         const char *title;
         int text_x = 12;
-        int text_width = wide ? 260 : 120;
+        int text_width = wide ? 272 : 120;
 
         if(index >= count)
             break;
@@ -230,7 +230,7 @@ void crazypod_menu_screen_render(
                 lv_obj_center(icon);
                 crazypod_menu_list_bind_icon(row, circle, icon);
                 text_x = wide ? 38 : 34;
-                text_width = wide ? 236 : 88;
+                text_width = wide ? 248 : 88;
             }
         }
         title = context->item_title(state, index);
@@ -243,7 +243,13 @@ void crazypod_menu_screen_render(
                            context->text_color, selected ? 255 : 195);
         lv_obj_set_width(label, text_width);
         if(wide) {
-            lv_obj_set_pos(label, text_x, 5);
+            const char *detail = context->item_detail != NULL
+                ? context->item_detail(state, index) : NULL;
+            bool has_detail =
+                detail != NULL && detail[0] != '\0';
+
+            lv_obj_set_pos(label, text_x,
+                           has_detail ? 4 : 8);
         }
         else {
             crazypod_ui_widget_align_row_label(
@@ -269,6 +275,7 @@ void crazypod_menu_screen_render(
         marker = make_label(row_box,
                             context->item_is_current(state, index)
                                 ? LV_SYMBOL_OK :
+                            light ? "" :
                             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET,
                             &lv_font_montserrat_8,
                             context->text_color, selected ? 205 : 90);
@@ -289,14 +296,14 @@ void crazypod_menu_screen_render(
             &thumb_y, &thumb_height);
         bar = make_box(context->parent,
                        wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
-                       light ? 52 : CRAZYPOD_MENU_SCROLL_Y,
+                       wide ? 64 : CRAZYPOD_MENU_SCROLL_Y,
                        2, track_height, 1,
-                       context->text_color, 25);
+                       context->text_color, light ? 14 : 25);
         (void)bar;
         bar = make_box(context->parent,
                        wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
                        thumb_y, 2, thumb_height, 1,
-                       context->text_color, 155);
+                       context->text_color, light ? 90 : 155);
         crazypod_menu_list_bind_scroll_thumb(bar);
     }
 

@@ -43,6 +43,7 @@
 #include "../shell/crazypod_shell.h"
 #include "crazypod_app_input.h"
 #include "crazypod_choice_coordinator.h"
+#include "crazypod_menu_preview.h"
 #include "crazypod_simulator_snapshot.h"
 
 long crazypod_simulator_snapshot_settle_ticks(void)
@@ -1332,6 +1333,96 @@ bool crazypod_simulator_snapshot_prepare(
         for(step = 0; step < preview_index; ++step)
             host->move_selection(1);
         crazypod_render_scheduler_refresh_rows();
+    }
+    else if(sscanf(screen, "settings-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "books-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "notes-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_NOTES);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "extras-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_EXTRAS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "customize-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_CUSTOMIZE);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "clock-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(CLOCK_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "workouts-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(WORKOUT_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "contacts-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_CONTACTS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "photos-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_PHOTOS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
     }
     else if(strcmp(screen, "settings-power-prompt") == 0) {
         host->open_root_route(SETTINGS_ROUTE_MENU);

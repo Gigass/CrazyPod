@@ -95,6 +95,16 @@ lv_obj_t *crazypod_preview_make_text_panel(
 
     if(height > TEXT_PANEL_MAX_HEIGHT)
         height = TEXT_PANEL_MAX_HEIGHT;
+    if(crazypod_ui_widget_light_mode()) {
+        panel = crazypod_ui_widget_box(
+            parent, 170, y, TEXT_PANEL_WIDTH, height,
+            12, COLOR_WHITE, LV_OPA_COVER);
+        lv_obj_set_style_border_width(panel, 1, 0);
+        lv_obj_set_style_border_color(
+            panel, lv_color_hex(0x141418), 0);
+        lv_obj_set_style_border_opa(panel, 34, 0);
+        return panel;
+    }
     panel = crazypod_ui_widget_box(
         parent, 170, y, TEXT_PANEL_WIDTH, height,
         9, 0x11171A, 242);
@@ -118,9 +128,12 @@ static lv_obj_t *make_caption_label(
     const lv_font_t *font, int y, int height,
     lv_opa_t opacity)
 {
+    bool light = crazypod_ui_widget_light_mode();
     lv_obj_t *label = crazypod_ui_widget_label(
         parent, text != NULL ? text : "",
-        font, COLOR_WHITE, opacity);
+        font, light ? 0x141418 : COLOR_WHITE,
+        light && opacity < LV_OPA_COVER
+            ? LV_OPA_COVER : opacity);
 
     lv_obj_set_pos(label, CAPTION_TEXT_X, y);
     lv_obj_set_size(label, CAPTION_TEXT_WIDTH, height);

@@ -57,6 +57,7 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
         const char *marker_text =
             visible && crazypod_route_query_item_is_current(state, index)
                 ? LV_SYMBOL_OK :
+            light ? "" :
             selected ? LV_SYMBOL_PLAY :
             state->route == MUSIC_ROUTE_SEARCH ? "" : LV_SYMBOL_BULLET;
 

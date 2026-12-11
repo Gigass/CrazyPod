@@ -234,6 +234,7 @@ static void refresh(void)
         CP_LV_LABEL_SET_TEXT(
             view.markers[row],
             current ? LV_SYMBOL_OK :
+            crazypod_choice_overlay_light ? "" :
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
         lv_obj_set_style_bg_color(
             view.rows[row],

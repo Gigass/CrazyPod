@@ -119,6 +119,9 @@ void crazypod_menu_list_refresh_row(
             CP_LV_LABEL_SET_TEXT(view.details[row], text);
         lv_obj_set_style_text_opa(
             view.details[row], selected ? 170 : 120, 0);
+        if(light && view.labels[row] != NULL)
+            lv_obj_set_y(view.labels[row],
+                         text[0] != '\0' ? 4 : 8);
     }
     if(light) {
         /* Light rows stay transparent; the left bar is the

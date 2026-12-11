@@ -844,8 +844,11 @@ void crazypod_route_actions_move(int direction, long now)
     }
     if(crazypod_menu_list_matches(state->route)) {
         crazypod_render_scheduler_schedule_rows();
-        crazypod_render_scheduler_schedule_preview(
-            now + PREVIEW_SETTLE_TICKS);
+        if((int)state->route <=
+               (int)MUSIC_ROUTE_NOW_PLAYING ||
+           state->route == CALENDAR_ROUTE_TITLE_EDITOR)
+            crazypod_render_scheduler_schedule_preview(
+                now + PREVIEW_SETTLE_TICKS);
     }
     else
         crazypod_render_scheduler_schedule_route(now);
@@ -870,8 +873,11 @@ bool crazypod_route_actions_alpha_jump(
         crazypod_preview_motion_set_direction(direction);
     if(crazypod_menu_list_matches(state->route)) {
         crazypod_render_scheduler_schedule_rows();
-        crazypod_render_scheduler_schedule_preview(
-            now + PREVIEW_SETTLE_TICKS);
+        if((int)state->route <=
+               (int)MUSIC_ROUTE_NOW_PLAYING ||
+           state->route == CALENDAR_ROUTE_TITLE_EDITOR)
+            crazypod_render_scheduler_schedule_preview(
+                now + PREVIEW_SETTLE_TICKS);
     }
     else
         crazypod_render_scheduler_schedule_route(now);

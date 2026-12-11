@@ -109,7 +109,8 @@ void crazypod_clock_screen_render(
     crazypod_ui_widget_box(
         panel, 170, 86, 112, 1, 0, 0x0E0E0E, 210);
     snprintf(text, sizeof(text), "%s\n%s %d",
-             weekdays[time->weekday], months[time->month],
+             crazypod_l10n_text(weekdays[time->weekday]),
+             crazypod_l10n_text(months[time->month]),
              time->month_day);
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_10,

@@ -96,24 +96,36 @@ static void render_editor(
     lv_obj_t *symbol;
     lv_obj_t *label;
 
+    bool light = crazypod_ui_widget_light_mode();
+    uint32_t ink = light ? 0x141418 : COLOR_WHITE;
+
     card = crazypod_ui_widget_box(
         parent, crazypod_preview_centered_x(118),
         crazypod_preview_visual_y(64),
         118, 64, 14,
-        primary_color(), 210);
-    lv_obj_set_style_bg_grad_color(
-        card, lv_color_hex(secondary_color()), 0);
-    lv_obj_set_style_bg_grad_dir(
-        card, LV_GRAD_DIR_HOR, 0);
+        light ? COLOR_WHITE : primary_color(),
+        light ? LV_OPA_COVER : 210);
+    if(light) {
+        lv_obj_set_style_border_width(card, 1, 0);
+        lv_obj_set_style_border_color(
+            card, lv_color_hex(0x141418), 0);
+        lv_obj_set_style_border_opa(card, 34, 0);
+    }
+    else {
+        lv_obj_set_style_bg_grad_color(
+            card, lv_color_hex(secondary_color()), 0);
+        lv_obj_set_style_bg_grad_dir(
+            card, LV_GRAD_DIR_HOR, 0);
+    }
     symbol = crazypod_ui_widget_label(
         card, LV_SYMBOL_KEYBOARD,
-        &lv_font_montserrat_16, COLOR_WHITE, 225);
+        &lv_font_montserrat_16, ink, 225);
     lv_obj_set_pos(symbol, 10, 9);
     label = crazypod_ui_widget_label(
         card,
         value != NULL && value[0] != '\0'
             ? value : empty_text,
-        &lv_font_montserrat_12, COLOR_WHITE,
+        &lv_font_montserrat_12, ink,
         value != NULL && value[0] != '\0' ? 255 : 130);
     lv_obj_set_pos(label, 10, 35);
     lv_obj_set_size(label, 98, 23);
@@ -165,6 +177,16 @@ void crazypod_menu_preview_render(
     struct crazypod_track track;
     bool have_track;
     bool animate = animated && preview.motion_ready;
+
+    /* Light apps use the full-width list with no preview
+     * pane. The full render already skips the preview, but
+     * scrolling used to schedule it again after settling,
+     * drawing the dark preview card over the right half of
+     * the list. Only the calendar title editor keeps its
+     * card: it shows the composed title and cursor help. */
+    if((int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING &&
+       state->route != CALENDAR_ROUTE_TITLE_EDITOR)
+        return;
 
     if(state->route == MUSIC_ROUTE_MENU)
         crazypod_preview_motion_set_profile(
