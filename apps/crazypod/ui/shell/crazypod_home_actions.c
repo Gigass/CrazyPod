@@ -181,9 +181,10 @@ static void begin_overlay(int width, int height)
     crazypod_popup_animate(actions.panel, geometry.y);
 }
 
-/* The appearance cell itself follows the mode: a sun
- * on a pale yellow disc in light mode, a crescent moon
- * on a dark navy disc in dark mode. */
+/* The appearance cell is identical to the other three:
+ * same translucent glass disc, no colour of its own.
+ * Only the line glyph changes with the mode: a sun in
+ * light mode, a crescent moon in dark mode. */
 static void refresh_appearance_button(void)
 {
     int index = (int)HOME_ACTION_APPEARANCE;
@@ -193,21 +194,22 @@ static void refresh_appearance_button(void)
     if(actions.circles[index] == NULL ||
        !lv_obj_is_valid(actions.circles[index]))
         return;
-    /* Same translucent glass disc as the other cells;
-     * only the sun/moon glyph changes with the mode. */
-    (void)selected;
     lv_obj_set_style_bg_color(
         actions.circles[index],
         lv_color_hex(ink_color()), 0);
     lv_obj_set_style_bg_opa(actions.circles[index], 20, 0);
     lv_obj_set_style_border_width(actions.circles[index], 0, 0);
     if(actions.sun != NULL && lv_obj_is_valid(actions.sun)) {
+        lv_obj_set_style_opa(
+            actions.sun, selected ? LV_OPA_COVER : 200, 0);
         if(dark)
             lv_obj_add_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
         else
             lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
     }
     if(actions.moon != NULL && lv_obj_is_valid(actions.moon)) {
+        lv_obj_set_style_opa(
+            actions.moon, selected ? LV_OPA_COVER : 200, 0);
         if(dark)
             lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_HIDDEN);
         else
@@ -251,45 +253,81 @@ static void refresh_action_selection(void)
             actions.caption, action_title(actions.selected));
 }
 
+/* One stroked arc of the moon outline. No fill, no
+ * background arc and no knob: only the 2 px ink line. */
+static void make_glyph_arc(
+    lv_obj_t *parent, int x, int y, int size,
+    int start_angle, int end_angle)
+{
+    lv_obj_t *arc = lv_arc_create(parent);
+
+    lv_obj_set_pos(arc, x, y);
+    lv_obj_set_size(arc, size, size);
+    lv_arc_set_rotation(arc, 0);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_angles(arc, start_angle, end_angle);
+    lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_pad_all(arc, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(arc, 0, LV_PART_INDICATOR);
+    lv_obj_set_style_pad_all(arc, 0, LV_PART_KNOB);
+    lv_obj_set_style_bg_opa(arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(arc, LV_OPA_TRANSP, LV_PART_KNOB);
+    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(
+        arc, lv_color_hex(ink_color()), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_opa(
+        arc, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_rounded(
+        arc, true, LV_PART_INDICATOR);
+}
+
+/* Line-only sun/moon in the same ink as the other three
+ * icons. Both glyphs stay inside the centred 28x28 box
+ * (7..35) that the 28 px icon assets occupy in the
+ * 42 px circle, so nothing spills past the glass disc. */
 static void make_appearance_glyphs(lv_obj_t *circle)
 {
+    const int center = HOME_ACTION_ICON_CIRCLE_SIZE / 2;
     int i;
-    lv_obj_t *disc;
-    lv_obj_t *cut;
+    lv_obj_t *ring;
 
-    /* Sun: amber disc with eight short rays. */
+    /* Sun: ink ring with eight short ink rays. */
     actions.sun = make_box(circle, 0, 0,
         HOME_ACTION_ICON_CIRCLE_SIZE,
         HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
         LV_OPA_TRANSP);
     lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_CLICKABLE);
     for(i = 0; i < 8; ++i) {
-        static const int ray_x[8] =
-            { 20, 29, 33, 29, 20, 11, 7, 11 };
-        static const int ray_y[8] =
-            { 4, 8, 20, 29, 33, 29, 20, 8 };
         lv_obj_t *ray = make_box(actions.sun,
-            ray_x[i] - 1, ray_y[i] - 1, 3, 3,
-            LV_RADIUS_CIRCLE, 0xF5A623, LV_OPA_COVER);
+            center - 1, center - 14, 2, 5, 1,
+            ink_color(), LV_OPA_COVER);
 
         lv_obj_remove_flag(ray, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_transform_pivot_x(ray, 1, 0);
+        lv_obj_set_style_transform_pivot_y(ray, 14, 0);
+        lv_obj_set_style_transform_rotation(ray, i * 450, 0);
     }
-    disc = make_box(actions.sun, 13, 13, 16, 16,
-        LV_RADIUS_CIRCLE, 0xFFC93C, LV_OPA_COVER);
-    lv_obj_remove_flag(disc, LV_OBJ_FLAG_CLICKABLE);
+    ring = make_box(actions.sun, center - 7, center - 7,
+        14, 14, LV_RADIUS_CIRCLE, 0x000000, LV_OPA_TRANSP);
+    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_border_width(ring, 2, 0);
+    lv_obj_set_style_border_color(
+        ring, lv_color_hex(ink_color()), 0);
+    lv_obj_set_style_border_opa(ring, LV_OPA_COVER, 0);
 
-    /* Moon: pale crescent cut by a navy disc. */
+    /* Moon: crescent outline from two ink arcs whose
+     * tips meet on the right; the inside stays clear
+     * glass instead of an opaque cut-out disc. */
     actions.moon = make_box(circle, 0, 0,
         HOME_ACTION_ICON_CIRCLE_SIZE,
         HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
         LV_OPA_TRANSP);
     lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_CLICKABLE);
-    disc = make_box(actions.moon, 10, 8, 24, 24,
-        LV_RADIUS_CIRCLE, 0xF2E8C9, LV_OPA_COVER);
-    lv_obj_remove_flag(disc, LV_OBJ_FLAG_CLICKABLE);
-    cut = make_box(actions.moon, 19, 5, 22, 22,
-        LV_RADIUS_CIRCLE, 0x2E2E36, LV_OPA_COVER);
-    lv_obj_remove_flag(cut, LV_OBJ_FLAG_CLICKABLE);
+    make_glyph_arc(actions.moon, center - 12, center - 12,
+        24, 60, 300);
+    make_glyph_arc(actions.moon, center - 4, center - 10,
+        20, 90, 270);
 }
 
 static void show_action_list(void)
@@ -297,7 +335,9 @@ static void show_action_list(void)
     const int width = 236;
     const int height = 124;
     const int inset = 12;
-    const int gap = 7;
+    /* 12 + 4*47 + 3*8 + 12 = 236: four equal cells with
+     * equal side insets and no leftover pixels. */
+    const int gap = 8;
     const int cells_y = 35;
     const int cell_height = 58;
     const int cells_width = width - 2 * inset;
