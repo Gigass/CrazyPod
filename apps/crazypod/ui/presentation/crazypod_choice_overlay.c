@@ -363,6 +363,14 @@ static void refresh(void)
              * the color picker shows blank circles. */
             lv_obj_set_style_bg_opa(
                 view.swatches[row], LV_OPA_COVER, 0);
+            /* A white swatch on the white panel needs an
+             * outline to exist at all. */
+            lv_obj_set_style_border_width(
+                view.swatches[row], 1, 0);
+            lv_obj_set_style_border_color(
+                view.swatches[row], lv_color_hex(0x9A9AA4), 0);
+            lv_obj_set_style_border_opa(
+                view.swatches[row], LV_OPA_COVER, 0);
             lv_obj_set_x(view.labels[row], 38);
             lv_obj_set_width(view.labels[row], 232);
         }

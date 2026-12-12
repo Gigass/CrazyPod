@@ -46,6 +46,32 @@ static lv_obj_t *make_label(
         parent, text, font, color, opacity);
 }
 
+/* Same rule as the incremental refresh: dark selected
+ * rows on a light user highlight need dark ink. */
+static uint32_t row_text_ink(
+    const struct crazypod_menu_screen_context *context,
+    bool selected)
+{
+    uint32_t colors[2] = {
+        context->primary_color, context->secondary_color
+    };
+    unsigned luminance = 0;
+    int i;
+
+    if(context->light_theme || !selected)
+        return context->text_color;
+    for(i = 0; i < (context->gradient_highlight ? 2 : 1); ++i) {
+        unsigned red = (colors[i] >> 16) & 0xff;
+        unsigned green = (colors[i] >> 8) & 0xff;
+        unsigned blue = colors[i] & 0xff;
+
+        luminance += (54 * red + 183 * green + 19 * blue) >> 8;
+    }
+    if(context->gradient_highlight)
+        luminance /= 2;
+    return luminance >= 118 ? 0x141418 : context->text_color;
+}
+
 void crazypod_menu_screen_render(
     const struct route_state *state,
     const struct crazypod_menu_screen_context *context)
@@ -254,7 +280,9 @@ void crazypod_menu_screen_render(
                 lv_obj_align(circle, LV_ALIGN_LEFT_MID, 6, 0);
                 lv_image_set_src(icon, icon_asset);
                 lv_obj_set_style_image_recolor(
-                    icon, lv_color_hex(context->text_color), 0);
+                    icon,
+                    lv_color_hex(row_text_ink(context, selected)),
+                    0);
                 lv_obj_set_style_image_recolor_opa(
                     icon, LV_OPA_COVER, 0);
                 lv_obj_set_style_opa(
@@ -272,7 +300,8 @@ void crazypod_menu_screen_render(
                            context->row_font != NULL
                                ? context->row_font
                                : context->metadata_font,
-                           context->text_color, selected ? 255 : 195);
+                           row_text_ink(context, selected),
+                           selected ? 255 : 195);
         lv_obj_set_width(label, text_width);
         if(wide) {
             const char *detail = context->item_detail != NULL
@@ -297,7 +326,8 @@ void crazypod_menu_screen_render(
                 context->detail_font != NULL
                     ? context->detail_font
                     : context->row_font,
-                context->text_color, selected ? 190 : 155);
+                row_text_ink(context, selected),
+                selected ? 190 : 155);
 
             lv_obj_set_width(sub, text_width);
             lv_obj_set_pos(sub, text_x, 20);
@@ -310,7 +340,8 @@ void crazypod_menu_screen_render(
                             light ? "" :
                             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET,
                             &lv_font_montserrat_8,
-                            context->text_color, selected ? 205 : 140);
+                            row_text_ink(context, selected),
+                            selected ? 205 : 140);
         crazypod_ui_widget_align_row_label(
             marker, wide ? row_width - 16 : 128,
             CRAZYPOD_UI_ROW_LABEL_MARKER);

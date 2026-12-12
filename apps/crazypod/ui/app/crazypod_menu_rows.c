@@ -70,8 +70,7 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
             visible ? crazypod_route_query_item_detail(
                 state, index) : "",
             selected, light,
-            selected ? 255 :
-                state->route == MUSIC_ROUTE_SEARCH ? 150 : 195,
+            selected ? 255 : 195,
             light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
             light ? COLOR_LIGHT_SELECTED :
                 highlight_color(

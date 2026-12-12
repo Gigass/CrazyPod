@@ -47,9 +47,9 @@ static lv_obj_t *make_label(
 /* The query highlight uses the user's appearance colors, which
  * can be white/cyan/amber: white text on those is unreadable,
  * so pick dark ink when the highlight gradient is light.
- * Static per render; no per-frame work. (The selected letter
- * row has the same issue, but its label color is owned by the
- * shared menu-list refresh, which does not set text color.) */
+ * Static per render; no per-frame work. The selected row
+ * uses the same ink, and the shared menu-list refresh
+ * reapplies it when the selection moves. */
 static uint32_t highlight_ink(
     const struct crazypod_search_screen_context *context)
 {
@@ -161,7 +161,8 @@ void crazypod_search_screen_render(
         title = context->item_title(state, index);
         label = make_label(row_box, title != NULL ? title : "",
                            context->metadata_font,
-                           COLOR_WHITE,
+                           selected ? highlight_ink(context)
+                                    : COLOR_WHITE,
                            selected ? 255 : 195);
         lv_obj_set_width(label, 104);
         crazypod_ui_widget_align_row_label(
@@ -171,7 +172,9 @@ void crazypod_search_screen_render(
         marker = make_label(row_box,
                             selected ? LV_SYMBOL_PLAY : "",
                             &lv_font_montserrat_8,
-                            COLOR_WHITE, selected ? 230 : 75);
+                            selected ? highlight_ink(context)
+                                     : COLOR_WHITE,
+                            selected ? 230 : 75);
         crazypod_ui_widget_align_row_label(
             marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);
         crazypod_menu_list_bind_row(row, row_box, label, marker);

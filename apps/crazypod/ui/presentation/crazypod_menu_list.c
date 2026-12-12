@@ -165,6 +165,34 @@ static void row_state_store(
              marker_text);
 }
 
+/* Selected dark rows sit on the user's highlight colors,
+ * which can be white/cyan/amber: white text there is
+ * unreadable, so pick dark ink on a light highlight.
+ * Runs once per changed row, never per frame. */
+static uint32_t row_text_ink(
+    bool selected, bool light, bool gradient,
+    uint32_t primary_color, uint32_t secondary_color)
+{
+    uint32_t colors[2] = { primary_color, secondary_color };
+    unsigned luminance = 0;
+    int i;
+
+    if(light)
+        return 0x141418;
+    if(!selected)
+        return 0xFFFFFF;
+    for(i = 0; i < (gradient ? 2 : 1); ++i) {
+        unsigned red = (colors[i] >> 16) & 0xff;
+        unsigned green = (colors[i] >> 8) & 0xff;
+        unsigned blue = colors[i] & 0xff;
+
+        luminance += (54 * red + 183 * green + 19 * blue) >> 8;
+    }
+    if(gradient)
+        luminance /= 2;
+    return luminance >= 118 ? 0x141418 : 0xFFFFFF;
+}
+
 void crazypod_menu_list_refresh_row(
     int row, bool visible, const char *title, const char *detail,
     bool selected, bool light,
@@ -217,6 +245,24 @@ void crazypod_menu_list_refresh_row(
     }
 
     lv_obj_remove_flag(box, LV_OBJ_FLAG_HIDDEN);
+    {
+        uint32_t ink = row_text_ink(
+            selected, light, gradient,
+            primary_color, secondary_color);
+
+        if(view.labels[row] != NULL)
+            lv_obj_set_style_text_color(
+                view.labels[row], lv_color_hex(ink), 0);
+        if(view.details[row] != NULL)
+            lv_obj_set_style_text_color(
+                view.details[row], lv_color_hex(ink), 0);
+        if(view.markers[row] != NULL)
+            lv_obj_set_style_text_color(
+                view.markers[row], lv_color_hex(ink), 0);
+        if(view.icons[row] != NULL)
+            lv_obj_set_style_image_recolor(
+                view.icons[row], lv_color_hex(ink), 0);
+    }
     if(view.labels[row] != NULL) {
         crazypod_marquee_set_text(
             view.labels[row], title, selected);
