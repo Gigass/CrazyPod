@@ -27,13 +27,14 @@
 #define COLOR_ACCENT 0xDBD1BD
 #define COLOR_INK 0x141418
 #define COLOR_LIGHT_ACCENT 0xFA233B
-#define HOME_ACTION_COUNT 3
+#define HOME_ACTION_COUNT 4
 #define HOME_ACTION_ICON_CIRCLE_SIZE 42
 
 enum home_action {
     HOME_ACTION_QUEUE = 0,
     HOME_ACTION_BRIGHTNESS,
     HOME_ACTION_VOLUME,
+    HOME_ACTION_NOTES_APPEARANCE,
 };
 
 struct home_actions_state {
@@ -43,6 +44,7 @@ struct home_actions_state {
     lv_obj_t *cells[HOME_ACTION_COUNT];
     lv_obj_t *icons[HOME_ACTION_COUNT];
     lv_obj_t *detail;
+    lv_obj_t *caption;
     lv_obj_t *level_arc;
     lv_obj_t *level_value;
     enum home_action selected;
@@ -62,6 +64,11 @@ static const char *action_title(enum home_action action)
         return CP_TR("Brightness");
     case HOME_ACTION_VOLUME:
         return CP_TR("VOLUME");
+    case HOME_ACTION_NOTES_APPEARANCE:
+        return actions.callbacks.notes_dark != NULL &&
+                actions.callbacks.notes_dark()
+            ? CP_TR("Notes Appearance: Dark")
+            : CP_TR("Notes Appearance: Light");
     }
     return "";
 }
@@ -75,6 +82,8 @@ static enum crazypod_menu_icon action_icon(enum home_action action)
         return CRAZYPOD_MENU_ICON_BRIGHTNESS;
     case HOME_ACTION_VOLUME:
         return CRAZYPOD_MENU_ICON_SPEAKER;
+    case HOME_ACTION_NOTES_APPEARANCE:
+        return CRAZYPOD_MENU_ICON_NOTE;
     }
     return CRAZYPOD_MENU_ICON_NONE;
 }
@@ -112,6 +121,7 @@ static void clear_objects(void)
     memset(actions.cells, 0, sizeof(actions.cells));
     memset(actions.icons, 0, sizeof(actions.icons));
     actions.detail = NULL;
+    actions.caption = NULL;
     actions.level_arc = NULL;
     actions.level_value = NULL;
 }
@@ -186,12 +196,16 @@ static void refresh_action_selection(void)
         lv_obj_set_style_opa(
             actions.icons[index], selected ? LV_OPA_COVER : 200, 0);
     }
+    if(actions.caption != NULL &&
+       lv_obj_is_valid(actions.caption))
+        CP_LV_LABEL_SET_TEXT(
+            actions.caption, action_title(actions.selected));
 }
 
 static void show_action_list(void)
 {
     const int width = 236;
-    const int height = 108;
+    const int height = 124;
     const int inset = 12;
     const int gap = 7;
     const int cells_y = 35;
@@ -216,6 +230,10 @@ static void show_action_list(void)
         const enum home_action action = (enum home_action)index;
         const lv_image_dsc_t *asset =
             crazypod_home_action_icon_asset(action_icon(action));
+        bool scaled_icon = asset == NULL;
+
+        if(scaled_icon)
+            asset = crazypod_menu_icon_asset(action_icon(action));
         lv_obj_t *circle;
         int x = inset + index * (cell_width + gap);
 
@@ -231,12 +249,23 @@ static void show_action_list(void)
         lv_obj_center(circle);
         actions.icons[index] = lv_image_create(circle);
         lv_image_set_src(actions.icons[index], asset);
+        if(scaled_icon)
+            lv_image_set_scale(actions.icons[index], 512);
         lv_obj_set_style_image_recolor(
             actions.icons[index], lv_color_hex(ink_color()), 0);
         lv_obj_set_style_image_recolor_opa(
             actions.icons[index], LV_OPA_COVER, 0);
         lv_obj_center(actions.icons[index]);
     }
+    actions.caption = make_label(
+        actions.panel, action_title(actions.selected),
+        &lv_font_montserrat_10, ink_color(), 220);
+    lv_obj_set_pos(actions.caption, inset, cells_y + cell_height + 7);
+    lv_obj_set_width(actions.caption, width - 2 * inset);
+    lv_obj_set_style_text_align(
+        actions.caption, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(
+        actions.caption, LV_LABEL_LONG_MODE_DOTS);
     refresh_action_selection();
 }
 
@@ -393,6 +422,13 @@ static void activate(void)
 {
     if(actions.adjusting) {
         show_action_list();
+        return;
+    }
+    if(actions.selected == HOME_ACTION_NOTES_APPEARANCE) {
+        if(actions.callbacks.toggle_notes_appearance != NULL)
+            actions.callbacks.toggle_notes_appearance();
+        /* Stay open so the caption shows the new state. */
+        refresh_action_selection();
         return;
     }
     if(actions.selected == HOME_ACTION_QUEUE) {

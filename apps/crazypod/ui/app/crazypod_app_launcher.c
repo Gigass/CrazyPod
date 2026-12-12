@@ -147,8 +147,13 @@ void crazypod_app_launcher_open(enum crazypod_app_id id)
         open_route(EXTRAS_ROUTE_MENU);
         break;
     case CRAZYPOD_APP_NOTES:
-        crazypod_notes_feature_refresh_draft();
-        open_route(NOTES_ROUTE_MENU);
+        crazypod_shell_open_product();
+        host.boost(true);
+        /* Scan (and one-time legacy migration) only on
+         * entry; the list then uses the cached catalog. */
+        crazypod_notes_feature_enter();
+        crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
+        host.render(true);
         break;
     case CRAZYPOD_APP_BOOKS:
         crazypod_app_launcher_open_books();

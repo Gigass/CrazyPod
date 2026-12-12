@@ -83,10 +83,19 @@ static uint32_t secondary_color(void)
         crazypod_appearance_get()->secondary_color);
 }
 
-/* 音乐（Apple Music）保持深色，其余 App 走浅色 */
+/* 音乐（Apple Music）保持深色，其余 App 走浅色；
+ * 备忘录可从首页菜单切换为深色（状态已缓存，
+ * 这里不读盘）。 */
 static bool light_app_route(const struct route_state *state)
 {
-    return (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING;
+    return (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING &&
+        !crazypod_notes_feature_route_dark(state->route);
+}
+
+static bool notes_route(const struct route_state *state)
+{
+    return state->route >= NOTES_ROUTE_MENU &&
+        state->route <= NOTES_ROUTE_READER;
 }
 
 static void render_theme_font_error(void)
@@ -182,37 +191,42 @@ static void render_menu(const struct route_state *state)
 {
     int item_count = host.item_count(state);
     bool light = light_app_route(state);
-    bool wide = light;   /* 音乐保留左右分栏 + 封面预览 */
+    bool notes_dark =
+        crazypod_notes_feature_route_dark(state->route);
+    /* 音乐保留左右分栏 + 封面预览；备忘录深浅都全宽 */
+    bool wide = light || notes_route(state);
     const struct crazypod_menu_screen_context context = {
         .parent = crazypod_shell_product_content(),
         .item_count = item_count,
         .primary_color =
             light ? COLOR_LIGHT_SELECTED
+            : notes_dark ? 0x2C2C34
             : ((int)state->route <= (int)MUSIC_ROUTE_NOW_PLAYING
                 ? 0x26262C : primary_color()),
         .secondary_color =
-            light ? COLOR_LIGHT_SELECTED : secondary_color(),
+            light ? COLOR_LIGHT_SELECTED
+            : notes_dark ? 0x2C2C34 : secondary_color(),
         .panel_color = light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
         .text_color = light ? COLOR_LIGHT_TEXT : COLOR_WHITE,
         .gradient_highlight = false,
         .light_theme = light,
         .wide_layout = wide,
         .metadata_font = host.metadata_font,
-        .header_font = light
+        .header_font = wide
             ? crazypod_runtime_font_at_size_weight(18, 700)
             : NULL,
-        .row_font = light
+        .row_font = wide
             ? crazypod_runtime_font_at_size_weight(15, 400)
             : NULL,
         .item_title = host.item_title,
         .item_detail = host.item_detail,
-        .detail_font = light
+        .detail_font = wide
             ? crazypod_runtime_font_at_size_weight(10, 400)
             : NULL,
         .item_is_current = host.item_is_current,
     };
 
-    if(!light)
+    if(!light && !wide)
         create_panel_backgrounds();
     if(item_count <= 0 && !wide)
         crazypod_menu_preview_render(state, false);
@@ -357,6 +371,8 @@ void crazypod_route_renderer_render(
     bool hide_status = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_HIDE_STATUS);
     int theme = crazypod_books_theme();
+    bool notes_dark =
+        crazypod_notes_feature_route_dark(state->route);
     bool lightly = light_app_route(state) &&
         !book_reader && !solid_black;
     bool light = lightly && !fullscreen;
@@ -365,12 +381,14 @@ void crazypod_route_renderer_render(
     uint32_t background = book_reader
         ? crazypod_books_feature_page_colors()[theme]
         : solid_black ? 0x000000
+        : notes_dark ? 0x101014
         : lightly ? COLOR_LIGHT_PANEL
         : fullscreen
             ? crazypod_organizer_feature_background(state->route)
             : crazypod_appearance_menu_color();
     uint32_t foreground = book_reader
         ? crazypod_books_feature_ink_colors()[theme]
+        : notes_dark ? 0xF2F2F5
         : lightly ? COLOR_LIGHT_TEXT
         : fullscreen &&
           crazypod_route_registry_has_flag(
@@ -417,7 +435,8 @@ void crazypod_route_renderer_render(
     /* The content background above already fills the
      * screen; a second opaque full-screen box would
      * only add a 76.8K-pixel overdraw layer. */
-    menu_wallpaper = solid_black || book_reader || fullscreen || lightly
+    menu_wallpaper = solid_black || book_reader || fullscreen ||
+            lightly || notes_dark
         ? NULL : crazypod_custom_menu_wallpaper();
     if(menu_wallpaper != NULL) {
         lv_obj_t *image =

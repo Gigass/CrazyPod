@@ -1,6 +1,7 @@
 #ifndef CRAZYPOD_NOTES_FEATURE_H
 #define CRAZYPOD_NOTES_FEATURE_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "lvgl.h"
@@ -11,28 +12,8 @@
 
 struct crazypod_notes_activation_host {
     void (*render)(bool transition);
-    void (*operation_failed)(void);
     void (*push)(enum crazypod_route route, int group);
-    void (*pop)(void);
-    void (*pop_composer)(void);
-    void (*open_composer)(uint32_t id, bool resume_draft);
     void (*open_reader)(uint32_t id);
-    void (*reset_open_reader)(uint32_t id);
-    void (*commit_editor)(void);
-};
-
-enum crazypod_notes_confirmation_navigation {
-    CRAZYPOD_NOTES_CONFIRMATION_NONE = 0,
-    CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU,
-    CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU_SHOW_DELETED,
-    CRAZYPOD_NOTES_CONFIRMATION_TRUNCATE,
-};
-
-struct crazypod_notes_confirmation_result {
-    bool handled;
-    bool succeeded;
-    enum crazypod_notes_confirmation_navigation navigation;
-    int depth;
 };
 
 int crazypod_notes_feature_item_count(
@@ -56,20 +37,13 @@ bool crazypod_notes_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,
     const struct crazypod_feature_input_context *context);
-void crazypod_notes_feature_render_preview(
-    lv_obj_t *parent, const struct route_state *state,
-    const lv_font_t *metadata_font);
-void crazypod_notes_feature_refresh_draft(void);
-void crazypod_notes_feature_toggle_editor_field(void);
-void crazypod_notes_feature_begin_editor(
-    uint32_t id, bool resume_draft);
+/* Scan /Notes (and migrate legacy notes) on entry. */
+void crazypod_notes_feature_enter(void);
 void crazypod_notes_feature_load_reader(uint32_t id);
-bool crazypod_notes_feature_editor_dirty(void);
-void crazypod_notes_feature_service_editor(void);
-uint32_t crazypod_notes_feature_commit_editor(void);
-bool crazypod_notes_feature_draft_available(void);
-struct crazypod_notes_confirmation_result
-crazypod_notes_feature_confirm(
-    const struct route_state *state, int route_depth);
+/* Notes-only appearance, toggled from the home menu. */
+bool crazypod_notes_feature_dark(void);
+bool crazypod_notes_feature_route_dark(
+    enum crazypod_route route);
+void crazypod_notes_feature_toggle_dark(void);
 
 #endif

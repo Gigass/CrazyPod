@@ -11,12 +11,11 @@ struct crazypod_notes_input_actions {
     void (*activate)(void);
     void (*render)(void);
     void (*leave)(void);
-    void (*show_exit_actions)(void);
     void (*show_search_results)(void);
 };
 
 bool crazypod_notes_input_handle(
-    enum crazypod_route route, bool editor_dirty,
+    enum crazypod_route route,
     const struct crazypod_input_event *event,
     const struct crazypod_notes_input_actions *actions);
 

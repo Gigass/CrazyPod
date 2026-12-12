@@ -14,7 +14,6 @@
 #include "../features/customize/crazypod_customize_feature.h"
 #include "../features/miniapps/crazypod_miniapps_feature.h"
 #include "../features/music/crazypod_music_feature.h"
-#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
 #include "../features/photos/crazypod_photos_feature.h"
 #include "../features/settings/crazypod_settings_feature.h"
@@ -195,7 +194,7 @@ void crazypod_menu_preview_render(
         crazypod_preview_motion_set_profile(
             CRAZYPOD_PREVIEW_PROFILE_PHOTOS);
     else if(state->route >= NOTES_ROUTE_MENU &&
-            state->route <= NOTES_ROUTE_EMPTY_TRASH_CONFIRM)
+            state->route <= NOTES_ROUTE_READER)
         crazypod_preview_motion_set_profile(
             CRAZYPOD_PREVIEW_PROFILE_NOTES);
     else if(state->route >= BOOKS_ROUTE_MENU &&
@@ -237,12 +236,6 @@ void crazypod_menu_preview_render(
         render_photos(state, true);
     else if(state->route == EXTRAS_ROUTE_MENU) {
         crazypod_extras_preview_render(
-            preview_parent(), state,
-            preview.host.metadata_font);
-    }
-    else if(state->route >= NOTES_ROUTE_MENU &&
-            state->route <= NOTES_ROUTE_EMPTY_TRASH_CONFIRM) {
-        crazypod_notes_feature_render_preview(
             preview_parent(), state,
             preview.host.metadata_font);
     }

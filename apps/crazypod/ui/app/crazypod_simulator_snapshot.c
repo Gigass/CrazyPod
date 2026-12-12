@@ -29,7 +29,6 @@
 #include "../features/books/crazypod_books_feature.h"
 #include "../features/music/crazypod_music_feature.h"
 #include "../features/miniapps/crazypod_miniapps_feature.h"
-#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
 #include "../navigation/crazypod_render_scheduler.h"
@@ -168,16 +167,6 @@ static void select_bounded(
         requested = count > 0 ? count - 1 : 0;
     current_route()->selected = requested;
     host->render(false);
-}
-
-static int notes_home_note_start(void)
-{
-    return crazypod_notes_feature_draft_available() ? 2 : 1;
-}
-
-static int notes_home_deleted_index(void)
-{
-    return notes_home_note_start() + crazypod_notes_count(false) + 1;
 }
 
 static bool books_has_continue(void)
@@ -1149,28 +1138,19 @@ bool crazypod_simulator_snapshot_prepare(
         host->open_app(CRAZYPOD_APP_BOOKS);
         select_bounded(host, preview_index);
     }
-    else if(strcmp(screen, "notes-new") == 0) {
+    else if(strcmp(screen, "notes-item") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
         select_bounded(host, 0);
     }
-    else if(strcmp(screen, "notes-draft") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(
-            host, crazypod_notes_feature_draft_available() ? 1 : 0);
-    }
-    else if(strcmp(screen, "notes-item") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(
-            host, crazypod_notes_count(false) > 0
-                ? notes_home_note_start() : 0);
-    }
     else if(strcmp(screen, "notes-search") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(host, notes_home_deleted_index() - 1);
+        select_bounded(host, crazypod_notes_count());
     }
-    else if(strcmp(screen, "notes-deleted") == 0) {
+    else if(strcmp(screen, "note-reader") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(host, notes_home_deleted_index());
+        select_bounded(host, 0);
+        if(crazypod_notes_count() > 0)
+            host->activate_selected();
     }
     else if(strcmp(screen, "more") == 0)
         host->open_app(CRAZYPOD_APP_EXTRAS);
@@ -1294,21 +1274,6 @@ bool crazypod_simulator_snapshot_prepare(
         return open_now_playing_default_lyrics(host);
     else if(strcmp(screen, "now-playing-default") == 0)
         return open_now_playing_theme_snapshot(host, NULL);
-    else if(strcmp(screen, "note-compose") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
-    }
-    else if(strcmp(screen, "note-exit-actions") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
-        host->push_route(NOTES_ROUTE_EXIT_ACTIONS, -1);
-    }
-    else if(strcmp(screen, "note-exit-failure") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
-        host->push_route(NOTES_ROUTE_EXIT_ACTIONS, -1);
-        host->activate_selected();
-    }
     else if(strcmp(screen, "settings-menu") == 0)
         host->open_root_route(SETTINGS_ROUTE_MENU);
     else if(sscanf(screen, "settings-menu-move-%d",

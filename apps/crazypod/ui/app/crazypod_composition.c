@@ -10,6 +10,7 @@
 #include "../features/customize/crazypod_customize_feature.h"
 #include "../features/miniapps/crazypod_miniapps_feature.h"
 #include "../features/music/crazypod_music_feature.h"
+#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
 #include "../features/photos/crazypod_photos_feature.h"
 #include "../shell/crazypod_notification.h"
@@ -318,6 +319,9 @@ void crazypod_composition_configure(
     const struct crazypod_home_actions_callbacks home_actions = {
         .open_queue = crazypod_now_playing_overlay_show_queue,
         .toggle_playback = crazypod_playback_toggle,
+        .notes_dark = crazypod_notes_feature_dark,
+        .toggle_notes_appearance =
+            crazypod_notes_feature_toggle_dark,
     };
 
     crazypod_preview_motion_configure(&preview);
