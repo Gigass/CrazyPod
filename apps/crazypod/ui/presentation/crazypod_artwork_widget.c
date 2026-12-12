@@ -37,15 +37,24 @@ lv_obj_t *crazypod_artwork_widget_create(
     int x, int y, int display_size,
     const lv_image_dsc_t *descriptor, bool scale_descriptor)
 {
+    /* Placeholder artwork (no descriptor) follows the
+     * global mode: a dark gradient card in dark mode, a
+     * pale grey card in light mode.  Real covers are
+     * untouched. */
+    bool light_placeholder =
+        (descriptor == NULL || track == NULL) &&
+        crazypod_ui_widget_light_mode();
     lv_obj_t *card = crazypod_ui_widget_box(
         parent, x, y, display_size, display_size,
         display_size > 80 ? 0 : 7,
-        artwork_color(track != NULL ? track->album : "", 0),
+        light_placeholder ? 0xE8E8ED
+            : artwork_color(track != NULL ? track->album : "", 0),
         LV_OPA_COVER);
 
     lv_obj_set_style_bg_grad_color(
-        card, lv_color_hex(artwork_color(
-            track != NULL ? track->artist : "", 1)), 0);
+        card, lv_color_hex(light_placeholder ? 0xD8D8E0
+            : artwork_color(
+                track != NULL ? track->artist : "", 1)), 0);
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_shadow_width(card, display_size > 80 ? 12 : 5, 0);
     lv_obj_set_style_shadow_offset_y(card, display_size > 80 ? 6 : 2, 0);
@@ -53,7 +62,7 @@ lv_obj_t *crazypod_artwork_widget_create(
     lv_obj_set_style_shadow_opa(card, display_size > 80 ? 100 : 55, 0);
     lv_obj_set_style_clip_corner(card, true, 0);
 
-    if(descriptor != NULL) {
+    if(descriptor != NULL && !light_placeholder) {
         lv_obj_t *image = lv_image_create(card);
 
         lv_image_set_src(image, descriptor);
@@ -69,7 +78,7 @@ lv_obj_t *crazypod_artwork_widget_create(
             display_size > 80
                 ? &lv_font_montserrat_24
                 : &lv_font_montserrat_16,
-            0xFFFFFF, 210);
+            light_placeholder ? 0x8E8E99 : 0xFFFFFF, 210);
 
         lv_obj_center(symbol);
     }

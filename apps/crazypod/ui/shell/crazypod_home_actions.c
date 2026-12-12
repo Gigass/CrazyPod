@@ -193,17 +193,14 @@ static void refresh_appearance_button(void)
     if(actions.circles[index] == NULL ||
        !lv_obj_is_valid(actions.circles[index]))
         return;
+    /* Same translucent glass disc as the other cells;
+     * only the sun/moon glyph changes with the mode. */
+    (void)selected;
     lv_obj_set_style_bg_color(
         actions.circles[index],
-        lv_color_hex(dark ? 0x1B2340 : 0xFFF3C4), 0);
-    lv_obj_set_style_bg_opa(
-        actions.circles[index], LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(actions.circles[index], 1, 0);
-    lv_obj_set_style_border_color(
-        actions.circles[index],
-        lv_color_hex(dark ? 0x8E9BB8 : 0xE8A33D), 0);
-    lv_obj_set_style_border_opa(
-        actions.circles[index], selected ? LV_OPA_COVER : 160, 0);
+        lv_color_hex(ink_color()), 0);
+    lv_obj_set_style_bg_opa(actions.circles[index], 20, 0);
+    lv_obj_set_style_border_width(actions.circles[index], 0, 0);
     if(actions.sun != NULL && lv_obj_is_valid(actions.sun)) {
         if(dark)
             lv_obj_add_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
@@ -291,7 +288,7 @@ static void make_appearance_glyphs(lv_obj_t *circle)
         LV_RADIUS_CIRCLE, 0xF2E8C9, LV_OPA_COVER);
     lv_obj_remove_flag(disc, LV_OBJ_FLAG_CLICKABLE);
     cut = make_box(actions.moon, 19, 5, 22, 22,
-        LV_RADIUS_CIRCLE, 0x1B2340, LV_OPA_COVER);
+        LV_RADIUS_CIRCLE, 0x2E2E36, LV_OPA_COVER);
     lv_obj_remove_flag(cut, LV_OBJ_FLAG_CLICKABLE);
 }
 
