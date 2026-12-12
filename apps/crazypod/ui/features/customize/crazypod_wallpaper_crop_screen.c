@@ -189,6 +189,16 @@ void crazypod_wallpaper_crop_screen_render(
                 viewport, frame_x + frame_width, frame_y,
                 LCD_WIDTH - frame_x - frame_width,
                 frame_height, 0, 0x000000, 150);
+        /* Dark outline under the white ring: a white frame
+         * alone disappears on bright pictures. */
+        ring = crazypod_ui_widget_box(
+            viewport, frame_x - 2, frame_y - 2,
+            frame_width + 4, frame_height + 4,
+            3, 0x000000, LV_OPA_TRANSP);
+        lv_obj_set_style_border_width(ring, 2, 0);
+        lv_obj_set_style_border_color(
+            ring, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(ring, 170, 0);
         ring = crazypod_ui_widget_box(
             viewport, frame_x, frame_y, frame_width, frame_height,
             2, white_color, LV_OPA_TRANSP);
@@ -206,7 +216,7 @@ void crazypod_wallpaper_crop_screen_render(
         (void)crazypod_wallpaper_crop_controller_note_load_progress(progress);
         label = crazypod_ui_widget_label(
             viewport, LV_SYMBOL_REFRESH, &lv_font_montserrat_24,
-            white_color, 115);
+            white_color, 190);
         lv_obj_center(label);
         show_progress = true;
         progress_error = progress < 0 ||
@@ -234,16 +244,23 @@ void crazypod_wallpaper_crop_screen_render(
         show_progress = true;
     }
     footer = make_footer(viewport);
+    /* The glass tint is translucent, so a bright picture
+     * behind it washes out the white instruction text;
+     * this static scrim keeps the footer readable for
+     * any wallpaper. */
+    crazypod_ui_widget_box(
+        footer, 0, 0, LCD_WIDTH, CROP_FOOTER_HEIGHT,
+        0, 0x000000, 150);
     label = crazypod_ui_widget_label(
         footer, instruction, &lv_font_montserrat_8,
-        white_color, 230);
+        white_color, 255);
     lv_obj_set_width(label, LCD_WIDTH - 16);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 8, show_progress ? 5 : 10);
     if(show_progress) {
         lv_obj_t *track = crazypod_ui_widget_box(
             footer, 60, 27, CROP_PROGRESS_WIDTH, 3,
-            LV_RADIUS_CIRCLE, white_color, 38);
+            LV_RADIUS_CIRCLE, white_color, 70);
 
         if(progress < 0)
             progress = 100;

@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #include <string.h>
 
 #include "../../../crazypod_appearance.h"
@@ -110,8 +111,15 @@ const char *crazypod_customize_feature_title(
     }
     case DIY_ROUTE_PRESET_EDIT:
         return CP_TR("EDIT");
-    case DIY_ROUTE_PRESET_RENAME:
-        return CP_TR("RENAME");
+    case DIY_ROUTE_PRESET_RENAME: {
+        /* The composed name used to live on the preview
+         * card, which light pages no longer render; show
+         * it in the header so typing stays visible. */
+        const char *value = crazypod_preset_editor_value();
+
+        return value != NULL && value[0] != '\0'
+            ? value : CP_TR("RENAME");
+    }
     case DIY_ROUTE_ICONS:
         return CP_TR("ICONS");
     case DIY_ROUTE_DETAILS:
@@ -225,6 +233,42 @@ bool crazypod_customize_feature_item_detail(
         *detail = preset != NULL && preset->builtin
             ? CP_TR("Built-in appearance")
             : CP_TR("User appearance");
+    }
+    else if(state->route == DIY_ROUTE_DETAILS &&
+            index >= 0 && index < CRAZYPOD_CUSTOMIZE_DETAIL_COUNT) {
+        /* Current value inline: without the preview card
+         * these rows otherwise hide what is set. */
+        enum crazypod_appearance_field field =
+            crazypod_customize_detail_fields[index];
+
+        *detail = crazypod_customize_choice_title(
+            field, crazypod_customize_field_value(field));
+    }
+    else if(state->route == DIY_ROUTE_LAYOUT &&
+            index >= 0 && index < CRAZYPOD_CUSTOMIZE_LAYOUT_COUNT) {
+        static char radius_text[16];
+
+        snprintf(radius_text, sizeof(radius_text), CP_FMT("%d px"),
+                 crazypod_customize_field_value(
+                     crazypod_customize_layout_fields[index]));
+        *detail = radius_text;
+    }
+    else if(state->route == DIY_ROUTE_BACKGROUNDS &&
+            index >= 0 &&
+            index < CRAZYPOD_CUSTOMIZE_BACKGROUND_COUNT) {
+        enum crazypod_appearance_field field =
+            crazypod_customize_background_field(index);
+        const char *path = crazypod_customize_background_wallpaper(
+            crazypod_appearance_get(), field);
+        const char *slash = path != NULL ? strrchr(path, '/') : NULL;
+        int color = crazypod_customize_field_value(field);
+
+        if(path != NULL && path[0] != '\0')
+            *detail = slash != NULL ? slash + 1 : path;
+        else
+            *detail = color == 0
+                ? CP_TR("Default")
+                : crazypod_appearance_color_name(color - 1);
     }
     return true;
 }
