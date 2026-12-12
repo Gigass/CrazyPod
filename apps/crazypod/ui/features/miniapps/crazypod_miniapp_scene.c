@@ -359,7 +359,20 @@ static void materialize_node(
     if(node->type == CP_UI_OBJECT_SCREEN)
         lv_obj_remove_flag(
             node->object, LV_OBJ_FLAG_SCROLLABLE);
-    if(node->type == CP_UI_OBJECT_BUTTON) {
+    /* Every focusable control needs a visible focus ring, not just
+     * buttons: the stock LVGL themes are disabled, so LV_STATE_FOCUSED
+     * alone draws nothing for sliders, switches, inputs and the rest. */
+    if(node->type == CP_UI_OBJECT_BUTTON ||
+       node->type == CP_UI_OBJECT_LIST ||
+       node->type == CP_UI_OBJECT_SLIDER ||
+       node->type == CP_UI_OBJECT_SWITCH ||
+       node->type == CP_UI_OBJECT_TEXT_INPUT ||
+       node->type == CP_UI_OBJECT_CHECKBOX ||
+       node->type == CP_UI_OBJECT_DROPDOWN ||
+       node->type == CP_UI_OBJECT_ROLLER ||
+       node->type == CP_UI_OBJECT_TABLE ||
+       node->type == CP_UI_OBJECT_IMAGE_BUTTON ||
+       node->type == CP_UI_OBJECT_TEXT) {
         lv_obj_set_style_outline_color(
             node->object, lv_color_hex(scene.accent),
             LV_PART_MAIN | LV_STATE_FOCUSED);

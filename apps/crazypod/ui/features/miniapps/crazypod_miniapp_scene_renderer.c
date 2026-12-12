@@ -2271,7 +2271,7 @@ static lv_obj_t *create_progress_bar(lv_obj_t *parent)
     /* CrazyPod disables the stock LVGL themes, so a bare bar otherwise has
        a transparent indicator even when its value is non-zero. */
     lv_obj_set_style_bg_color(
-        object, lv_color_hex(0x30343b), LV_PART_MAIN);
+        object, lv_color_hex(0x6e6e78), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(
@@ -2338,11 +2338,143 @@ lv_obj_t *crazypod_miniapp_scene_object_create(
     }
 }
 
+/* CrazyPod disables the stock LVGL themes, so bare controls have no
+ * colors at all: a switch or slider that the app does not fully style
+ * is invisible, and its on/off or value state cannot be read. Give
+ * every control readable defaults (mid greys and the progress-bar
+ * blue stay visible on both light and dark app backgrounds); app
+ * style properties are applied after this and still win for the
+ * parts they address. Static styles only, set once at creation. */
+static void prepare_control_defaults(
+    struct crazypod_miniapp_scene_node *node)
+{
+    lv_obj_t *object = node->object;
+
+    /* Disabled must look disabled; without a theme the state alone
+     * changes nothing on screen. */
+    lv_obj_set_style_opa(
+        object, 150, LV_PART_MAIN | LV_STATE_DISABLED);
+    switch(node->type) {
+    case CP_UI_OBJECT_SLIDER:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_KNOB);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_KNOB);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x6e6e78), LV_PART_KNOB);
+        lv_obj_set_style_border_width(object, 1, LV_PART_KNOB);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+        break;
+    case CP_UI_OBJECT_SWITCH:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER,
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_KNOB);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_KNOB);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+        break;
+    case CP_UI_OBJECT_CHECKBOX:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x6e6e78), LV_PART_INDICATOR);
+        lv_obj_set_style_border_width(object, 1, LV_PART_INDICATOR);
+        lv_obj_set_style_radius(object, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0xffffff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        break;
+    case CP_UI_OBJECT_ARC:
+        lv_obj_set_style_arc_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_arc_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        break;
+    case CP_UI_OBJECT_TEXT_INPUT:
+        /* Placeholder must read as a hint, not as entered text, on
+         * both light and dark fields; apps cannot style this part. */
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0x80808a),
+            LV_PART_TEXTAREA_PLACEHOLDER);
+        break;
+    case CP_UI_OBJECT_ROLLER:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_SELECTED);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_SELECTED);
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0xffffff), LV_PART_SELECTED);
+        break;
+    case CP_UI_OBJECT_DROPDOWN: {
+        /* The popup list is a separate object with no theme either:
+         * transparent with black text, unreadable over a dark app. */
+        lv_obj_t *list = lv_dropdown_get_list(object);
+
+        if(list != NULL) {
+            lv_obj_set_style_bg_color(
+                list, lv_color_hex(0xffffff), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_text_color(
+                list, lv_color_hex(0x141418), LV_PART_MAIN);
+            lv_obj_set_style_border_color(
+                list, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+            lv_obj_set_style_border_width(list, 1, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(
+                list, lv_color_hex(0xd6e6ff), LV_PART_SELECTED);
+            lv_obj_set_style_bg_opa(
+                list, LV_OPA_COVER, LV_PART_SELECTED);
+        }
+        break;
+    }
+    case CP_UI_OBJECT_TABLE:
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_ITEMS);
+        lv_obj_set_style_border_width(object, 1, LV_PART_ITEMS);
+        break;
+    default:
+        break;
+    }
+}
+
 void crazypod_miniapp_scene_object_prepare(
     struct crazypod_miniapp_scene_node *node)
 {
     if(node == NULL || node->object == NULL)
         return;
+    prepare_control_defaults(node);
     if(node->type == CP_UI_OBJECT_SOUND_WAVE) {
         lv_obj_set_style_bg_opa(node->object, LV_OPA_TRANSP, 0);
         lv_obj_remove_flag(node->object, LV_OBJ_FLAG_CLICKABLE);
