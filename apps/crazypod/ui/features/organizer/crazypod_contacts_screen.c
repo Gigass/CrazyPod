@@ -50,7 +50,7 @@ void crazypod_contacts_screen_render(lv_obj_t *content, int contact_index)
     lv_obj_set_style_shadow_opa(card, 95, 0);
 
     avatar = crazypod_ui_widget_box(card, 63, 14, 54, 54,
-                      LV_RADIUS_CIRCLE, 0x59B89E, LV_OPA_COVER);
+                      LV_RADIUS_CIRCLE, 0x35705E, LV_OPA_COVER);
     lv_obj_set_style_bg_grad_color(
         avatar, lv_color_hex(0x2E4857), 0);
     lv_obj_set_style_bg_grad_dir(avatar, LV_GRAD_DIR_VER, 0);
@@ -82,7 +82,7 @@ void crazypod_contacts_screen_render(lv_obj_t *content, int contact_index)
             ? contact->phone : CP_TR("No phone number"),
         &lv_font_montserrat_10, CRAZYPOD_CONTACT_WHITE,
         contact != NULL && contact->phone[0] != '\0'
-            ? 225 : 105);
+            ? 225 : 150);
     lv_obj_set_width(label, 118);
     lv_obj_set_height(label, 19);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -95,7 +95,7 @@ void crazypod_contacts_screen_render(lv_obj_t *content, int contact_index)
     lv_obj_set_style_border_opa(row, 22, 0);
     label = crazypod_ui_widget_label(row, LV_SYMBOL_ENVELOPE,
                        &lv_font_montserrat_10,
-                       CRAZYPOD_CONTACT_WHITE, 135);
+                       CRAZYPOD_CONTACT_WHITE, 175);
     lv_obj_set_pos(label, 10, 9);
     label = crazypod_ui_widget_label(
         row,
@@ -103,7 +103,7 @@ void crazypod_contacts_screen_render(lv_obj_t *content, int contact_index)
             ? contact->email : CP_TR("No email address"),
         &lv_font_montserrat_10, CRAZYPOD_CONTACT_WHITE,
         contact != NULL && contact->email[0] != '\0'
-            ? 190 : 90);
+            ? 190 : 145);
     lv_obj_set_width(label, 118);
     lv_obj_set_height(label, 19);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
