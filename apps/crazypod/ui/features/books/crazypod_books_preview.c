@@ -263,7 +263,7 @@ static void render_books_menu_stage(
         lv_obj_set_pos(label, 4, 14);
         label = make_label(stage, CP_TR("BOOKS"),
                            &lv_font_montserrat_8,
-                           COLOR_WHITE, 110);
+                           COLOR_WHITE, 215);
         lv_obj_set_width(label, 52);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);
@@ -279,7 +279,7 @@ static void render_books_menu_stage(
         lv_obj_set_pos(label, 56, 14);
         label = make_label(stage, CP_TR("FAVORITES"),
                            &lv_font_montserrat_8,
-                           COLOR_WHITE, 110);
+                           COLOR_WHITE, 215);
         lv_obj_set_width(label, 52);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);

@@ -3,6 +3,7 @@
 #include "../../../crazypod_l10n.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -11,9 +12,11 @@
 #include "crazypod_books_screen.h"
 
 #define CRAZYPOD_BOOKS_FONT (&lv_font_source_han_sans_sc_14_cjk)
-#define CRAZYPOD_BOOKS_WHITE 0xFFFFFF
 #define CRAZYPOD_BOOKS_INK 0x141418
-#define CRAZYPOD_BOOKS_PANEL 0x1B1B22
+/* Light panel on the white page: dark text stays at full
+ * contrast instead of white text on a dark card. */
+#define CRAZYPOD_BOOKS_PANEL 0xF2F2F5
+#define CRAZYPOD_BOOKS_PANEL_BORDER 0xD9D9DE
 
 void crazypod_books_screen_render_reader(
     lv_obj_t *content, int book_index, uint32_t page_offset,
@@ -73,24 +76,55 @@ void crazypod_books_screen_render_reader(
         theme == 3 ? 24 : 15);
     label = crazypod_ui_widget_label(toolbar, LV_SYMBOL_LEFT,
                        &lv_font_montserrat_16,
-                       ink_color, 155);
+                       ink_color, 230);
     lv_obj_set_pos(label, 47, 6);
     label = crazypod_ui_widget_label(
         toolbar,
         LV_SYMBOL_LIST,
-        &lv_font_montserrat_12,
-        ink_color, 155);
-    lv_obj_set_pos(label, 151, 7);
+        &lv_font_montserrat_16,
+        ink_color, 230);
+    lv_obj_set_pos(label, 151, 6);
     label = crazypod_ui_widget_label(toolbar, LV_SYMBOL_RIGHT,
                        &lv_font_montserrat_16,
-                       ink_color, 155);
+                       ink_color, 230);
     lv_obj_set_pos(label, 255, 6);
     snprintf(progress, sizeof(progress), "%u%%", percent);
+    /* The shared widget layer renders montserrat_8 text at
+     * 12 px, so y=23 overflowed the 34 px toolbar and the
+     * percent was clipped; 115 opacity was also only about
+     * 2.4:1 on the light page themes. */
     label = crazypod_ui_widget_label(toolbar, progress, &lv_font_montserrat_8,
-                       ink_color, 115);
+                       ink_color, 230);
     lv_obj_set_width(label, 42);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(label, 139, 23);
+    lv_obj_set_pos(label, 139, 19);
+}
+
+/* Copy at most capacity-1 bytes without splitting a UTF-8
+ * sequence (a byte-count precision such as %.60s can cut a
+ * CJK character in half and render as garbage), marking a
+ * truncated value with an ellipsis. */
+static void copy_truncated(char *dst, size_t capacity,
+                           const char *src)
+{
+    size_t length;
+    size_t cut;
+
+    if(capacity < 4)
+        return;
+    if(src == NULL)
+        src = "";
+    length = strlen(src);
+    if(length < capacity) {
+        memcpy(dst, src, length + 1);
+        return;
+    }
+    cut = capacity - 4; /* room for "..." and the NUL */
+    while(cut > 0 &&
+          ((unsigned char)src[cut] & 0xC0u) == 0x80u)
+        --cut;
+    memcpy(dst, src, cut);
+    memcpy(dst + cut, "...", 4);
 }
 
 void crazypod_books_screen_render_stats(lv_obj_t *content)
@@ -104,7 +138,11 @@ void crazypod_books_screen_render_stats(lv_obj_t *content)
                        CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
     panel = crazypod_ui_widget_box(content, 14, 74, 292, 126, 10,
-                     CRAZYPOD_BOOKS_PANEL, 220);
+                     CRAZYPOD_BOOKS_PANEL, LV_OPA_COVER);
+    lv_obj_set_style_border_width(panel, 1, 0);
+    lv_obj_set_style_border_color(
+        panel, lv_color_hex(CRAZYPOD_BOOKS_PANEL_BORDER), 0);
+    lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
     snprintf(text, sizeof(text),
              CP_FMT("%d books\n%d recently opened\n%d favorites\n\n"
                     "Progress is stored on this iPod."),
@@ -112,9 +150,10 @@ void crazypod_books_screen_render_stats(lv_obj_t *content)
              crazypod_books_recent_count(),
              crazypod_books_favorite_count());
     label = crazypod_ui_widget_label(panel, text, CRAZYPOD_BOOKS_FONT,
-                       CRAZYPOD_BOOKS_WHITE, 230);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 13);
     lv_obj_set_width(label, 264);
+    lv_obj_set_style_text_line_space(label, 4, 0);
 }
 
 void crazypod_books_screen_render_info(lv_obj_t *content,
@@ -124,6 +163,9 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
     lv_obj_t *label;
     lv_obj_t *panel;
     char text[256];
+    char title[61];
+    char author[61];
+    char path[81];
     const char *format;
 
     crazypod_book_probe(book_index);
@@ -136,21 +178,33 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
                        &lv_font_montserrat_16,
                        CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
-    panel = crazypod_ui_widget_box(content, 14, 74, 292, 132, 10,
-                     CRAZYPOD_BOOKS_PANEL, 220);
+    panel = crazypod_ui_widget_box(content, 14, 74, 292, 144, 10,
+                     CRAZYPOD_BOOKS_PANEL, LV_OPA_COVER);
+    lv_obj_set_style_border_width(panel, 1, 0);
+    lv_obj_set_style_border_color(
+        panel, lv_color_hex(CRAZYPOD_BOOKS_PANEL_BORDER), 0);
+    lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
+    copy_truncated(title, sizeof(title),
+                   book != NULL ? book->title
+                                : CP_FMT("Missing Book"));
+    copy_truncated(author, sizeof(author),
+                   book != NULL ? book->author : "");
+    copy_truncated(path, sizeof(path),
+                   book != NULL ? book->path : "");
     snprintf(text, sizeof(text),
              CP_FMT("%.60s\n%s%.60s%s\n%.8s · %lu KB\n\n%.80s"),
-             book != NULL ? book->title : CP_FMT("Missing Book"),
+             title,
              book != NULL && book->author[0] != '\0' ? CP_FMT("by ") : "",
-             book != NULL ? book->author : "",
+             author,
              book != NULL && book->author[0] != '\0' ? "" : CP_FMT("Unknown author"),
              format,
              (unsigned long)(book != NULL ? book->size / 1024u : 0),
-             book != NULL ? book->path : "");
+             path);
     label = crazypod_ui_widget_label(panel, text, CRAZYPOD_BOOKS_FONT,
-                       CRAZYPOD_BOOKS_WHITE, 225);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 12, 10);
     lv_obj_set_width(label, 268);
-    lv_obj_set_height(label, 112);
+    lv_obj_set_height(label, 124);
+    lv_obj_set_style_text_line_space(label, 3, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
 }

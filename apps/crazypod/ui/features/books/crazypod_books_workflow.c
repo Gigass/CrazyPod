@@ -91,35 +91,38 @@ static void render_loading(
         workflow_host.parent,
         book != NULL && book->title[0] != '\0'
             ? book->title : CP_TR("Reading local book data"),
-        workflow_host.metadata_font, ink_color, 180);
+        workflow_host.metadata_font, ink_color, 215);
     lv_obj_set_width(label, 260);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(label, 30, 88);
 
+    /* Track at 32 opacity was nearly invisible on the light
+     * themes, so the filled fraction had no visible whole. */
     track = crazypod_ui_widget_box(
         workflow_host.parent, 40, 126, 240, 7,
-        LV_RADIUS_CIRCLE, ink_color, 32);
+        LV_RADIUS_CIRCLE, ink_color, 72);
     progress_fill = crazypod_ui_widget_box(
         track, 0, 0, 2, 7,
-        LV_RADIUS_CIRCLE, ink_color, 220);
+        LV_RADIUS_CIRCLE, ink_color, LV_OPA_COVER);
     progress_label = crazypod_ui_widget_label(
         workflow_host.parent, CP_TR("Starting"),
-        &lv_font_montserrat_10, ink_color, 190);
+        &lv_font_montserrat_10, ink_color, 230);
     lv_obj_set_width(progress_label, 220);
     lv_label_set_long_mode(
         progress_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(progress_label, 40, 145);
     percent_label = crazypod_ui_widget_label(
         workflow_host.parent, "0%",
-        &lv_font_montserrat_10, ink_color, 190);
+        &lv_font_montserrat_10, ink_color, 230);
     lv_obj_set_width(percent_label, 42);
     lv_obj_set_style_text_align(
         percent_label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(percent_label, 238, 145);
+    /* Detail at 105 opacity was about 2.2:1 on light themes. */
     label = crazypod_ui_widget_label(
         workflow_host.parent, detail != NULL ? detail : "",
-        &lv_font_montserrat_8, ink_color, 105);
+        &lv_font_montserrat_8, ink_color, 205);
     lv_obj_set_width(label, 280);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 20, 181);
