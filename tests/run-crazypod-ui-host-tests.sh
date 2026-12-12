@@ -231,3 +231,10 @@ cc -std=c99 -Wall -Wextra -Werror \
     -o "$test_root/crazypod_time_sync_host_test"
 
 "$test_root/crazypod_time_sync_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/firmware/export" \
+    "$repo_root/tests/crazypod_battery_level_filter_host_test.c" \
+    -o "$test_root/crazypod_battery_level_filter_host_test"
+
+"$test_root/crazypod_battery_level_filter_host_test"

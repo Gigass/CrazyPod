@@ -33,6 +33,7 @@
 #include "audio.h"
 #include "usb.h"
 #include "powermgmt.h"
+#include "battery-level-filter.h"
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -155,6 +156,11 @@ static const char power_thread_name[] = "power";
 int _battery_level(void) { return -1; }
 #endif
 static int percent_now; /* Cached to avoid polling too often */
+/* Display filter: the raw voltage-table percentage jumps when the
+ * charger is plugged/unplugged (charge and discharge tables differ)
+ * and sags under load.  percent_now is the filtered value; safety
+ * checks keep using the raw voltage. */
+static struct battery_level_filter percent_filter = { -1, 0 };
 
 #if !(CONFIG_BATTERY_MEASURE & TIME_MEASURE)
 int _battery_time(void) { return -1; }
@@ -421,6 +427,22 @@ static void battery_status_update(void)
     /* This should be a compile time error? */
     int level = -1;
 #endif
+
+    /* Smooth table-switch jumps and load sag out of the reported
+     * percentage.  While charging it must not fall, while
+     * discharging it must not rise, and it never moves more than
+     * the filter slew in one step (see battery-level-filter.h). */
+    {
+#if CONFIG_CHARGING >= CHARGING_MONITOR
+        bool charging = charge_state > DISCHARGING;
+#elif CONFIG_CHARGING
+        bool charging = charging_state();
+#else
+        bool charging = false;
+#endif
+        level = battery_level_filter_step(&percent_filter, level,
+                                          charging);
+    }
 
 #if CONFIG_BATTERY_MEASURE & TIME_MEASURE
     time_now = _battery_time();
