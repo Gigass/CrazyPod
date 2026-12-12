@@ -119,7 +119,7 @@ void crazypod_calendar_screen_render_grid(
     lv_obj_set_style_border_opa(panel, 34, 0);
     label = crazypod_ui_widget_label(
         panel, CP_TR("CALENDAR"), &lv_font_montserrat_8,
-        0x949494, LV_OPA_COVER);
+        0x6E6E78, LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 14, 5);
     snprintf(text, sizeof(text), "%s %d",
@@ -145,7 +145,7 @@ void crazypod_calendar_screen_render_grid(
     for(slot = 0; slot < 7; ++slot) {
         label = crazypod_ui_widget_label(
             panel, weekdays[slot], &lv_font_montserrat_8,
-            0x949494, 230);
+            0x6E6E78, LV_OPA_COVER);
         lv_obj_set_width(label, 40);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(label, 10 + slot * 40, 58);
@@ -202,9 +202,12 @@ void crazypod_calendar_screen_render_grid(
         snprintf(day_text, sizeof(day_text), CP_FMT("%d"), day);
         label = crazypod_ui_widget_label(
             panel, day_text, &lv_font_montserrat_10,
+            /* Adjacent-month days use the weak palette
+             * grey at full opacity; 0xB8B8B8 at 155 was
+             * ~1.5:1, unreadable. */
             selected ? CALENDAR_WHITE :
-                in_month ? 0x0E0E0E : 0xB8B8B8,
-            in_month ? LV_OPA_COVER : 155);
+                in_month ? 0x0E0E0E : 0x9A9AA4,
+            LV_OPA_COVER);
         lv_obj_set_width(label, 40);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(label, x, y);
@@ -213,7 +216,7 @@ void crazypod_calendar_screen_render_grid(
                 panel, x + 19, y + 15, 3, 3,
                 LV_RADIUS_CIRCLE,
                 selected ? CALENDAR_WHITE : 0x0E0E0E,
-                in_month ? 205 : 70);
+                in_month ? 205 : 150);
     }
 }
 
@@ -253,7 +256,7 @@ void crazypod_calendar_screen_render_day(
     lv_obj_set_style_border_opa(overlay, 210, 0);
     label = crazypod_ui_widget_label(
         overlay, CP_TR("SCHEDULE"), &lv_font_montserrat_8,
-        0x949494, LV_OPA_COVER);
+        0x6E6E78, LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 14, 5);
     snprintf(text, sizeof(text), CP_FMT("%04d-%02d-%02d"),
@@ -281,10 +284,16 @@ void crazypod_calendar_screen_render_day(
         if(position > events->count)
             break;
         selected = position == events->selected;
-        if(selected)
+        if(selected) {
+            /* 0xF3F3F0 on white was barely visible; use a
+             * clearer fill plus the light-theme left bar. */
             crazypod_ui_widget_box(
                 overlay, 10, y - 2, 250, 25, 7,
-                0xF3F3F0, LV_OPA_COVER);
+                0xE9E9E4, LV_OPA_COVER);
+            crazypod_ui_widget_box(
+                overlay, 10, y - 2, 3, 25, 1,
+                0x141418, LV_OPA_COVER);
+        }
         if(position == events->count) {
             label = crazypod_ui_widget_label(
                 overlay, LV_SYMBOL_EDIT, &lv_font_montserrat_10,
@@ -309,7 +318,10 @@ void crazypod_calendar_screen_render_day(
         crazypod_ui_widget_box(
             overlay, 64, y + 2, 2, 17, 1, 0x0E0E0E, 210);
         label = crazypod_ui_widget_label(
-            overlay, event->summary, &lv_font_montserrat_10,
+            overlay,
+            event->summary[0] != '\0' ? event->summary
+                                      : CP_TR("Untitled"),
+            &lv_font_montserrat_10,
             0x0E0E0E, LV_OPA_COVER);
         lv_obj_set_width(label, 180);
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -343,6 +355,10 @@ void crazypod_calendar_screen_render_detail(
         panel, text, CALENDAR_FONT, CALENDAR_WHITE, 235);
     lv_obj_set_pos(label, 14, 14);
     lv_obj_set_width(label, 256);
+    /* Long imported summaries truncate with dots inside
+     * the panel instead of spilling past its bottom. */
+    lv_obj_set_height(label, 117);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
 }
 
 #endif

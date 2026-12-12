@@ -14,7 +14,9 @@
 #define CRAZYPOD_NOTES_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_NOTES_WHITE 0xFFFFFF
 #define CRAZYPOD_NOTES_INK 0x141418
-#define CRAZYPOD_NOTES_AMBER 0xFFD166
+/* Dark amber: the pale 0xFFD166 pin was ~1.4:1 on the
+ * light reader background, effectively invisible. */
+#define CRAZYPOD_NOTES_AMBER 0xA66A00
 /* The body label is 232x44 at 14px: at most three lines
  * are visible, and no glyph advances less than about
  * 3px, so the first three lines hold well under 300
@@ -93,14 +95,17 @@ void crazypod_notes_screen_render_composer(
     lv_obj_set_pos(label, 48, 13);
     label = crazypod_ui_widget_label(
         paper, model->dirty ? CP_TR("Unsaved") : CP_TR("Saved"),
-        &lv_font_montserrat_8, 0x6E5B42, 220);
+        &lv_font_montserrat_8, 0x6E5B42, LV_OPA_COVER);
     lv_obj_set_width(label, 88);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 192, 13);
 
+    /* Inactive field labels stay readable (dark brown);
+     * only the active one turns red. The old 0x8C7958
+     * was ~2.6:1 on the cream paper. */
     label = crazypod_ui_widget_label(paper, CP_TR("TITLE"), &lv_font_montserrat_8,
-                       model->body_active ? 0x8C7958 : 0x94291F,
-                       230);
+                       model->body_active ? 0x6E5B42 : 0x94291F,
+                       LV_OPA_COVER);
     lv_obj_set_pos(label, 48, 31);
     label = crazypod_ui_widget_label(
         paper,
@@ -111,17 +116,17 @@ void crazypod_notes_screen_render_composer(
                 (*model->editor).title, model->title_cursor,
                 title_display, sizeof(title_display)),
         CRAZYPOD_NOTES_FONT, 0x30291F,
-        (*model->editor).title[0] != '\0' ? 255 : 125);
+        (*model->editor).title[0] != '\0' ? 255 : 175);
     lv_obj_set_pos(label, 48, 47);
     lv_obj_set_width(label, 232);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     crazypod_ui_widget_box(paper, 48, 68, 232, 1, 0,
-             model->body_active ? 0x8C7958 : 0xBC4034,
-             model->body_active ? 55 : 145);
+             model->body_active ? 0x6E5B42 : 0xBC4034,
+             model->body_active ? 90 : 145);
 
     label = crazypod_ui_widget_label(paper, CP_TR("BODY"), &lv_font_montserrat_8,
-                       model->body_active ? 0x94291F : 0x8C7958,
-                       230);
+                       model->body_active ? 0x94291F : 0x6E5B42,
+                       LV_OPA_COVER);
     lv_obj_set_pos(label, 48, 74);
     label = crazypod_ui_widget_label(
         paper,
@@ -133,7 +138,7 @@ void crazypod_notes_screen_render_composer(
                 body_prefix, sizeof(body_prefix),
                 body_display, sizeof(body_display)),
         CRAZYPOD_NOTES_FONT, 0x2A261F,
-        (*model->editor).body[0] != '\0' ? 235 : 115);
+        (*model->editor).body[0] != '\0' ? 235 : 175);
     lv_obj_set_pos(label, 48, 90);
     lv_obj_set_width(label, 232);
     lv_obj_set_height(label, 44);
@@ -154,7 +159,7 @@ void crazypod_notes_screen_render_composer(
     label = crazypod_ui_widget_label(
         key,
         CP_TR("Wheel choose  ·  Center type  ·  PLAY field"),
-        &lv_font_montserrat_8, CRAZYPOD_NOTES_WHITE, 155);
+        &lv_font_montserrat_8, CRAZYPOD_NOTES_WHITE, 205);
     lv_obj_set_width(label, 216);
     lv_obj_set_height(label, 30);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -179,14 +184,17 @@ void crazypod_notes_screen_render_reader(
     if(first > maximum)
         first = maximum;
     label = crazypod_ui_widget_label(content,
-                       note != NULL ? note->title : CP_TR("Missing Note"),
+                       note == NULL ? CP_TR("Missing Note") :
+                       note->title[0] != '\0' ? note->title
+                                              : CP_TR("Untitled"),
                        CRAZYPOD_NOTES_FONT, CRAZYPOD_NOTES_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 42);
     lv_obj_set_width(label, 250);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     if(note != NULL && note->pinned) {
         label = crazypod_ui_widget_label(content, LV_SYMBOL_OK,
-                           &lv_font_montserrat_10, CRAZYPOD_NOTES_AMBER, 230);
+                           &lv_font_montserrat_10, CRAZYPOD_NOTES_AMBER,
+                           LV_OPA_COVER);
         lv_obj_set_pos(label, 288, 44);
     }
 
@@ -200,7 +208,7 @@ void crazypod_notes_screen_render_reader(
     label = crazypod_ui_widget_label(paper,
                        window[0] != '\0' ? window : CP_TR("This note is empty."),
                        CRAZYPOD_NOTES_FONT, 0x302A22,
-                       window[0] != '\0' ? 255 : 125);
+                       window[0] != '\0' ? 255 : 175);
     lv_obj_set_pos(label, 9, 7);
     lv_obj_set_width(label, 282);
     lv_obj_set_height(label, 126);
@@ -209,7 +217,7 @@ void crazypod_notes_screen_render_reader(
     snprintf(progress, sizeof(progress), CP_FMT("%d / %d  ·  Center: Actions"),
              first + 1, lines);
     label = crazypod_ui_widget_label(content, progress, &lv_font_montserrat_8,
-                       CRAZYPOD_NOTES_INK, 125);
+                       0x6E6E78, LV_OPA_COVER);
     lv_obj_set_width(label, 292);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 14, 216);

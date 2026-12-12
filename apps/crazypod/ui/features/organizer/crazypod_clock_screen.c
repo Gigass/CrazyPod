@@ -47,7 +47,7 @@ static lv_obj_t *make_analog_clock(
             dial, center - width / 2, 7,
             width, height, width,
             tick % 3 == 0 ? ink_color : 0x949494,
-            tick % 3 == 0 ? 235 : 180);
+            tick % 3 == 0 ? 235 : 215);
         lv_obj_set_style_transform_pivot_x(mark, width / 2, 0);
         lv_obj_set_style_transform_pivot_y(mark, center - 7, 0);
         lv_obj_set_style_transform_rotation(mark, tick * 300, 0);
@@ -117,7 +117,8 @@ void crazypod_clock_screen_render(
         0x5C5C5C, LV_OPA_COVER);
     lv_obj_set_pos(label, 170, 97);
     label = crazypod_ui_widget_label(
-        panel, CP_TR("DEVICE TIME"), &lv_font_montserrat_8, 0x949494, 230);
+        panel, CP_TR("DEVICE TIME"), &lv_font_montserrat_8, 0x6E6E78,
+        LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 1, 0);
     lv_obj_set_pos(label, 170, 132);
 }
@@ -166,14 +167,14 @@ void crazypod_stopwatch_screen_render(
         dial_colors[style], ink_colors[style]);
     label = crazypod_ui_widget_label(
         panel, style_names[style], &lv_font_montserrat_8,
-        ink_colors[style], 135);
+        ink_colors[style], 195);
     lv_obj_set_width(label, 140);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 8, 168);
 
     label = crazypod_ui_widget_label(
         panel, CP_TR("CHRONOGRAPH"), &lv_font_montserrat_8,
-        ink_colors[style], 110);
+        ink_colors[style], 200);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 166, 22);
     snprintf(text, sizeof(text), "%02u:%02u.%02u",
@@ -190,16 +191,16 @@ void crazypod_stopwatch_screen_render(
         snprintf(text, sizeof(text), CP_FMT("%d LAPS"), model->lap_count);
         label = crazypod_ui_widget_label(
             panel, text, &lv_font_montserrat_8,
-            ink_colors[style], 140);
+            ink_colors[style], 195);
         lv_obj_set_pos(label, 224, 69);
     }
     crazypod_ui_widget_box(
-        panel, 166, 84, 122, 1, 0, ink_colors[style], 52);
+        panel, 166, 84, 122, 1, 0, ink_colors[style], 90);
     first_lap = model->lap_count > 4 ? model->lap_count - 4 : 0;
     if(model->lap_count > 0) {
         label = crazypod_ui_widget_label(
             panel, CP_TR("LAP       TOTAL"), &lv_font_montserrat_8,
-            ink_colors[style], 105);
+            ink_colors[style], 195);
         lv_obj_set_pos(label, 168, 90);
     }
     for(lap = first_lap; lap < model->lap_count; ++lap) {
@@ -219,7 +220,7 @@ void crazypod_stopwatch_screen_render(
         label = crazypod_ui_widget_label(
             panel,
             CP_TR("CENTER  START / PAUSE\nRIGHT   RECORD LAP\nLEFT    RESET"),
-            &lv_font_montserrat_8, ink_colors[style], 150);
+            &lv_font_montserrat_8, ink_colors[style], 185);
         lv_obj_set_pos(label, 166, 101);
     }
     label = crazypod_ui_widget_label(
@@ -227,8 +228,8 @@ void crazypod_stopwatch_screen_render(
         model->reset_armed
             ? CP_TR("Press LEFT again to reset")
             : CP_TR("Wheel changes style before first lap"),
-        &lv_font_montserrat_8, 0x949494, 210);
-    lv_obj_set_width(label, 136);
+        &lv_font_montserrat_8, 0x6E6E78, LV_OPA_COVER);
+    lv_obj_set_width(label, 130);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_pos(label, 166, 168);
 }
