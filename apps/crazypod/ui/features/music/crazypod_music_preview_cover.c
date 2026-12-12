@@ -221,7 +221,7 @@ lv_obj_t *crazypod_music_preview_initial_cover_create(
         track != NULL ? 180 : 75);
     label = make_label(
         badge, initial, context->metadata_font,
-        COLOR_WHITE, track != NULL ? 235 : 100);
+        COLOR_WHITE, track != NULL ? 235 : 150);
     lv_obj_center(label);
     make_box(
         cover, size / 4, size - 6, size / 2, 2, 1,

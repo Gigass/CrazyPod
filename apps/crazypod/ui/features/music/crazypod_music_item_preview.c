@@ -227,7 +227,7 @@ void crazypod_music_item_preview_render(
 
     crazypod_preview_make_caption(
         parent, title, metadata_font,
-        detail, &lv_font_montserrat_8);
+        detail, &lv_font_montserrat_10);
 }
 
 
