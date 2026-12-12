@@ -25,38 +25,8 @@
 
 #define COLOR_DETAIL 0x08080D
 #define COLOR_WHITE 0xFFFFFF
-static uint32_t overlay_ink(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? 0x141418 : COLOR_WHITE;
-}
 #define COLOR_CYAN 0x26CFF5
 #define COLOR_FAVORITE 0xFF375F
-/* Accents dark enough for >=4.5:1 on the white light
- * panel (the dark-mode cyan/pink measure 1.9:1/3.5:1). */
-static uint32_t overlay_accent(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? 0x0B6B82 : COLOR_CYAN;
-}
-static uint32_t overlay_favorite(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? 0xC4003B : COLOR_FAVORITE;
-}
-/* Selected row/cell fill: solid light grey in light
- * mode (matching the list selection), the existing
- * beige tint in dark mode. */
-static uint32_t overlay_selected_fill(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? 0xE4E4E8 : 0xDBD1BD;
-}
-static lv_opa_t overlay_selected_opa(lv_opa_t dark_opa)
-{
-    return crazypod_ui_widget_light_mode()
-        ? LV_OPA_COVER : dark_opa;
-}
 #define NOW_ACTION_CELL_COUNT 4
 #define NOW_PLAYBACK_MODE_COUNT 4
 #define NOW_PLAYBACK_ROW_HEIGHT 31
@@ -104,7 +74,6 @@ struct now_queue_popup_view {
 struct now_actions_popup_view {
     lv_obj_t *queue_row;
     lv_obj_t *queue_icon;
-    lv_obj_t *queue_icon_glyph;
     lv_obj_t *queue_label;
     lv_obj_t *cells[NOW_ACTION_CELL_COUNT];
     lv_obj_t *cell_icons[NOW_ACTION_CELL_COUNT];
@@ -171,22 +140,11 @@ static void prepare_now_overlay_glass(bool refresh)
 static lv_obj_t *make_now_glass_panel(
     int x, int y, int width, int height)
 {
-    lv_obj_t *panel = overlay_host.create_panel != NULL
+    return overlay_host.create_panel != NULL
         ? overlay_host.create_panel(
             now_overlay_root, x, y, width, height,
             overlay_host.context)
         : NULL;
-
-    if(panel != NULL && crazypod_ui_widget_light_mode()) {
-        /* The shared light panel border is nearly
-         * transparent, so on the white now-playing page
-         * the popup had no edge. */
-        lv_obj_set_style_border_width(panel, 1, 0);
-        lv_obj_set_style_border_color(
-            panel, lv_color_hex(0xD9D9DE), 0);
-        lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
-    }
-    return panel;
 }
 
 static void clear_now_overlay_objects(void)
@@ -286,56 +244,45 @@ static void create_now_volume_hud(void)
 {
     lv_obj_t *track;
 
-    bool light = crazypod_ui_widget_light_mode();
-
     now_volume_view.root = crazypod_ui_widget_box(
         overlay_host.parent,
         NOW_VOLUME_HUD_X,
         (LCD_HEIGHT - NOW_VOLUME_HUD_HEIGHT) / 2,
         NOW_VOLUME_HUD_WIDTH, NOW_VOLUME_HUD_HEIGHT,
-        NOW_VOLUME_HUD_WIDTH / 2,
-        light ? COLOR_WHITE : 0x050912,
-        light ? LV_OPA_COVER : 188);
+        NOW_VOLUME_HUD_WIDTH / 2, 0x050912, 188);
     lv_obj_remove_flag(
         now_volume_view.root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_border_width(now_volume_view.root, 1, 0);
     lv_obj_set_style_border_color(
-        now_volume_view.root,
-        lv_color_hex(light ? 0xD9D9DE : COLOR_WHITE), 0);
-    lv_obj_set_style_border_opa(
-        now_volume_view.root, light ? LV_OPA_COVER : 42, 0);
+        now_volume_view.root, lv_color_hex(COLOR_WHITE), 0);
+    lv_obj_set_style_border_opa(now_volume_view.root, 42, 0);
     lv_obj_set_style_shadow_width(now_volume_view.root, 10, 0);
     lv_obj_set_style_shadow_color(
         now_volume_view.root, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(
-        now_volume_view.root, light ? 40 : 96, 0);
+    lv_obj_set_style_shadow_opa(now_volume_view.root, 96, 0);
     track = crazypod_ui_widget_box(
         now_volume_view.root,
         NOW_VOLUME_TRACK_X, NOW_VOLUME_TRACK_Y,
         NOW_VOLUME_TRACK_WIDTH, NOW_VOLUME_TRACK_HEIGHT,
-        LV_RADIUS_CIRCLE,
-        light ? 0xE4E4E8 : COLOR_WHITE,
-        light ? LV_OPA_COVER : 46);
+        LV_RADIUS_CIRCLE, COLOR_WHITE, 46);
     lv_obj_remove_flag(track, LV_OBJ_FLAG_CLICKABLE);
     now_volume_view.fill = crazypod_ui_widget_box(
         now_volume_view.root,
         NOW_VOLUME_TRACK_X, NOW_VOLUME_TRACK_Y,
         NOW_VOLUME_TRACK_WIDTH, NOW_VOLUME_TRACK_HEIGHT,
-        LV_RADIUS_CIRCLE, overlay_accent(), 232);
+        LV_RADIUS_CIRCLE, COLOR_CYAN, 232);
     lv_obj_remove_flag(
         now_volume_view.fill, LV_OBJ_FLAG_CLICKABLE);
     now_volume_view.thumb = crazypod_ui_widget_box(
         now_volume_view.root,
         NOW_VOLUME_TRACK_X - 2, NOW_VOLUME_TRACK_Y - 5,
         NOW_VOLUME_TRACK_WIDTH + 4, NOW_VOLUME_TRACK_WIDTH + 4,
-        LV_RADIUS_CIRCLE,
-        light ? 0x141418 : COLOR_WHITE, LV_OPA_COVER);
+        LV_RADIUS_CIRCLE, COLOR_WHITE, LV_OPA_COVER);
     lv_obj_remove_flag(
         now_volume_view.thumb, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_shadow_width(now_volume_view.thumb, 6, 0);
     lv_obj_set_style_shadow_color(
-        now_volume_view.thumb,
-        lv_color_hex(overlay_accent()), 0);
+        now_volume_view.thumb, lv_color_hex(COLOR_CYAN), 0);
     lv_obj_set_style_shadow_opa(now_volume_view.thumb, 92, 0);
     animate_now_volume_hud_in();
 }
@@ -636,7 +583,7 @@ static void refresh_now_favorite_icon(bool selected, bool favorite)
         icon,
         selected ? LV_OPA_COVER : favorite ? 235 : 175, 0);
     crazypod_ui_widget_icon_set_color(
-        icon, favorite ? overlay_favorite() : overlay_ink());
+        icon, favorite ? COLOR_FAVORITE : COLOR_WHITE);
 }
 
 static void refresh_now_actions_popup(void)
@@ -655,42 +602,22 @@ static void refresh_now_actions_popup(void)
 
     lv_obj_set_style_bg_color(
         now_actions_view.queue_row,
-        lv_color_hex(queue_selected ? overlay_selected_fill()
-            : overlay_ink()), 0);
+        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
     lv_obj_set_style_bg_opa(
-        now_actions_view.queue_row,
-        queue_selected ? overlay_selected_opa(31) : 7, 0);
+        now_actions_view.queue_row, queue_selected ? 31 : 7, 0);
     lv_obj_set_style_border_width(now_actions_view.queue_row, 1, 0);
     lv_obj_set_style_border_color(
         now_actions_view.queue_row,
-        lv_color_hex(queue_selected
-            ? (crazypod_ui_widget_light_mode()
-                   ? 0x141418 : 0xDBD1BD)
-            : overlay_ink()), 0);
+        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
     lv_obj_set_style_border_opa(
-        now_actions_view.queue_row,
-        queue_selected ? 148
-            : crazypod_ui_widget_light_mode() ? 60 : 23, 0);
+        now_actions_view.queue_row, queue_selected ? 148 : 23, 0);
     lv_obj_set_style_bg_color(
         now_actions_view.queue_icon,
-        lv_color_hex(queue_selected
-            ? (crazypod_ui_widget_light_mode()
-                   ? 0x141418 : 0xDBD1BD)
-            : overlay_ink()), 0);
+        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
     lv_obj_set_style_bg_opa(
         now_actions_view.queue_icon, queue_selected ? 224 : 20, 0);
-    /* Glyph must contrast with its circle: dark on the
-     * beige/pale circle, white on the light-mode ink
-     * circle, ink on the dark-mode pale circle. */
-    if(now_actions_view.queue_icon_glyph != NULL)
-        crazypod_ui_widget_icon_set_color(
-            now_actions_view.queue_icon_glyph,
-            queue_selected && crazypod_ui_widget_light_mode()
-                ? COLOR_WHITE
-            : queue_selected ? COLOR_DETAIL
-            : overlay_ink());
     lv_obj_set_style_text_color(
-        now_actions_view.queue_label, lv_color_hex(overlay_ink()), 0);
+        now_actions_view.queue_label, lv_color_hex(COLOR_WHITE), 0);
     lv_obj_set_style_text_opa(
         now_actions_view.queue_label, queue_selected ? 250 : 215, 0);
 
@@ -699,22 +626,15 @@ static void refresh_now_actions_popup(void)
 
         lv_obj_set_style_bg_color(
             now_actions_view.cells[i],
-            lv_color_hex(selected ? overlay_selected_fill()
-            : overlay_ink()), 0);
+            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            now_actions_view.cells[i],
-            selected ? overlay_selected_opa(38) : 10, 0);
+            now_actions_view.cells[i], selected ? 38 : 10, 0);
         lv_obj_set_style_border_width(now_actions_view.cells[i], 1, 0);
         lv_obj_set_style_border_color(
             now_actions_view.cells[i],
-            lv_color_hex(selected
-                ? (crazypod_ui_widget_light_mode()
-                       ? 0x141418 : 0xDBD1BD)
-                : overlay_ink()), 0);
+            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
         lv_obj_set_style_border_opa(
-            now_actions_view.cells[i],
-            selected ? 163
-                : crazypod_ui_widget_light_mode() ? 60 : 31, 0);
+            now_actions_view.cells[i], selected ? 163 : 31, 0);
         if(i == 0)
             refresh_now_favorite_icon(selected, favorite);
         else
@@ -814,7 +734,7 @@ static void show_now_actions_popup(void)
     title = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("ACTIONS"),
         &lv_font_montserrat_10,
-        overlay_ink(), 170);
+        COLOR_WHITE, 170);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 14, title_y);
@@ -822,17 +742,16 @@ static void show_now_actions_popup(void)
     now_actions_view.queue_row = crazypod_ui_widget_box(
         now_overlay_panel, 12, queue_y,
         row_width, queue_height, 10,
-        overlay_ink(), LV_OPA_TRANSP);
+        COLOR_WHITE, LV_OPA_TRANSP);
     now_actions_view.queue_icon = crazypod_ui_widget_box(
         now_actions_view.queue_row, 10, 7, 23, 23,
-        LV_RADIUS_CIRCLE, overlay_ink(), 20);
-    now_actions_view.queue_icon_glyph =
-        crazypod_ui_widget_icon(
-            now_actions_view.queue_icon, 4, 4,
-            CRAZYPOD_UI_ICON_LIST, COLOR_DETAIL, 220);
+        LV_RADIUS_CIRCLE, COLOR_WHITE, 20);
+    crazypod_ui_widget_icon(
+        now_actions_view.queue_icon, 4, 4,
+        CRAZYPOD_UI_ICON_LIST, COLOR_DETAIL, 220);
     now_actions_view.queue_label = crazypod_ui_widget_label(
         now_actions_view.queue_row, CP_TR("View Playback Queue"),
-        &lv_font_montserrat_10, overlay_ink(), 215);
+        &lv_font_montserrat_10, COLOR_WHITE, 215);
     lv_obj_set_pos(now_actions_view.queue_label, 34, 11);
     lv_obj_set_width(
         now_actions_view.queue_label, row_width - 68);
@@ -842,10 +761,10 @@ static void show_now_actions_popup(void)
     chevron_box = crazypod_ui_widget_box(
         now_actions_view.queue_row,
         row_width - 25, 10, 16, 16, 0,
-        overlay_ink(), LV_OPA_TRANSP);
+        COLOR_WHITE, LV_OPA_TRANSP);
     chevron = crazypod_ui_widget_label(
         chevron_box, LV_SYMBOL_RIGHT,
-        &lv_font_montserrat_8, overlay_ink(), 165);
+        &lv_font_montserrat_8, COLOR_WHITE, 165);
     lv_obj_center(chevron);
 
     for(i = 0; i < NOW_ACTION_CELL_COUNT; ++i) {
@@ -864,16 +783,16 @@ static void show_now_actions_popup(void)
         now_actions_view.cells[i] = crazypod_ui_widget_box(
             now_overlay_panel, x, cells_y,
             cell_width, cells_height, 14,
-            overlay_ink(), 10);
+            COLOR_WHITE, 10);
         now_actions_view.cell_icons[i] =
             crazypod_ui_widget_icon(
                 now_actions_view.cells[i],
                 (cell_width - 16) / 2, 7,
-                icons[i], overlay_ink(), 124);
+                icons[i], COLOR_WHITE, 124);
         now_actions_view.cell_labels[i] = crazypod_ui_widget_label(
             now_actions_view.cells[i], labels[i],
             &lv_font_montserrat_8,
-            overlay_ink(), 120);
+            COLOR_WHITE, 120);
         lv_obj_set_width(
             now_actions_view.cell_labels[i], cell_width);
         lv_obj_set_style_text_align(
@@ -884,7 +803,7 @@ static void show_now_actions_popup(void)
     now_actions_view.detail = crazypod_ui_widget_label(
         now_overlay_panel, "",
         &lv_font_montserrat_8,
-        overlay_ink(), 205);
+        COLOR_WHITE, 205);
     lv_obj_set_width(
         now_actions_view.detail, geometry.width - 28);
     lv_obj_set_height(
@@ -936,27 +855,20 @@ static void refresh_now_playback_popup(void)
 
         lv_obj_set_style_bg_color(
             now_playback_view.rows[mode],
-            lv_color_hex(selected ? overlay_selected_fill()
-            : overlay_ink()), 0);
+            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
             now_playback_view.rows[mode],
-            selected ? overlay_selected_opa(38)
-                     : LV_OPA_TRANSP, 0);
+            selected ? 38 : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
             now_playback_view.rows[mode], 1, 0);
         lv_obj_set_style_border_color(
             now_playback_view.rows[mode],
-            lv_color_hex(selected
-                ? (crazypod_ui_widget_light_mode()
-                       ? 0x141418 : 0xDBD1BD)
-                : overlay_ink()), 0);
+            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
         lv_obj_set_style_border_opa(
-            now_playback_view.rows[mode],
-            selected ? 154
-                : crazypod_ui_widget_light_mode() ? 60 : 20, 0);
+            now_playback_view.rows[mode], selected ? 154 : 20, 0);
         crazypod_ui_widget_icon_set_color(
             now_playback_view.icons[mode],
-            active ? overlay_accent() : overlay_ink());
+            active ? COLOR_CYAN : COLOR_WHITE);
         lv_obj_set_style_opa(
             now_playback_view.icons[mode],
             selected ? LV_OPA_COVER : active ? 230 : 175, 0);
@@ -1006,7 +918,7 @@ static void show_now_playback_popup(void)
         geometry.width, geometry.height);
     title = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("Play Mode"),
-        &lv_font_montserrat_10, overlay_ink(), 170);
+        &lv_font_montserrat_10, COLOR_WHITE, 170);
     lv_obj_set_pos(title, 14, title_y);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(
@@ -1018,19 +930,19 @@ static void show_now_playback_popup(void)
         now_playback_view.rows[mode] = crazypod_ui_widget_box(
             now_overlay_panel, 12, y,
             row_width, NOW_PLAYBACK_ROW_HEIGHT, 7,
-            overlay_ink(), LV_OPA_TRANSP);
+            COLOR_WHITE, LV_OPA_TRANSP);
         now_playback_view.icons[mode] = crazypod_ui_widget_icon(
             now_playback_view.rows[mode], 9, 7,
             now_playback_mode_icon_for(
                 (enum now_playback_mode)mode),
-            overlay_ink(), 118);
+            COLOR_WHITE, 118);
         now_playback_view.labels[mode] =
             crazypod_ui_widget_label(
                 now_playback_view.rows[mode],
                 now_playback_mode_label_for(
                     (enum now_playback_mode)mode),
                 &lv_font_montserrat_10,
-                overlay_ink(), 150);
+                COLOR_WHITE, 150);
         lv_obj_set_pos(now_playback_view.labels[mode], 36, 10);
         lv_obj_set_width(
             now_playback_view.labels[mode], row_width - 70);
@@ -1038,7 +950,7 @@ static void show_now_playback_popup(void)
             crazypod_ui_widget_label(
                 now_playback_view.rows[mode], "",
                 &lv_font_montserrat_10,
-                overlay_accent(), LV_OPA_COVER);
+                COLOR_CYAN, LV_OPA_COVER);
         lv_obj_set_pos(
             now_playback_view.markers[mode],
             row_width - 27, 10);
@@ -1052,7 +964,7 @@ static void show_now_playback_popup(void)
         now_overlay_panel,
         CP_TR("Scroll previews  Center applies  Menu cancels"),
         &lv_font_montserrat_8,
-        overlay_ink(), 190);
+        COLOR_WHITE, 190);
     lv_obj_set_pos(instruction, 14, instruction_y);
     lv_obj_set_size(
         instruction, geometry.width - 28, instruction_height);
@@ -1144,17 +1056,13 @@ static void refresh_now_queue_popup(void)
                 : LV_SYMBOL_BULLET);
         lv_obj_set_style_text_color(
             now_queue_view.icons[row],
-            lv_color_hex(current_row ? overlay_accent() : overlay_ink()), 0);
+            lv_color_hex(current_row ? COLOR_CYAN : COLOR_WHITE), 0);
         lv_obj_set_style_text_opa(
-            now_queue_view.icons[row], current_row ? 245 : 175, 0);
+            now_queue_view.icons[row], current_row ? 245 : 125, 0);
         lv_obj_set_style_bg_color(
-            now_queue_view.rows[row],
-            lv_color_hex(selected ? overlay_selected_fill()
-                                  : overlay_ink()), 0);
+            now_queue_view.rows[row], lv_color_hex(COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            now_queue_view.rows[row],
-            selected ? overlay_selected_opa(41)
-                     : LV_OPA_TRANSP, 0);
+            now_queue_view.rows[row], selected ? 41 : LV_OPA_TRANSP, 0);
         lv_obj_set_style_text_opa(
             now_queue_view.titles[row], selected ? 255 : 220, 0);
     }
@@ -1203,11 +1111,11 @@ static void show_now_queue_popup(void)
         geometry.width, geometry.height);
     now_queue_view.mode_icon = crazypod_ui_widget_icon(
         now_overlay_panel, 14, 8,
-        now_playback_mode_icon(), overlay_ink(), LV_OPA_COVER);
+        now_playback_mode_icon(), COLOR_WHITE, LV_OPA_COVER);
     now_queue_view.mode = crazypod_ui_widget_label(
         now_overlay_panel, "",
         &lv_font_montserrat_10,
-        overlay_ink(), LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(now_queue_view.mode, 36, 12);
     lv_obj_set_width(
         now_queue_view.mode, geometry.width - 72);
@@ -1216,7 +1124,7 @@ static void show_now_queue_popup(void)
     now_queue_view.count = crazypod_ui_widget_label(
         now_overlay_panel, "0/0",
         &lv_font_montserrat_10,
-        overlay_ink(), LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(now_queue_view.count, 54);
     lv_obj_set_style_text_align(
         now_queue_view.count, LV_TEXT_ALIGN_RIGHT, 0);
@@ -1227,7 +1135,7 @@ static void show_now_queue_popup(void)
     now_queue_view.empty = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("No Queue"),
         CRAZYPOD_METADATA_FONT,
-        overlay_ink(), 225);
+        COLOR_WHITE, 225);
     lv_obj_set_width(now_queue_view.empty, row_width);
     lv_obj_set_style_text_align(
         now_queue_view.empty, LV_TEXT_ALIGN_CENTER, 0);
@@ -1244,11 +1152,11 @@ static void show_now_queue_popup(void)
         now_queue_view.rows[row] = crazypod_ui_widget_box(
             now_overlay_panel, 14, y,
             row_width, NOW_QUEUE_ROW_HEIGHT, 6,
-            overlay_ink(), LV_OPA_TRANSP);
+            COLOR_WHITE, LV_OPA_TRANSP);
         now_queue_view.icons[row] = crazypod_ui_widget_label(
             now_queue_view.rows[row], LV_SYMBOL_BULLET,
             &lv_font_montserrat_10,
-            overlay_ink(), 75);
+            COLOR_WHITE, 75);
         lv_obj_set_size(now_queue_view.icons[row], 18, 12);
         lv_obj_set_style_text_align(
             now_queue_view.icons[row], LV_TEXT_ALIGN_CENTER, 0);
@@ -1258,7 +1166,7 @@ static void show_now_queue_popup(void)
         now_queue_view.titles[row] = crazypod_ui_widget_label(
             now_queue_view.rows[row], "",
             NOW_QUEUE_TITLE_FONT,
-            overlay_ink(), 220);
+            COLOR_WHITE, 220);
         lv_obj_set_width(
             now_queue_view.titles[row], row_width - 41);
         lv_obj_set_style_text_align(
@@ -1397,35 +1305,35 @@ static void show_now_progress_popup(bool begin_session)
         geometry.width, geometry.height);
     title = crazypod_ui_widget_label(now_overlay_panel, CP_TR("PROGRESS"),
                        &lv_font_montserrat_10,
-                       overlay_ink(), 170);
+                       COLOR_WHITE, 170);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 14, title_y);
     now_progress_view.icon = crazypod_ui_widget_icon(
         now_overlay_panel, 22, track_y - 3,
-        CRAZYPOD_UI_ICON_BARS, overlay_accent(), LV_OPA_COVER);
+        CRAZYPOD_UI_ICON_BARS, COLOR_CYAN, LV_OPA_COVER);
     track = crazypod_ui_widget_box(
         now_overlay_panel, 53, track_y,
         track_width, 10,
-        LV_RADIUS_CIRCLE, overlay_ink(), 48);
+        LV_RADIUS_CIRCLE, COLOR_WHITE, 48);
     lv_obj_set_style_border_width(track, 1, 0);
     lv_obj_set_style_border_color(
-        track, lv_color_hex(overlay_accent()), 0);
+        track, lv_color_hex(COLOR_CYAN), 0);
     lv_obj_set_style_border_opa(track, 190, 0);
     now_progress_view.fill = crazypod_ui_widget_box(
         track, 1, 1, 2, 8, LV_RADIUS_CIRCLE,
-        overlay_accent(), LV_OPA_COVER);
+        COLOR_CYAN, LV_OPA_COVER);
     now_progress_view.elapsed = crazypod_ui_widget_label(
         now_overlay_panel, "0:00",
         &lv_font_montserrat_10,
-        overlay_ink(), 235);
+        COLOR_WHITE, 235);
     lv_obj_set_width(
         now_progress_view.elapsed, track_width / 2);
     lv_obj_set_pos(now_progress_view.elapsed, 53, time_y);
     now_progress_view.duration = crazypod_ui_widget_label(
         now_overlay_panel, "0:00",
         &lv_font_montserrat_10,
-        overlay_ink(), 235);
+        COLOR_WHITE, 235);
     lv_obj_set_width(
         now_progress_view.duration, track_width / 2);
     lv_obj_set_style_text_align(
@@ -1437,7 +1345,7 @@ static void show_now_progress_popup(bool begin_session)
         now_overlay_panel,
         CP_TR("Scroll previews  Center applies  Menu cancels"),
         &lv_font_montserrat_8,
-        overlay_ink(), 190);
+        COLOR_WHITE, 190);
     lv_obj_set_width(instruction, geometry.width - 28);
     lv_obj_set_height(instruction, instruction_height);
     lv_obj_set_style_text_align(

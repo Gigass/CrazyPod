@@ -68,7 +68,6 @@ bool crazypod_books_feature_background_pending(void);
  * extraction sleeps until its next throttled slice. */
 int crazypod_books_feature_background_wait_ticks(
     long now, int opening_wait_ticks);
-int crazypod_books_feature_effective_theme(void);
 const uint32_t *crazypod_books_feature_page_colors(void);
 const uint32_t *crazypod_books_feature_ink_colors(void);
 void crazypod_books_feature_reset_view(void);

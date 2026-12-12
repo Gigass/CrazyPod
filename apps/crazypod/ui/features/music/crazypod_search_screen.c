@@ -16,11 +16,6 @@
 
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_DETAIL 0x08080D
-static uint32_t search_ink(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? 0x141418 : COLOR_WHITE;
-}
 #define CRAZYPOD_VISIBLE_ROWS 6
 #define CRAZYPOD_SEARCH_PREVIEW_ROWS 2
 #define CRAZYPOD_MENU_HEADER_X 16
@@ -94,7 +89,7 @@ void crazypod_search_screen_render(
 
     label = make_label(context->parent, CP_TR("SEARCH"),
                        context->metadata_font,
-                       search_ink(), 165);
+                       COLOR_WHITE, 165);
     lv_obj_set_pos(label, CRAZYPOD_MENU_HEADER_X,
                    CRAZYPOD_MENU_HEADER_Y);
     lv_obj_set_width(label, CRAZYPOD_MENU_HEADER_WIDTH);
@@ -117,14 +112,14 @@ void crazypod_search_screen_render(
     }
     label = make_label(query_box, LV_SYMBOL_KEYBOARD,
                        &lv_font_montserrat_12,
-                       context->query[0] != '\0' ? ink : search_ink(),
+                       context->query[0] != '\0' ? ink : COLOR_WHITE,
                        context->query[0] != '\0' ? 235 : 155);
     lv_obj_set_pos(label, 10, 12);
     label = make_label(query_box,
                        context->query[0] != '\0'
                            ? context->query : CP_TR("Start typing"),
                        context->metadata_font,
-                       context->query[0] != '\0' ? ink : search_ink(),
+                       context->query[0] != '\0' ? ink : COLOR_WHITE,
                        context->query[0] != '\0' ? 255 : 180);
     lv_obj_set_pos(label, 31, 10);
     lv_obj_set_width(label, 92);
@@ -158,20 +153,16 @@ void crazypod_search_screen_render(
                 lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
             }
             lv_obj_set_style_border_width(row_box, 1, 0);
-            lv_obj_set_style_border_color(
-                row_box,
-                lv_color_hex(crazypod_ui_widget_light_mode()
-                                 ? 0x141418 : COLOR_WHITE), 0);
-            lv_obj_set_style_border_opa(
-                row_box,
-                crazypod_ui_widget_light_mode() ? 120 : 90, 0);
+            lv_obj_set_style_border_color(row_box,
+                                           lv_color_hex(COLOR_WHITE), 0);
+            lv_obj_set_style_border_opa(row_box, 90, 0);
         }
 
         title = context->item_title(state, index);
         label = make_label(row_box, title != NULL ? title : "",
                            context->metadata_font,
                            selected ? highlight_ink(context)
-                                    : search_ink(),
+                                    : COLOR_WHITE,
                            selected ? 255 : 195);
         lv_obj_set_width(label, 104);
         crazypod_ui_widget_align_row_label(
@@ -182,7 +173,7 @@ void crazypod_search_screen_render(
                             selected ? LV_SYMBOL_PLAY : "",
                             &lv_font_montserrat_8,
                             selected ? highlight_ink(context)
-                                     : search_ink(),
+                                     : COLOR_WHITE,
                             selected ? 230 : 75);
         crazypod_ui_widget_align_row_label(
             marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);
@@ -198,7 +189,7 @@ void crazypod_search_screen_render(
                        context->query[0] != '\0'
                            ? text : CP_TR("Live results"),
                        &lv_font_montserrat_10,
-                       search_ink(),
+                       COLOR_WHITE,
                        context->query[0] != '\0' ? 225 : 175);
     lv_obj_set_pos(label, 182, 101);
     lv_obj_set_width(label, 112);
@@ -208,7 +199,7 @@ void crazypod_search_screen_render(
         label = make_label(context->parent,
                            CP_TR("Choose a letter, then press Select."),
                            &lv_font_montserrat_10,
-                           search_ink(), 190);
+                           COLOR_WHITE, 190);
         lv_obj_set_pos(label, 182, 125);
         lv_obj_set_width(label, 112);
         lv_obj_set_height(label, 52);
@@ -218,7 +209,7 @@ void crazypod_search_screen_render(
         label = make_label(context->parent,
                            CP_TR("No title, artist or album matched."),
                            &lv_font_montserrat_10,
-                           search_ink(), 190);
+                           COLOR_WHITE, 190);
         lv_obj_set_pos(label, 182, 125);
         lv_obj_set_width(label, 112);
         lv_obj_set_height(label, 52);
@@ -236,14 +227,14 @@ void crazypod_search_screen_render(
                 continue;
             label = make_label(context->parent, track.title,
                                &lv_font_montserrat_10,
-                               search_ink(), i == 0 ? 240 : 205);
+                               COLOR_WHITE, i == 0 ? 240 : 205);
             lv_obj_set_pos(label, 182, y);
             lv_obj_set_width(label, 112);
             lv_obj_set_height(label, 15);
             lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
             label = make_label(context->parent, track.artist,
                                &lv_font_montserrat_10,
-                               search_ink(), 170);
+                               COLOR_WHITE, 170);
             lv_obj_set_pos(label, 182, y + 15);
             lv_obj_set_width(label, 112);
             lv_obj_set_height(label, 15);
@@ -254,14 +245,14 @@ void crazypod_search_screen_render(
     label = make_label(context->parent,
                        CP_TR("Wheel Choose  Select Action"),
                        &lv_font_montserrat_8,
-                       search_ink(), 190);
+                       COLOR_WHITE, 190);
     lv_obj_set_pos(label, 174, 200);
     lv_obj_set_width(label, 128);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     label = make_label(context->parent,
                        CP_TR("Choose View Results to listen"),
                        &lv_font_montserrat_8,
-                       search_ink(), 170);
+                       COLOR_WHITE, 170);
     lv_obj_set_pos(label, 174, 216);
     lv_obj_set_width(label, 128);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);

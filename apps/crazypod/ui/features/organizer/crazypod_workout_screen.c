@@ -12,28 +12,6 @@
 
 #define CRAZYPOD_WORKOUT_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_WORKOUT_WHITE 0xFFFFFF
-static bool workout_light(void)
-{
-    return crazypod_ui_widget_light_mode();
-}
-static uint32_t workout_bg(void)
-{
-    return workout_light() ? 0xFFFFFF : 0x050505;
-}
-static uint32_t workout_panel(void)
-{
-    return workout_light() ? 0xF2F7EE : 0x111512;
-}
-static uint32_t workout_ink(void)
-{
-    return workout_light() ? 0x141418 : CRAZYPOD_WORKOUT_WHITE;
-}
-static uint32_t workout_accent(bool running)
-{
-    if(workout_light())
-        return running ? 0x4C7A00 : 0xB26A00;
-    return running ? 0xA8F12D : 0xFFB340;
-}
 
 static void format_duration(
     char *text, size_t size, uint32_t seconds)
@@ -51,32 +29,32 @@ void crazypod_workout_screen_render_ready(
     lv_obj_t *label;
 
     crazypod_ui_widget_box(
-        content, 0, 32, 320, 208, 0, workout_bg(), LV_OPA_COVER);
+        content, 0, 32, 320, 208, 0, 0x050505, LV_OPA_COVER);
     panel = crazypod_ui_widget_box(
-        content, 18, 48, 284, 166, 18, workout_panel(), LV_OPA_COVER);
+        content, 18, 48, 284, 166, 18, 0x111512, LV_OPA_COVER);
     lv_obj_set_style_border_width(panel, 1, 0);
-    lv_obj_set_style_border_color(panel, lv_color_hex(workout_accent(true)), 0);
+    lv_obj_set_style_border_color(panel, lv_color_hex(0xA8F12D), 0);
     lv_obj_set_style_border_opa(panel, 100, 0);
     label = crazypod_ui_widget_label(
         panel, crazypod_workout_activity_title(activity),
-        &lv_font_montserrat_16, workout_ink(), LV_OPA_COVER);
+        &lv_font_montserrat_16, CRAZYPOD_WORKOUT_WHITE, LV_OPA_COVER);
     lv_obj_set_width(label, 248);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 18, 20);
     label = crazypod_ui_widget_label(
         panel, CP_TR("READY"), &lv_font_montserrat_24,
-        workout_accent(true), LV_OPA_COVER);
+        0xA8F12D, LV_OPA_COVER);
     lv_obj_set_width(label, 248);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 18, 57);
     label = crazypod_ui_widget_label(
         panel, CP_TR("TIME ONLY\nNo motion, distance, or calorie estimates"),
-        &lv_font_montserrat_10, workout_ink(), 145);
+        &lv_font_montserrat_10, CRAZYPOD_WORKOUT_WHITE, 145);
     lv_obj_set_width(label, 248);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 18, 96);
     label = crazypod_ui_widget_label(
-        panel, CP_TR("CENTER  START"), &lv_font_montserrat_10, workout_accent(true), 230);
+        panel, CP_TR("CENTER  START"), &lv_font_montserrat_10, 0xA8F12D, 230);
     lv_obj_set_width(label, 248);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 18, 140);
@@ -90,22 +68,22 @@ void crazypod_workout_screen_render_active(
     char elapsed[24];
 
     crazypod_ui_widget_box(
-        content, 0, 32, 320, 208, 0, workout_bg(), LV_OPA_COVER);
+        content, 0, 32, 320, 208, 0, 0x050505, LV_OPA_COVER);
     ring = crazypod_ui_widget_box(
         content, 26, 49, 126, 126, LV_RADIUS_CIRCLE,
-        workout_panel(), LV_OPA_COVER);
+        0x0A0A0A, LV_OPA_COVER);
     lv_obj_set_style_border_width(ring, 5, 0);
     lv_obj_set_style_border_color(
-        ring, lv_color_hex(workout_accent(running)), 0);
+        ring, lv_color_hex(running ? 0xA8F12D : 0xFFB340), 0);
     lv_obj_set_style_border_opa(ring, 235, 0);
     label = crazypod_ui_widget_label(
         ring, running ? LV_SYMBOL_PLAY : CP_TR("II"),
         &lv_font_montserrat_24,
-        workout_accent(running), LV_OPA_COVER);
+        running ? 0xA8F12D : 0xFFB340, LV_OPA_COVER);
     lv_obj_center(label);
     label = crazypod_ui_widget_label(
         content, crazypod_workout_activity_title(activity),
-        &lv_font_montserrat_10, workout_ink(), 165);
+        &lv_font_montserrat_10, CRAZYPOD_WORKOUT_WHITE, 165);
     /* Long titles ("Functional Strength") ran off the
      * right edge; truncate inside the text column. */
     lv_obj_set_width(label, 126);
@@ -114,20 +92,20 @@ void crazypod_workout_screen_render_active(
     format_duration(elapsed, sizeof(elapsed), seconds);
     label = crazypod_ui_widget_label(
         content, elapsed, &lv_font_montserrat_24,
-        workout_ink(), LV_OPA_COVER);
+        CRAZYPOD_WORKOUT_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(label, 174, 76);
     crazypod_ui_widget_box(
         content, 174, 108, 126, 1, 0,
-        workout_ink(), 90);
+        CRAZYPOD_WORKOUT_WHITE, 90);
     label = crazypod_ui_widget_label(
         content, running ? CP_TR("RUNNING") : CP_TR("PAUSED"),
         &lv_font_montserrat_10,
-        workout_accent(running), 235);
+        running ? 0xA8F12D : 0xFFB340, 235);
     lv_obj_set_pos(label, 174, 119);
     label = crazypod_ui_widget_label(
         content,
         CP_TR("CENTER  PAUSE / RESUME\nPLAY  FINISH\nTIME-ONLY LOG"),
-        &lv_font_montserrat_8, workout_ink(), 125);
+        &lv_font_montserrat_8, CRAZYPOD_WORKOUT_WHITE, 125);
     lv_obj_set_pos(label, 174, 145);
 }
 
@@ -146,7 +124,7 @@ void crazypod_workout_screen_render_summary(lv_obj_t *content)
             total_seconds += workout->duration_seconds;
     }
     panel = crazypod_ui_widget_box(
-        content, 18, 52, 284, 150, 14, workout_panel(), 238);
+        content, 18, 52, 284, 150, 14, 0x111512, 238);
     snprintf(text, sizeof(text),
              CP_FMT("WORKOUT SUMMARY\n\n%d saved workouts\n"
                     "%lu total minutes\n\n"
@@ -156,7 +134,7 @@ void crazypod_workout_screen_render_summary(lv_obj_t *content)
              (unsigned long)(total_seconds / 60u));
     label = crazypod_ui_widget_label(
         panel, text, CRAZYPOD_WORKOUT_FONT,
-        workout_ink(), 230);
+        CRAZYPOD_WORKOUT_WHITE, 230);
     lv_obj_set_pos(label, 16, 14);
     lv_obj_set_width(label, 252);
     lv_obj_set_height(label, 122);
@@ -177,7 +155,7 @@ void crazypod_workout_screen_render_detail(
         duration, sizeof(duration),
         workout != NULL ? workout->duration_seconds : 0);
     panel = crazypod_ui_widget_box(
-        content, 18, 52, 284, 150, 14, workout_panel(), 238);
+        content, 18, 52, 284, 150, 14, 0x111512, 238);
     snprintf(text, sizeof(text),
              CP_FMT("%s\n\n%04d-%02d-%02d\n%s\n\n"
                     "Time-only workout\nCenter: Delete"),
@@ -190,7 +168,7 @@ void crazypod_workout_screen_render_detail(
              duration);
     label = crazypod_ui_widget_label(
         panel, text, CRAZYPOD_WORKOUT_FONT,
-        workout_ink(), 230);
+        CRAZYPOD_WORKOUT_WHITE, 230);
     lv_obj_set_pos(label, 16, 14);
     lv_obj_set_width(label, 252);
     lv_obj_set_height(label, 122);

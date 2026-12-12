@@ -9,8 +9,6 @@
 struct crazypod_home_actions_callbacks {
     void (*open_queue)(void);
     void (*toggle_playback)(void);
-    bool (*appearance_dark)(void);
-    void (*toggle_appearance)(void);
 };
 
 void crazypod_home_actions_configure(

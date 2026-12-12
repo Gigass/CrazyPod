@@ -288,6 +288,7 @@ void crazypod_runtime_services_tick(
     crazypod_music_library_service(
         now, locked ||
              crazypod_system_prompts_storage_active());
+    crazypod_route_actions_service_notes();
     /* Background chapter extraction must never starve a
      * scene transition's first/final frames: one slice can
      * take a noticeable fraction of a second on the HDD,

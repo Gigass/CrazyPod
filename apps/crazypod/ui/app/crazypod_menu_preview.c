@@ -14,6 +14,7 @@
 #include "../features/customize/crazypod_customize_feature.h"
 #include "../features/miniapps/crazypod_miniapps_feature.h"
 #include "../features/music/crazypod_music_feature.h"
+#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
 #include "../features/photos/crazypod_photos_feature.h"
 #include "../features/settings/crazypod_settings_feature.h"
@@ -96,13 +97,7 @@ static void render_editor(
     lv_obj_t *label;
 
     bool light = crazypod_ui_widget_light_mode();
-    uint32_t primary = primary_color();
-    unsigned luminance =
-        ((primary >> 16) & 0xFF) * 299 +
-        ((primary >> 8) & 0xFF) * 587 +
-        (primary & 0xFF) * 114;
-    uint32_t ink = light || luminance > 140000
-        ? 0x141418 : COLOR_WHITE;
+    uint32_t ink = light ? 0x141418 : COLOR_WHITE;
 
     card = crazypod_ui_widget_box(
         parent, crazypod_preview_centered_x(118),
@@ -200,7 +195,7 @@ void crazypod_menu_preview_render(
         crazypod_preview_motion_set_profile(
             CRAZYPOD_PREVIEW_PROFILE_PHOTOS);
     else if(state->route >= NOTES_ROUTE_MENU &&
-            state->route <= NOTES_ROUTE_READER)
+            state->route <= NOTES_ROUTE_EMPTY_TRASH_CONFIRM)
         crazypod_preview_motion_set_profile(
             CRAZYPOD_PREVIEW_PROFILE_NOTES);
     else if(state->route >= BOOKS_ROUTE_MENU &&
@@ -242,6 +237,12 @@ void crazypod_menu_preview_render(
         render_photos(state, true);
     else if(state->route == EXTRAS_ROUTE_MENU) {
         crazypod_extras_preview_render(
+            preview_parent(), state,
+            preview.host.metadata_font);
+    }
+    else if(state->route >= NOTES_ROUTE_MENU &&
+            state->route <= NOTES_ROUTE_EMPTY_TRASH_CONFIRM) {
+        crazypod_notes_feature_render_preview(
             preview_parent(), state,
             preview.host.metadata_font);
     }

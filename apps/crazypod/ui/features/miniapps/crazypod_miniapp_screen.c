@@ -17,18 +17,6 @@
 
 #define COLOR_DETAIL 0x08080D
 #define COLOR_WHITE 0xFFFFFF
-static bool mini_light(void)
-{
-    return crazypod_ui_widget_light_mode();
-}
-static uint32_t mini_panel(void)
-{
-    return mini_light() ? 0xFFFFFF : 0x24242C;
-}
-static uint32_t mini_ink(void)
-{
-    return mini_light() ? 0x141418 : COLOR_WHITE;
-}
 
 static lv_obj_t *screen_parent;
 static lv_obj_t *overlay_parent;
@@ -103,17 +91,17 @@ static void render_text_prompt(void)
     panel = crazypod_ui_widget_box(
         overlay_parent, geometry.x, geometry.y,
         geometry.width, geometry.height,
-        14, mini_panel(), LV_OPA_COVER);
+        14, 0x24242C, LV_OPA_COVER);
     label = crazypod_ui_widget_label(
         panel, heading,
         &lv_font_source_han_sans_sc_14_cjk,
-        mini_ink(), LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, heading_y);
     lv_obj_set_size(label, content_width, heading_height);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     field = crazypod_ui_widget_box(
         panel, 14, field_y, content_width, field_height, 8,
-        mini_light() ? 0xF2F2F5 : 0x101016, LV_OPA_COVER);
+        0x101016, LV_OPA_COVER);
     /* An empty field otherwise reads as a blank box with no hint
      * where typed characters will land. */
     label = crazypod_ui_widget_label(
@@ -122,7 +110,7 @@ static void render_text_prompt(void)
             ? crazypod_miniapp_text_prompt_value() : "_",
         &lv_font_source_han_sans_sc_14_cjk,
         crazypod_miniapp_text_prompt_value()[0] != '\0'
-            ? mini_ink() : 0x80808A,
+            ? COLOR_WHITE : 0x80808A,
         LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 10);
     lv_obj_set_size(label, content_width - 16, 22);
@@ -146,8 +134,7 @@ static void render_text_prompt(void)
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     label = crazypod_ui_widget_label(
         panel, instruction,
-        &lv_font_montserrat_8,
-        mini_light() ? 0x5F5F68 : 0xB8B8C2, LV_OPA_COVER);
+        &lv_font_montserrat_8, 0xB8B8C2, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, instruction_y);
     lv_obj_set_size(
         label, content_width, instruction_height);
@@ -195,37 +182,34 @@ static void render_exit_prompt(void)
     panel = crazypod_ui_widget_box(
         overlay_parent, geometry.x, geometry.y,
         geometry.width, geometry.height,
-        14, mini_panel(), LV_OPA_COVER);
+        14, 0x24242C, LV_OPA_COVER);
     label = crazypod_ui_widget_label(
         panel, CP_TR("EXIT MINI APP?"),
         &lv_font_source_han_sans_sc_14_cjk,
-        mini_ink(), LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(label, 15, title_y);
     lv_obj_set_size(label, geometry.width - 30, title_height);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     button = crazypod_ui_widget_box(
         panel, 15, button_y, button_width, button_height, 9,
-        exit_selected ? (mini_light() ? 0xE4E4E8 : 0x34343D)
-            : (mini_light() ? 0x141418 : COLOR_WHITE),
+        exit_selected ? 0x34343D : COLOR_WHITE,
         exit_selected ? 180 : LV_OPA_COVER);
     label = crazypod_ui_widget_label(
         button, CP_TR("Cancel"),
         &lv_font_source_han_sans_sc_14_cjk,
-        exit_selected ? mini_ink()
-            : (mini_light() ? COLOR_WHITE : 0x111116), LV_OPA_COVER);
+        exit_selected ? COLOR_WHITE : 0x111116, LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 9);
     lv_obj_set_size(label, button_width - 16, 18);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         button = crazypod_ui_widget_box(
         panel, 15 + button_width + gap,
         button_y, button_width, button_height, 9,
-        exit_selected ? 0xFF453A
-            : (mini_light() ? 0xE4E4E8 : 0x34343D),
+        exit_selected ? 0xFF453A : 0x34343D,
         exit_selected ? LV_OPA_COVER : 180);
     label = crazypod_ui_widget_label(
         button, CP_TR("Exit"),
         &lv_font_source_han_sans_sc_14_cjk,
-        mini_ink(), LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 9);
     lv_obj_set_size(label, button_width - 16, 18);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -236,7 +220,7 @@ static void render_error(void)
     lv_obj_t *label;
 
     lv_obj_set_style_bg_color(
-        screen_parent, lv_color_hex(mini_light() ? 0xFFFFFF : COLOR_DETAIL), 0);
+        screen_parent, lv_color_hex(COLOR_DETAIL), 0);
     label = crazypod_ui_widget_label(
         screen_parent, CP_TR("APP RENDER ERROR"),
         &lv_font_montserrat_12, 0xFF453A, LV_OPA_COVER);

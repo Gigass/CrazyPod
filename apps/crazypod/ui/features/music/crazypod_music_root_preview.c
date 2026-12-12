@@ -168,18 +168,12 @@ void crazypod_music_root_preview_render(
     defer_media = defer_media_value;
     have_current = copy_current_track(&current);
 
-    {
-        bool light = crazypod_ui_widget_light_mode();
-
-        card = crazypod_ui_widget_box(
-            parent, 170, 42, 140, 192, 14,
-            light ? COLOR_WHITE : 0x101014, LV_OPA_COVER);
-        lv_obj_set_style_border_width(card, 1, 0);
-        lv_obj_set_style_border_color(
-            card,
-            lv_color_hex(light ? 0xD9D9DE : 0x2C2C34), 0);
-        lv_obj_set_style_border_opa(card, LV_OPA_COVER, 0);
-    }
+    card = crazypod_ui_widget_box(
+        parent, 170, 42, 140, 192, 14, 0x16161C, 210);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(
+        card, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_opa(card, 18, 0);
 
     (void)make_procedural_record_sleeve(
         card, have_current ? &current : NULL, 14, 14, 112, 0,
@@ -188,20 +182,16 @@ void crazypod_music_root_preview_render(
     add_flat_text(
         card, have_current ? current.title : CP_TR("Now Playing"),
         14, 138, 112, crazypod_runtime_font_at_size_weight(16, 700),
-        crazypod_ui_widget_light_mode() ? 0x141418 : 0xF2F2F5,
-        LV_OPA_COVER);
+        COLOR_WHITE, LV_OPA_COVER);
     add_flat_text(
         card,
         have_current && current.artist[0] != '\0'
             ? current.artist : CP_TR("Local Music"),
         14, 160, 112, crazypod_runtime_font_at_size_weight(10, 400),
-        crazypod_ui_widget_light_mode() ? 0x5F5F68 : 0xC6C6CE,
-        LV_OPA_COVER);
+        0xC6C6CE, LV_OPA_COVER);
 
     bar = crazypod_ui_widget_box(
-        card, 14, 176, 112, 1, 0,
-        crazypod_ui_widget_light_mode() ? 0xD9D9DE : 0x2C2C34,
-        LV_OPA_COVER);
+        card, 14, 176, 112, 1, 0, 0xFFFFFF, 24);
     (void)bar;
 
     crazypod_ui_widget_box(card, 14, 184, 2, 7, 1, 0xFA233B,
@@ -211,8 +201,7 @@ void crazypod_music_root_preview_render(
     add_flat_text(
         card, CP_TR("Now Playing"), 26, 180, 100,
         crazypod_runtime_font_at_size_weight(10, 400),
-        crazypod_ui_widget_light_mode() ? 0x141418 : 0xF2F2F5,
-        220);
+        0xFFFFFF, 220);
 }
 
 #endif

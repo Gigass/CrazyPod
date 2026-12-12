@@ -19,10 +19,6 @@
 
 #define WHITE 0xFFFFFF
 #define INK 0x141418
-static uint32_t photo_ink(void)
-{
-    return crazypod_ui_widget_light_mode() ? INK : WHITE;
-}
 #define FAVORITE_PROGRESS_WIDTH 126
 #define PHOTO_GRID_MEDIA_SLOTS 8
 
@@ -159,7 +155,7 @@ void crazypod_photo_screen_render_delete_confirmation(
 
     label = crazypod_ui_widget_label(
         parent, CP_TR("DELETE"),
-        &lv_font_montserrat_12, photo_ink(), LV_OPA_COVER);
+        &lv_font_montserrat_12, INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 16, 41);
     card = crazypod_ui_widget_box(
         parent, 18, 64, 284, 94, 12,
@@ -254,7 +250,7 @@ void crazypod_photo_screen_render_grid(
         start_row = 0;
     label = crazypod_ui_widget_label(
         parent, title != NULL ? title : "",
-        title_font, photo_ink(), LV_OPA_COVER);
+        title_font, INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 16, 34);
     if(count <= 0) {
         render_empty(parent, mode);
@@ -312,9 +308,7 @@ void crazypod_photo_screen_render_grid(
                 ring, is_selected ? 3 : 1, 0);
             lv_obj_set_style_border_color(
                 ring, lv_color_hex(
-                    is_selected ? photo_ink()
-                        : (crazypod_ui_widget_light_mode()
-                            ? panel_color : 0x3A3A42)), 0);
+                    is_selected ? INK : panel_color), 0);
             lv_obj_set_style_border_opa(
                 ring, is_selected ? LV_OPA_COVER : 90, 0);
             lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
@@ -339,7 +333,7 @@ void crazypod_photo_screen_render_grid(
         crazypod_photo_name(
             crazypod_photo_screen_grid_index(mode, selected)));
     label = crazypod_ui_widget_label(
-        parent, position, &lv_font_montserrat_8, photo_ink(), 205);
+        parent, position, &lv_font_montserrat_8, INK, 205);
     lv_obj_set_width(label, 292);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);

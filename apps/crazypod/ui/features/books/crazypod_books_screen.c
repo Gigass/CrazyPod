@@ -9,7 +9,6 @@
 
 #include "../../../crazypod_books.h"
 #include "../../presentation/crazypod_ui_widgets.h"
-#include "crazypod_books_feature.h"
 #include "crazypod_books_screen.h"
 
 #define CRAZYPOD_BOOKS_FONT (&lv_font_source_han_sans_sc_14_cjk)
@@ -18,23 +17,6 @@
  * contrast instead of white text on a dark card. */
 #define CRAZYPOD_BOOKS_PANEL 0xF2F2F5
 #define CRAZYPOD_BOOKS_PANEL_BORDER 0xD9D9DE
-/* Stats/info follow the global mode as a group so the
- * panel and its text never end up white on white. */
-static uint32_t books_ink(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? CRAZYPOD_BOOKS_INK : 0xF2F2F5;
-}
-static uint32_t books_panel(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? CRAZYPOD_BOOKS_PANEL : 0x1C1C22;
-}
-static uint32_t books_panel_border(void)
-{
-    return crazypod_ui_widget_light_mode()
-        ? CRAZYPOD_BOOKS_PANEL_BORDER : 0x2C2C34;
-}
 
 void crazypod_books_screen_render_reader(
     lv_obj_t *content, int book_index, uint32_t page_offset,
@@ -43,7 +25,7 @@ void crazypod_books_screen_render_reader(
 {
     const struct crazypod_book *book =
         crazypod_book_get(book_index);
-    int theme = crazypod_books_feature_effective_theme();
+    int theme = crazypod_books_theme();
     int font_size = crazypod_books_font_size();
     const lv_font_t *reader_font = font_size == 2
         ? &lv_font_source_han_sans_sc_16_cjk
@@ -153,13 +135,13 @@ void crazypod_books_screen_render_stats(lv_obj_t *content)
 
     label = crazypod_ui_widget_label(content, CP_TR("READING STATS"),
                        &lv_font_montserrat_16,
-                       books_ink(), LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
     panel = crazypod_ui_widget_box(content, 14, 74, 292, 126, 10,
-                     books_panel(), LV_OPA_COVER);
+                     CRAZYPOD_BOOKS_PANEL, LV_OPA_COVER);
     lv_obj_set_style_border_width(panel, 1, 0);
     lv_obj_set_style_border_color(
-        panel, lv_color_hex(books_panel_border()), 0);
+        panel, lv_color_hex(CRAZYPOD_BOOKS_PANEL_BORDER), 0);
     lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
     snprintf(text, sizeof(text),
              CP_FMT("%d books\n%d recently opened\n%d favorites\n\n"
@@ -168,7 +150,7 @@ void crazypod_books_screen_render_stats(lv_obj_t *content)
              crazypod_books_recent_count(),
              crazypod_books_favorite_count());
     label = crazypod_ui_widget_label(panel, text, CRAZYPOD_BOOKS_FONT,
-                       books_ink(), LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 13);
     lv_obj_set_width(label, 264);
     lv_obj_set_style_text_line_space(label, 4, 0);
@@ -194,13 +176,13 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
 
     label = crazypod_ui_widget_label(content, CP_TR("BOOK INFO"),
                        &lv_font_montserrat_16,
-                       books_ink(), LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 43);
     panel = crazypod_ui_widget_box(content, 14, 74, 292, 144, 10,
-                     books_panel(), LV_OPA_COVER);
+                     CRAZYPOD_BOOKS_PANEL, LV_OPA_COVER);
     lv_obj_set_style_border_width(panel, 1, 0);
     lv_obj_set_style_border_color(
-        panel, lv_color_hex(books_panel_border()), 0);
+        panel, lv_color_hex(CRAZYPOD_BOOKS_PANEL_BORDER), 0);
     lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
     copy_truncated(title, sizeof(title),
                    book != NULL ? book->title
@@ -219,7 +201,7 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
              (unsigned long)(book != NULL ? book->size / 1024u : 0),
              path);
     label = crazypod_ui_widget_label(panel, text, CRAZYPOD_BOOKS_FONT,
-                       books_ink(), LV_OPA_COVER);
+                       CRAZYPOD_BOOKS_INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 12, 10);
     lv_obj_set_width(label, 268);
     lv_obj_set_height(label, 124);

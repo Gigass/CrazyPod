@@ -27,14 +27,13 @@
 #define COLOR_ACCENT 0xDBD1BD
 #define COLOR_INK 0x141418
 #define COLOR_LIGHT_ACCENT 0xFA233B
-#define HOME_ACTION_COUNT 4
+#define HOME_ACTION_COUNT 3
 #define HOME_ACTION_ICON_CIRCLE_SIZE 42
 
 enum home_action {
     HOME_ACTION_QUEUE = 0,
     HOME_ACTION_BRIGHTNESS,
     HOME_ACTION_VOLUME,
-    HOME_ACTION_APPEARANCE,
 };
 
 struct home_actions_state {
@@ -43,11 +42,7 @@ struct home_actions_state {
     lv_obj_t *panel;
     lv_obj_t *cells[HOME_ACTION_COUNT];
     lv_obj_t *icons[HOME_ACTION_COUNT];
-    lv_obj_t *circles[HOME_ACTION_COUNT];
-    lv_obj_t *sun;
-    lv_obj_t *moon;
     lv_obj_t *detail;
-    lv_obj_t *caption;
     lv_obj_t *level_arc;
     lv_obj_t *level_value;
     enum home_action selected;
@@ -58,12 +53,6 @@ struct home_actions_state {
 
 static struct home_actions_state actions;
 
-static bool appearance_dark(void)
-{
-    return actions.callbacks.appearance_dark != NULL &&
-        actions.callbacks.appearance_dark();
-}
-
 static const char *action_title(enum home_action action)
 {
     switch(action) {
@@ -73,10 +62,6 @@ static const char *action_title(enum home_action action)
         return CP_TR("Brightness");
     case HOME_ACTION_VOLUME:
         return CP_TR("VOLUME");
-    case HOME_ACTION_APPEARANCE:
-        return appearance_dark()
-            ? CP_TR("Appearance: Dark")
-            : CP_TR("Appearance: Light");
     }
     return "";
 }
@@ -90,8 +75,6 @@ static enum crazypod_menu_icon action_icon(enum home_action action)
         return CRAZYPOD_MENU_ICON_BRIGHTNESS;
     case HOME_ACTION_VOLUME:
         return CRAZYPOD_MENU_ICON_SPEAKER;
-    case HOME_ACTION_APPEARANCE:
-        return CRAZYPOD_MENU_ICON_NONE;
     }
     return CRAZYPOD_MENU_ICON_NONE;
 }
@@ -128,11 +111,7 @@ static void clear_objects(void)
     actions.panel = NULL;
     memset(actions.cells, 0, sizeof(actions.cells));
     memset(actions.icons, 0, sizeof(actions.icons));
-    memset(actions.circles, 0, sizeof(actions.circles));
-    actions.sun = NULL;
-    actions.moon = NULL;
     actions.detail = NULL;
-    actions.caption = NULL;
     actions.level_arc = NULL;
     actions.level_value = NULL;
 }
@@ -152,8 +131,7 @@ static void begin_overlay(int width, int height)
         crazypod_popup_centered_geometry(width, height);
 
     delete_overlay();
-    actions.light = !appearance_dark();
-    crazypod_ui_widget_set_light_mode(actions.light);
+    actions.light = crazypod_ui_widget_light_mode();
     actions.root = make_box(
         actions.parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
@@ -181,42 +159,6 @@ static void begin_overlay(int width, int height)
     crazypod_popup_animate(actions.panel, geometry.y);
 }
 
-/* The appearance cell is identical to the other three:
- * same translucent glass disc, no colour of its own.
- * Only the line glyph changes with the mode: a sun in
- * light mode, a crescent moon in dark mode. */
-static void refresh_appearance_button(void)
-{
-    int index = (int)HOME_ACTION_APPEARANCE;
-    bool dark = appearance_dark();
-    bool selected = actions.selected == HOME_ACTION_APPEARANCE;
-
-    if(actions.circles[index] == NULL ||
-       !lv_obj_is_valid(actions.circles[index]))
-        return;
-    lv_obj_set_style_bg_color(
-        actions.circles[index],
-        lv_color_hex(ink_color()), 0);
-    lv_obj_set_style_bg_opa(actions.circles[index], 20, 0);
-    lv_obj_set_style_border_width(actions.circles[index], 0, 0);
-    if(actions.sun != NULL && lv_obj_is_valid(actions.sun)) {
-        lv_obj_set_style_opa(
-            actions.sun, selected ? LV_OPA_COVER : 200, 0);
-        if(dark)
-            lv_obj_add_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
-    }
-    if(actions.moon != NULL && lv_obj_is_valid(actions.moon)) {
-        lv_obj_set_style_opa(
-            actions.moon, selected ? LV_OPA_COVER : 200, 0);
-        if(dark)
-            lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(actions.moon, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
 static void refresh_action_selection(void)
 {
     int index;
@@ -241,103 +183,17 @@ static void refresh_action_selection(void)
                 : (selected ? COLOR_ACCENT : COLOR_WHITE)), 0);
         lv_obj_set_style_border_opa(
             actions.cells[index], selected ? 170 : 48, 0);
-        if(actions.icons[index] != NULL)
-            lv_obj_set_style_opa(
-                actions.icons[index],
-                selected ? LV_OPA_COVER : 200, 0);
+        lv_obj_set_style_opa(
+            actions.icons[index], selected ? LV_OPA_COVER : 200, 0);
     }
-    refresh_appearance_button();
-    if(actions.caption != NULL &&
-       lv_obj_is_valid(actions.caption))
-        CP_LV_LABEL_SET_TEXT(
-            actions.caption, action_title(actions.selected));
-}
-
-/* One stroked arc of the moon outline. No fill, no
- * background arc and no knob: only the 2 px ink line. */
-static void make_glyph_arc(
-    lv_obj_t *parent, int x, int y, int size,
-    int start_angle, int end_angle)
-{
-    lv_obj_t *arc = lv_arc_create(parent);
-
-    lv_obj_set_pos(arc, x, y);
-    lv_obj_set_size(arc, size, size);
-    lv_arc_set_rotation(arc, 0);
-    lv_arc_set_bg_angles(arc, 0, 360);
-    lv_arc_set_angles(arc, start_angle, end_angle);
-    lv_obj_remove_flag(arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_pad_all(arc, 0, LV_PART_MAIN);
-    lv_obj_set_style_pad_all(arc, 0, LV_PART_INDICATOR);
-    lv_obj_set_style_pad_all(arc, 0, LV_PART_KNOB);
-    lv_obj_set_style_bg_opa(arc, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_bg_opa(arc, LV_OPA_TRANSP, LV_PART_KNOB);
-    lv_obj_set_style_arc_opa(arc, LV_OPA_TRANSP, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 2, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(
-        arc, lv_color_hex(ink_color()), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_opa(
-        arc, LV_OPA_COVER, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_rounded(
-        arc, true, LV_PART_INDICATOR);
-}
-
-/* Line-only sun/moon in the same ink as the other three
- * icons. Both glyphs stay inside the centred 28x28 box
- * (7..35) that the 28 px icon assets occupy in the
- * 42 px circle, so nothing spills past the glass disc. */
-static void make_appearance_glyphs(lv_obj_t *circle)
-{
-    const int center = HOME_ACTION_ICON_CIRCLE_SIZE / 2;
-    int i;
-    lv_obj_t *ring;
-
-    /* Sun: ink ring with eight short ink rays. */
-    actions.sun = make_box(circle, 0, 0,
-        HOME_ACTION_ICON_CIRCLE_SIZE,
-        HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
-        LV_OPA_TRANSP);
-    lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_CLICKABLE);
-    for(i = 0; i < 8; ++i) {
-        lv_obj_t *ray = make_box(actions.sun,
-            center - 1, center - 14, 2, 5, 1,
-            ink_color(), LV_OPA_COVER);
-
-        lv_obj_remove_flag(ray, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_set_style_transform_pivot_x(ray, 1, 0);
-        lv_obj_set_style_transform_pivot_y(ray, 14, 0);
-        lv_obj_set_style_transform_rotation(ray, i * 450, 0);
-    }
-    ring = make_box(actions.sun, center - 7, center - 7,
-        14, 14, LV_RADIUS_CIRCLE, 0x000000, LV_OPA_TRANSP);
-    lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_border_width(ring, 2, 0);
-    lv_obj_set_style_border_color(
-        ring, lv_color_hex(ink_color()), 0);
-    lv_obj_set_style_border_opa(ring, LV_OPA_COVER, 0);
-
-    /* Moon: crescent outline from two ink arcs whose
-     * tips meet on the right; the inside stays clear
-     * glass instead of an opaque cut-out disc. */
-    actions.moon = make_box(circle, 0, 0,
-        HOME_ACTION_ICON_CIRCLE_SIZE,
-        HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
-        LV_OPA_TRANSP);
-    lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_CLICKABLE);
-    make_glyph_arc(actions.moon, center - 12, center - 12,
-        24, 60, 300);
-    make_glyph_arc(actions.moon, center - 4, center - 10,
-        20, 90, 270);
 }
 
 static void show_action_list(void)
 {
     const int width = 236;
-    const int height = 124;
+    const int height = 108;
     const int inset = 12;
-    /* 12 + 4*47 + 3*8 + 12 = 236: four equal cells with
-     * equal side insets and no leftover pixels. */
-    const int gap = 8;
+    const int gap = 7;
     const int cells_y = 35;
     const int cell_height = 58;
     const int cells_width = width - 2 * inset;
@@ -360,13 +216,8 @@ static void show_action_list(void)
         const enum home_action action = (enum home_action)index;
         const lv_image_dsc_t *asset =
             crazypod_home_action_icon_asset(action_icon(action));
-        bool scaled_icon = asset == NULL;
-
-        if(scaled_icon)
-            asset = crazypod_menu_icon_asset(action_icon(action));
         lv_obj_t *circle;
         int x = inset + index * (cell_width + gap);
-        (void)scaled_icon;
 
         actions.cells[index] = make_box(
             actions.panel, x, cells_y,
@@ -378,30 +229,14 @@ static void show_action_list(void)
             HOME_ACTION_ICON_CIRCLE_SIZE,
             LV_RADIUS_CIRCLE, ink_color(), 20);
         lv_obj_center(circle);
-        actions.circles[index] = circle;
-        if(action == HOME_ACTION_APPEARANCE) {
-            make_appearance_glyphs(circle);
-            continue;
-        }
         actions.icons[index] = lv_image_create(circle);
         lv_image_set_src(actions.icons[index], asset);
-        if(scaled_icon)
-            lv_image_set_scale(actions.icons[index], 512);
         lv_obj_set_style_image_recolor(
             actions.icons[index], lv_color_hex(ink_color()), 0);
         lv_obj_set_style_image_recolor_opa(
             actions.icons[index], LV_OPA_COVER, 0);
         lv_obj_center(actions.icons[index]);
     }
-    actions.caption = make_label(
-        actions.panel, action_title(actions.selected),
-        &lv_font_montserrat_10, ink_color(), 220);
-    lv_obj_set_pos(actions.caption, inset, cells_y + cell_height + 7);
-    lv_obj_set_width(actions.caption, width - 2 * inset);
-    lv_obj_set_style_text_align(
-        actions.caption, LV_TEXT_ALIGN_CENTER, 0);
-    lv_label_set_long_mode(
-        actions.caption, LV_LABEL_LONG_MODE_DOTS);
     refresh_action_selection();
 }
 
@@ -557,14 +392,6 @@ static void adjust_level(int direction)
 static void activate(void)
 {
     if(actions.adjusting) {
-        show_action_list();
-        return;
-    }
-    if(actions.selected == HOME_ACTION_APPEARANCE) {
-        if(actions.callbacks.toggle_appearance != NULL)
-            actions.callbacks.toggle_appearance();
-        /* Stay open, rebuilt in the new mode so the
-         * panel, button and caption all follow. */
         show_action_list();
         return;
     }

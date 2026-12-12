@@ -3,9 +3,7 @@
 #ifdef IPOD_6G
 
 #include "../../crazypod_appearance.h"
-#include "../../crazypod_appearance_mode.h"
 #include "../features/music/crazypod_music_feature.h"
-#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
 #include "../navigation/crazypod_route_query.h"
 #include "../navigation/crazypod_ui_routes.h"
@@ -32,17 +30,15 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
 {
     int count = crazypod_route_query_item_count(
         state, crazypod_music_search_query());
-    /* Same rule as the route renderer: every app list
-     * is wide and follows the global light/dark mode.
-     * The incremental refresh must use the same
-     * visible-row count as the full render or the
-     * selection window drifts away from the rows on
-     * screen. */
-    bool light = crazypod_appearance_route_light(
-        crazypod_appearance_dark());
-    bool wide = true;
+    /* Same rule as the route renderer: music stays dark,
+     * every other app list is the wide light layout. The
+     * incremental refresh must use the same visible-row
+     * count as the full render or the selection window
+     * drifts away from the rows on screen. */
+    bool light =
+        (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING;
     int visible_rows =
-        wide ? VISIBLE_ROWS_LIGHT : VISIBLE_ROWS_DARK;
+        light ? VISIBLE_ROWS_LIGHT : VISIBLE_ROWS_DARK;
     int start;
     int row;
 
@@ -75,10 +71,15 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
                 state, index) : "",
             selected, light,
             selected ? 255 : 195,
-            light ? COLOR_LIGHT_PANEL : 0x101014,
-            light ? COLOR_LIGHT_SELECTED : 0x2C2C34,
-            light ? COLOR_LIGHT_SELECTED : 0x2C2C34,
-            false,
+            light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+            light ? COLOR_LIGHT_SELECTED :
+                highlight_color(
+                    crazypod_appearance_get()->primary_color),
+            light ? COLOR_LIGHT_SELECTED :
+                highlight_color(
+                    crazypod_appearance_get()->secondary_color),
+            !light &&
+                crazypod_appearance_get()->highlight_style != 0,
             icon, selected ? 255 : 170,
             marker_text, selected ? 205 : 140);
     }
@@ -88,8 +89,8 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
 
         crazypod_ui_menu_scroll_thumb(
             count, state->selected, visible_rows,
-            wide ? SCROLL_Y_LIGHT : SCROLL_Y_DARK,
-            wide ? SCROLL_HEIGHT_LIGHT : SCROLL_HEIGHT_DARK,
+            light ? SCROLL_Y_LIGHT : SCROLL_Y_DARK,
+            light ? SCROLL_HEIGHT_LIGHT : SCROLL_HEIGHT_DARK,
             12, &thumb_y, &thumb_height);
         crazypod_menu_list_refresh_scroll(thumb_y, thumb_height);
     }

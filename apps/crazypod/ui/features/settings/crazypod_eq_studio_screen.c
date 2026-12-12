@@ -17,18 +17,6 @@
 #define AMBER 0xFFB340
 #define GAIN_MAX 240
 #define INK 0x141418
-static bool eq_light(void)
-{
-    return crazypod_ui_widget_light_mode();
-}
-static uint32_t eq_ink(void)
-{
-    return eq_light() ? INK : WHITE;
-}
-static uint32_t eq_muted(void)
-{
-    return eq_light() ? 0x5F5F68 : MUTED;
-}
 
 /* The active chip sits on the user-chosen primary color,
  * which can be white, amber or cyan; white text on those
@@ -49,11 +37,10 @@ static void chip(
 {
     lv_obj_t *box = crazypod_ui_widget_box(
         parent, x, 196, 58, 21, 9,
-        active ? primary_color : eq_ink(),
-        active ? 210 : 20);
+        active ? primary_color : WHITE, active ? 210 : 20);
     lv_obj_t *label = crazypod_ui_widget_label(
         box, title, &lv_font_montserrat_8,
-        active ? chip_text_color(primary_color) : eq_ink(),
+        active ? chip_text_color(primary_color) : WHITE,
         active ? 255 : 195);
 
     lv_obj_set_width(label, 58);
@@ -90,24 +77,23 @@ void crazypod_eq_studio_screen_render(
 
     crazypod_ui_widget_box(
         parent, 0, 0, LCD_WIDTH, LCD_HEIGHT, 0,
-        eq_light() ? 0xFFFFFF : 0x050508,
-        LV_OPA_COVER);
+        0x050508, LV_OPA_COVER);
     crazypod_ui_widget_box(
-        parent, 0, 29, LCD_WIDTH, 35, 0, eq_light() ? 0xF2F2F5 : 0x101017, 235);
+        parent, 0, 29, LCD_WIDTH, 35, 0, 0x101017, 235);
     label = crazypod_ui_widget_label(
-        parent, CP_TR("EQ Studio"), metadata_font, eq_ink(), 245);
+        parent, CP_TR("EQ Studio"), metadata_font, WHITE, 245);
     lv_obj_set_pos(label, 14, 39);
     lv_obj_set_width(label, 120);
     label = crazypod_ui_widget_label(
         parent, model->enabled ? CP_TR("On") : CP_TR("Bypass"),
         &lv_font_montserrat_10,
-        model->enabled ? GREEN : eq_muted(), 240);
+        model->enabled ? GREEN : MUTED, 240);
     lv_obj_set_width(label, 60);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 190, 41);
     label = crazypod_ui_widget_label(
         parent, model->editing ? CP_TR("EDIT") : CP_TR("BROWSE"),
-        &lv_font_montserrat_8, eq_ink(), 215);
+        &lv_font_montserrat_8, WHITE, 190);
     lv_obj_set_width(label, 54);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 252, 42);
@@ -123,7 +109,7 @@ void crazypod_eq_studio_screen_render(
     snprintf(text, sizeof(text), "%s  %s  %s",
              frequency_text, gain_text, q_text);
     label = crazypod_ui_widget_label(
-        parent, text, &lv_font_montserrat_10, eq_ink(), 220);
+        parent, text, &lv_font_montserrat_10, WHITE, 220);
     lv_obj_set_pos(label, 14, 66);
     lv_obj_set_width(label, 198);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -136,20 +122,20 @@ void crazypod_eq_studio_screen_render(
     snprintf(text, sizeof(text), CP_FMT("Precut %s"), precut_text);
     label = crazypod_ui_widget_label(
         parent, text, &lv_font_montserrat_8,
-        clipping_risk ? AMBER : eq_ink(),
+        clipping_risk ? AMBER : WHITE,
         clipping_risk ? 245 : 190);
     lv_obj_set_width(label, 90);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 216, 68);
 
     crazypod_ui_widget_box(
-        parent, 14, 124, 292, 1, 0, eq_ink(), 70);
+        parent, 14, 124, 292, 1, 0, WHITE, 70);
     crazypod_ui_widget_box(
-        parent, 14, 84, 292, 1, 0, eq_ink(), 18);
+        parent, 14, 84, 292, 1, 0, WHITE, 18);
     crazypod_ui_widget_box(
-        parent, 14, 163, 292, 1, 0, eq_ink(), 18);
+        parent, 14, 163, 292, 1, 0, WHITE, 18);
     label = crazypod_ui_widget_label(
-        parent, CP_TR("0 dB"), &lv_font_montserrat_8, eq_ink(), 200);
+        parent, CP_TR("0 dB"), &lv_font_montserrat_8, WHITE, 165);
     lv_obj_set_pos(label, 16, 106);
 
     for(index = 0; index < EQ_NUM_BANDS; ++index) {
@@ -173,7 +159,7 @@ void crazypod_eq_studio_screen_render(
         if(index == model->band) {
             lv_obj_set_style_border_width(bar, 1, 0);
             lv_obj_set_style_border_color(
-                bar, lv_color_hex(eq_ink()), 0);
+                bar, lv_color_hex(WHITE), 0);
             /* A charcoal primary would vanish on the
              * black background; the white outline keeps
              * the selected bar visible for any color. */
@@ -184,7 +170,7 @@ void crazypod_eq_studio_screen_render(
             LV_RADIUS_CIRCLE, color, opacity);
         label = crazypod_ui_widget_label(
             parent, fixed_labels[index], &lv_font_montserrat_8,
-            index == model->band ? eq_ink() : eq_muted(),
+            index == model->band ? WHITE : MUTED,
             index == model->band ? 245 : 205);
         lv_obj_set_width(label, 28);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -192,15 +178,15 @@ void crazypod_eq_studio_screen_render(
     }
 
     crazypod_ui_widget_box(
-        parent, 0, 174, LCD_WIDTH, 44, 0, eq_light() ? 0xF2F2F5 : 0x111119, 235);
+        parent, 0, 174, LCD_WIDTH, 44, 0, 0x111119, 235);
     label = crazypod_ui_widget_label(
         parent, fixed_labels[model->band],
-        &lv_font_montserrat_16, eq_ink(), 245);
+        &lv_font_montserrat_16, WHITE, 245);
     lv_obj_set_pos(label, 14, 175);
     lv_obj_set_width(label, 44);
     label = crazypod_ui_widget_label(
         parent, crazypod_eq_studio_band_role(model->band),
-        &lv_font_montserrat_8, eq_ink(), 215);
+        &lv_font_montserrat_8, WHITE, 190);
     lv_obj_set_pos(label, 62, 177);
     lv_obj_set_width(label, 75);
     label = crazypod_ui_widget_label(
@@ -212,7 +198,7 @@ void crazypod_eq_studio_screen_render(
     label = crazypod_ui_widget_label(
         parent,
         model->editing ? CP_TR("Wheel adjusts") : CP_TR("Wheel selects"),
-        &lv_font_montserrat_8, eq_ink(), 215);
+        &lv_font_montserrat_8, WHITE, 190);
     lv_obj_set_pos(label, 205, 177);
     lv_obj_set_width(label, 98);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
@@ -227,16 +213,16 @@ void crazypod_eq_studio_screen_render(
          model->mode == CRAZYPOD_EQ_STUDIO_PRECUT, primary_color);
 
     crazypod_ui_widget_box(
-        parent, 0, 218, LCD_WIDTH, 22, 0, eq_light() ? 0xFFFFFF : 0x050508, 245);
+        parent, 0, 218, LCD_WIDTH, 22, 0, 0x050508, 245);
     label = crazypod_ui_widget_label(
-        parent, CP_TR("Menu Done"), &lv_font_montserrat_8, eq_ink(), 215);
+        parent, CP_TR("Menu Done"), &lv_font_montserrat_8, WHITE, 190);
     lv_obj_set_pos(label, 14, 225);
     label = crazypod_ui_widget_label(
-        parent, CP_TR("Select Edit"), &lv_font_montserrat_8, eq_ink(), 230);
+        parent, CP_TR("Select Edit"), &lv_font_montserrat_8, WHITE, 230);
     lv_obj_set_pos(label, 113, 225);
     label = crazypod_ui_widget_label(
         parent, model->editing ? CP_TR("Play Mode") : CP_TR("Play A/B"),
-        &lv_font_montserrat_8, eq_ink(), 215);
+        &lv_font_montserrat_8, WHITE, 190);
     lv_obj_set_width(label, 82);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 224, 225);

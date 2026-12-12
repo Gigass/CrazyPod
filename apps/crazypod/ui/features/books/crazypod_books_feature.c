@@ -7,7 +7,6 @@
 #include "kernel.h"
 #include <stdio.h>
 
-#include "../../../crazypod_appearance_mode.h"
 #include "../../../crazypod_books.h"
 #include "crazypod_book_session.h"
 #include "crazypod_book_reader_input.h"
@@ -438,7 +437,7 @@ bool crazypod_books_feature_render(
     const struct route_state *state, lv_obj_t *parent)
 {
     if(state->route == BOOKS_ROUTE_READER) {
-        int theme = crazypod_books_feature_effective_theme();
+        int theme = crazypod_books_theme();
 
         crazypod_books_screen_render_reader(
             parent, state->group,
@@ -550,18 +549,6 @@ void crazypod_books_feature_flush_progress(void)
 {
     reader_view.progress_flush_tick = 0;
     (void)crazypod_books_flush_progress();
-}
-
-/* The reader paper follows the global mode: dark mode
- * uses the dark paper (theme 3); light mode keeps the
- * chosen light paper and maps the dark paper to white. */
-int crazypod_books_feature_effective_theme(void)
-{
-    int theme = crazypod_books_theme();
-
-    if(crazypod_appearance_dark())
-        return 3;
-    return theme == 3 ? 1 : theme;
 }
 
 const uint32_t *crazypod_books_feature_page_colors(void)

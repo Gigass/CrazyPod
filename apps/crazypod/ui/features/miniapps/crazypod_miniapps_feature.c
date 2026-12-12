@@ -117,9 +117,7 @@ bool crazypod_miniapps_feature_render(
             ? crazypod_gameboy_screen_error(gameboy_result)
             : CP_TR("Add .gb or .gbc files to /MiniApps/Games");
         lv_obj_t *label = crazypod_ui_widget_label(
-            parent, text, &lv_font_montserrat_12,
-            crazypod_ui_widget_light_mode() ? 0x5F5F68
-                                            : 0xB8B8C2, 255);
+            parent, text, &lv_font_montserrat_12, primary_color, 255);
 
         lv_obj_set_pos(label, 24, 90);
         lv_obj_set_width(label, 272);

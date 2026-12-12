@@ -60,8 +60,8 @@ void crazypod_empty_state_render(
             geometry.width, geometry.height, 14, 0xFFFFFF, 246);
         lv_obj_set_style_border_width(panel, 1, 0);
         lv_obj_set_style_border_color(
-            panel, lv_color_hex(0xD9D9DE), 0);
-        lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
+            panel, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(panel, 10, 0);
     }
     else {
         crazypod_overlay_glass_prepare(true);

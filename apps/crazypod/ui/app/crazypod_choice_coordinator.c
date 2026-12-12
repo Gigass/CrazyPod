@@ -69,6 +69,10 @@ static bool route_is_confirmation(enum crazypod_route route)
     switch(route) {
     case PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM:
     case PHOTOS_ROUTE_DELETE_VIDEO_CONFIRM:
+    case NOTES_ROUTE_DISCARD_CONFIRM:
+    case NOTES_ROUTE_DELETE_CONFIRM:
+    case NOTES_ROUTE_PERMANENT_CONFIRM:
+    case NOTES_ROUTE_EMPTY_TRASH_CONFIRM:
     case BOOKS_ROUTE_DELETE_CONFIRM:
     case CLOCK_ROUTE_SLEEP_TIMER:
     case WORKOUT_ROUTE_FINISH_CONFIRM:
@@ -361,10 +365,18 @@ static bool item_color(
         if(state == NULL)
             return false;
         if(route_is_confirmation(state->route) ||
+           (state->route == NOTES_ROUTE_EXIT_ACTIONS && index == 2) ||
+           (state->route == NOTES_ROUTE_ACTIONS && index == 3) ||
+           (state->route == NOTES_ROUTE_DELETED_ACTIONS && index == 1) ||
            (state->route == BOOKS_ROUTE_ACTIONS && index == 5) ||
            (state->route == CALENDAR_ROUTE_ACTIONS && index == 1) ||
            (state->route == DIY_ROUTE_PRESET_EDIT && index == 2)) {
             *color = 0xFF4D59;
+            return true;
+        }
+        if((state->route == NOTES_ROUTE_EXIT_ACTIONS && index == 0) ||
+           (state->route == NOTES_ROUTE_DELETED_ACTIONS && index == 0)) {
+            *color = 0x47E69A;
             return true;
         }
     }
@@ -849,6 +861,13 @@ bool crazypod_choice_coordinator_route_should_overlay(
 {
     switch(route) {
     case SETTINGS_ROUTE_MAIN_MENU_ACTIONS:
+    case NOTES_ROUTE_EXIT_ACTIONS:
+    case NOTES_ROUTE_DISCARD_CONFIRM:
+    case NOTES_ROUTE_ACTIONS:
+    case NOTES_ROUTE_DELETED_ACTIONS:
+    case NOTES_ROUTE_DELETE_CONFIRM:
+    case NOTES_ROUTE_PERMANENT_CONFIRM:
+    case NOTES_ROUTE_EMPTY_TRASH_CONFIRM:
     case BOOKS_ROUTE_ACTIONS:
     case BOOKS_ROUTE_DELETE_CONFIRM:
     case CLOCK_ROUTE_SLEEP_TIMER:

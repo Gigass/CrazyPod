@@ -133,11 +133,11 @@ void crazypod_menu_screen_render(
                 LV_SYMBOL_FILE,
                 CP_TR("No Mini Apps"),
                 CP_TR("Copy a CPK directly to /MiniApps."));
-        else if(state->route == NOTES_ROUTE_MENU)
+        else if(state->route == NOTES_ROUTE_DELETED)
             crazypod_empty_state_render(context->parent,
                 LV_SYMBOL_EDIT,
-                CP_TR("No Notes"),
-                CP_TR("Add TXT or MD files to /Notes."));
+                CP_TR("Deleted Is Empty"),
+                CP_TR("Deleted notes can be restored from here."));
         else if(state->route == BOOKS_ROUTE_LIBRARY)
             crazypod_empty_state_render(context->parent,
                 LV_SYMBOL_FILE,
@@ -247,7 +247,7 @@ void crazypod_menu_screen_render(
                 lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
             crazypod_menu_list_bind_bar(row, row_bar);
         }
-        if(selected && !context->light_theme && !wide) {
+        if(selected && !context->light_theme) {
             lv_obj_t *accent = make_box(
                 row_box, 0, 8, 3, row_height - 16, 2,
                 0xFA233B, LV_OPA_COVER);

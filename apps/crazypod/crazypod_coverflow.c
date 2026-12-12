@@ -17,7 +17,6 @@
 #include "crazypod_coverflow.h"
 #include "crazypod_coverflow_motion.h"
 #include "crazypod_frameclock.h"
-#include "crazypod_appearance_mode.h"
 #include "crazypod_music.h"
 
 #define FLOW_CACHE_SLOTS CRAZYPOD_COVERFLOW_ARTWORK_SLOTS
@@ -186,8 +185,7 @@ static inline fb_data blend565(fb_data foreground, fb_data background,
 static void clear_flow_area(void)
 {
     fb_data *pixels = framebuffer();
-    fb_data color = crazypod_appearance_dark()
-        ? LCD_RGBPACK(16, 16, 20) : LCD_RGBPACK(255, 255, 255);
+    fb_data color = LCD_RGBPACK(0, 0, 0);
     int y;
 
     for(y = FLOW_TOP; y < FLOW_BOTTOM; ++y)
@@ -395,27 +393,6 @@ static fb_data placeholder_sample(int album_index, int x, int y,
     dx = x - width / 2;
     dy = y - height / 2;
     radius_squared = dx * dx + dy * dy;
-    if(!crazypod_appearance_dark()) {
-        /* Light placeholder: pale grey sleeve like the
-         * artwork widget, not the dark disc. */
-        int light_base = 232 - ((unsigned)album_index & 3) * 4;
-
-        gradient = 240 - (y * 24 >> 7);
-        color = LCD_RGBPACK(light_base * gradient >> 8,
-                            light_base * gradient >> 8,
-                            (light_base + 4) * gradient >> 8);
-        if(x < 3 || x >= width - 3 || y < 3 ||
-           y >= height - 3)
-            return LCD_RGBPACK(217, 217, 222);
-        if(radius_squared <= outer_radius * outer_radius) {
-            fb_data disc = LCD_RGBPACK(201, 201, 209);
-
-            if(radius_squared <= inner_radius * inner_radius)
-                disc = LCD_RGBPACK(95, 95, 104);
-            return blend565(disc, color, 218);
-        }
-        return color;
-    }
     gradient = 188 + (y * 52 >> 7);
     color = LCD_RGBPACK(base * gradient >> 8,
                         base * gradient >> 8,
