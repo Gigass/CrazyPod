@@ -159,7 +159,7 @@ static lv_obj_t *render_video_card(
     lv_obj_set_style_border_width(card, 2, 0);
     lv_obj_set_style_border_color(
         card, lv_color_hex(0xAEB7C7), 0);
-    lv_obj_set_style_border_opa(card, 120, 0);
+    lv_obj_set_style_border_opa(card, 190, 0);
     if(video_index >= 0) {
         poster = crazypod_video_poster(video_index);
         if(context->defer_media) {
@@ -174,7 +174,7 @@ static lv_obj_t *render_video_card(
     else {
         lv_obj_t *empty = make_label(
             card, LV_SYMBOL_IMAGE, &lv_font_montserrat_24,
-            COLOR_WHITE, 55);
+            COLOR_WHITE, 150);
         lv_obj_center(empty);
     }
     play = make_box(
