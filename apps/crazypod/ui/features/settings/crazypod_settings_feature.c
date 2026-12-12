@@ -99,6 +99,17 @@ bool crazypod_settings_feature_item_detail(
         enum crazypod_app_id id =
             crazypod_apps_ordered_id(index);
 
+        if(crazypod_settings_main_menu_reordering() &&
+           index == state->selected) {
+            /* Reorder hint used to live on the preview
+             * card, which light pages no longer render. */
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%s \u00b7 %s"),
+                     CP_FMT("Wheel adjusts"),
+                     CP_FMT("Menu Done"));
+            *detail = buffer;
+            return true;
+        }
         snprintf(buffer, sizeof(buffer),
                  CP_FMT("%s \u00b7 Position %d"),
                  crazypod_apps_is_enabled(id)

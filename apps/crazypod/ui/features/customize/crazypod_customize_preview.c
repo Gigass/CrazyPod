@@ -21,6 +21,20 @@
 
 #define COLOR_WHITE 0xFFFFFF
 
+#define COLOR_INK 0x141418
+
+/* White/amber/cyan swatches need a dark symbol; a white
+ * symbol on them is invisible. */
+static uint32_t symbol_color(uint32_t swatch_color)
+{
+    unsigned luminance =
+        ((swatch_color >> 16) & 0xFF) * 299 +
+        ((swatch_color >> 8) & 0xFF) * 587 +
+        (swatch_color & 0xFF) * 114;
+
+    return luminance > 140000 ? COLOR_INK : COLOR_WHITE;
+}
+
 struct crazypod_customize_preview_model {
     const char *title;
     const char *detail;
@@ -246,12 +260,12 @@ static void render_editor(
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_HOR, 0);
     label = crazypod_ui_widget_label(
         card, LV_SYMBOL_KEYBOARD, &lv_font_montserrat_16,
-        COLOR_WHITE, 225);
+        symbol_color(primary_color), 240);
     lv_obj_set_pos(label, 10, 9);
     label = crazypod_ui_widget_label(
         card, value != NULL && value[0] != '\0' ? value : CP_TR("New name"),
-        &lv_font_montserrat_12, COLOR_WHITE,
-        value != NULL && value[0] != '\0' ? 255 : 130);
+        &lv_font_montserrat_12, symbol_color(primary_color),
+        value != NULL && value[0] != '\0' ? 255 : 195);
     lv_obj_set_pos(label, 10, 35);
     lv_obj_set_size(label, 98, 23);
     crazypod_marquee_configure_centered(label, true);
@@ -289,7 +303,7 @@ void crazypod_customize_feature_render_preview(
     }
     label = crazypod_ui_widget_label(
         swatch, model.symbol, &lv_font_montserrat_24,
-        COLOR_WHITE, 225);
+        symbol_color(model.swatch_color), 240);
     lv_obj_center(label);
     crazypod_preview_make_caption(
         parent, model.title, &lv_font_montserrat_12,
