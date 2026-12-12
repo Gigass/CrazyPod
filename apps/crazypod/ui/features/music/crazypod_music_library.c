@@ -132,8 +132,8 @@ static void render_loading(void)
         snprintf(detail, sizeof(detail), "%s", timed);
     }
     detail_label = crazypod_ui_widget_label(
-        library.host.parent, detail, &lv_font_montserrat_8,
-        COLOR_WHITE, 110);
+        library.host.parent, detail, &lv_font_montserrat_10,
+        COLOR_WHITE, 185);
     library.loading_detail = detail_label;
     lv_obj_set_width(detail_label, 260);
     lv_obj_set_style_text_align(
@@ -144,12 +144,12 @@ static void render_loading(void)
             library.host.parent,
             CP_TR("Press MENU to go back. "
                   "Re-entering will retry."),
-            &lv_font_montserrat_8, COLOR_WHITE, 110);
+            &lv_font_montserrat_10, COLOR_WHITE, 185);
 
         lv_obj_set_width(hint, 260);
         lv_obj_set_style_text_align(
             hint, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(hint, 30, 175);
+        lv_obj_set_pos(hint, 30, 182);
     }
 }
 

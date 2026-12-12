@@ -140,12 +140,16 @@ static lv_obj_t *make_procedural_record_sleeve(
     return sleeve;
 }
 static void add_flat_text(
-    lv_obj_t *parent, const char *text, int x, int y,
+    lv_obj_t *parent, const char *text, int x, int y, int width,
     const lv_font_t *font, uint32_t color, lv_opa_t opa)
 {
     lv_obj_t *label = lv_label_create(parent);
 
     lv_obj_set_pos(label, x, y);
+    /* Long titles/artists must ellipsize inside the card
+     * instead of spilling past its right edge. */
+    lv_obj_set_width(label, width);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_font(label, font, 0);
     lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
     lv_obj_set_style_text_opa(label, opa, 0);
@@ -177,14 +181,14 @@ void crazypod_music_root_preview_render(
 
     add_flat_text(
         card, have_current ? current.title : CP_TR("Now Playing"),
-        14, 138, crazypod_runtime_font_at_size_weight(16, 700),
+        14, 138, 112, crazypod_runtime_font_at_size_weight(16, 700),
         COLOR_WHITE, LV_OPA_COVER);
     add_flat_text(
         card,
         have_current && current.artist[0] != '\0'
             ? current.artist : CP_TR("Local Music"),
-        14, 160, crazypod_runtime_font_at_size_weight(10, 400),
-        0xA8A8B0, LV_OPA_COVER);
+        14, 160, 112, crazypod_runtime_font_at_size_weight(10, 400),
+        0xC6C6CE, LV_OPA_COVER);
 
     bar = crazypod_ui_widget_box(
         card, 14, 176, 112, 1, 0, 0xFFFFFF, 24);
@@ -195,7 +199,7 @@ void crazypod_music_root_preview_render(
     crazypod_ui_widget_box(card, 18, 187, 2, 4, 1, 0xFA233B,
                            LV_OPA_COVER);
     add_flat_text(
-        card, CP_TR("Now Playing"), 26, 180,
+        card, CP_TR("Now Playing"), 26, 180, 100,
         crazypod_runtime_font_at_size_weight(10, 400),
         0xFFFFFF, 220);
 }

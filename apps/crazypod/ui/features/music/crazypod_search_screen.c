@@ -15,6 +15,7 @@
 #include "crazypod_search_screen.h"
 
 #define COLOR_WHITE 0xFFFFFF
+#define COLOR_DETAIL 0x08080D
 #define CRAZYPOD_VISIBLE_ROWS 6
 #define CRAZYPOD_SEARCH_PREVIEW_ROWS 2
 #define CRAZYPOD_MENU_HEADER_X 16
@@ -43,6 +44,33 @@ static lv_obj_t *make_label(
         parent, text, font, color, opacity);
 }
 
+/* The query highlight uses the user's appearance colors, which
+ * can be white/cyan/amber: white text on those is unreadable,
+ * so pick dark ink when the highlight gradient is light.
+ * Static per render; no per-frame work. (The selected letter
+ * row has the same issue, but its label color is owned by the
+ * shared menu-list refresh, which does not set text color.) */
+static uint32_t highlight_ink(
+    const struct crazypod_search_screen_context *context)
+{
+    uint32_t colors[2] = {
+        context->primary_color, context->secondary_color
+    };
+    unsigned luminance = 0;
+    int i;
+
+    for(i = 0; i < (context->gradient_highlight ? 2 : 1); ++i) {
+        unsigned red = (colors[i] >> 16) & 0xff;
+        unsigned green = (colors[i] >> 8) & 0xff;
+        unsigned blue = colors[i] & 0xff;
+
+        luminance += (54 * red + 183 * green + 19 * blue) >> 8;
+    }
+    if(context->gradient_highlight)
+        luminance /= 2;
+    return luminance >= 118 ? COLOR_DETAIL : COLOR_WHITE;
+}
+
 void crazypod_search_screen_render(
     const struct route_state *state,
     const struct crazypod_search_screen_context *context)
@@ -54,13 +82,14 @@ void crazypod_search_screen_render(
         ? crazypod_music_search_count(context->query) : 0;
     lv_obj_t *label;
     lv_obj_t *query_box;
+    uint32_t ink = highlight_ink(context);
     char text[96];
 
     crazypod_menu_list_reset(state->route);
 
     label = make_label(context->parent, CP_TR("SEARCH"),
                        context->metadata_font,
-                       COLOR_WHITE, 85);
+                       COLOR_WHITE, 165);
     lv_obj_set_pos(label, CRAZYPOD_MENU_HEADER_X,
                    CRAZYPOD_MENU_HEADER_Y);
     lv_obj_set_width(label, CRAZYPOD_MENU_HEADER_WIDTH);
@@ -83,14 +112,15 @@ void crazypod_search_screen_render(
     }
     label = make_label(query_box, LV_SYMBOL_KEYBOARD,
                        &lv_font_montserrat_12,
-                       COLOR_WHITE, context->query[0] != '\0' ? 235 : 90);
+                       context->query[0] != '\0' ? ink : COLOR_WHITE,
+                       context->query[0] != '\0' ? 235 : 155);
     lv_obj_set_pos(label, 10, 12);
     label = make_label(query_box,
                        context->query[0] != '\0'
                            ? context->query : CP_TR("Start typing"),
                        context->metadata_font,
-                       COLOR_WHITE,
-                       context->query[0] != '\0' ? 255 : 120);
+                       context->query[0] != '\0' ? ink : COLOR_WHITE,
+                       context->query[0] != '\0' ? 255 : 180);
     lv_obj_set_pos(label, 31, 10);
     lv_obj_set_width(label, 92);
     lv_obj_set_height(label, 23);
@@ -132,7 +162,7 @@ void crazypod_search_screen_render(
         label = make_label(row_box, title != NULL ? title : "",
                            context->metadata_font,
                            COLOR_WHITE,
-                           selected ? 255 : 150);
+                           selected ? 255 : 195);
         lv_obj_set_width(label, 104);
         crazypod_ui_widget_align_row_label(
             label, 14, CRAZYPOD_UI_ROW_LABEL_TEXT);
@@ -141,7 +171,7 @@ void crazypod_search_screen_render(
         marker = make_label(row_box,
                             selected ? LV_SYMBOL_PLAY : "",
                             &lv_font_montserrat_8,
-                            COLOR_WHITE, selected ? 205 : 75);
+                            COLOR_WHITE, selected ? 230 : 75);
         crazypod_ui_widget_align_row_label(
             marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);
         crazypod_menu_list_bind_row(row, row_box, label, marker);
@@ -157,7 +187,7 @@ void crazypod_search_screen_render(
                            ? text : CP_TR("Live results"),
                        &lv_font_montserrat_10,
                        COLOR_WHITE,
-                       context->query[0] != '\0' ? 205 : 105);
+                       context->query[0] != '\0' ? 225 : 175);
     lv_obj_set_pos(label, 182, 101);
     lv_obj_set_width(label, 112);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -165,21 +195,21 @@ void crazypod_search_screen_render(
     if(context->query[0] == '\0') {
         label = make_label(context->parent,
                            CP_TR("Choose a letter, then press Select."),
-                           &lv_font_montserrat_8,
-                           COLOR_WHITE, 100);
+                           &lv_font_montserrat_10,
+                           COLOR_WHITE, 190);
         lv_obj_set_pos(label, 182, 125);
         lv_obj_set_width(label, 112);
-        lv_obj_set_height(label, 40);
+        lv_obj_set_height(label, 52);
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     }
     else if(result_count <= 0) {
         label = make_label(context->parent,
                            CP_TR("No title, artist or album matched."),
-                           &lv_font_montserrat_8,
-                           COLOR_WHITE, 105);
+                           &lv_font_montserrat_10,
+                           COLOR_WHITE, 190);
         lv_obj_set_pos(label, 182, 125);
         lv_obj_set_width(label, 112);
-        lv_obj_set_height(label, 45);
+        lv_obj_set_height(label, 52);
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     }
     else {
@@ -193,15 +223,15 @@ void crazypod_search_screen_render(
                    context->query, i, &track))
                 continue;
             label = make_label(context->parent, track.title,
-                               &lv_font_montserrat_8,
-                               COLOR_WHITE, i == 0 ? 210 : 145);
+                               &lv_font_montserrat_10,
+                               COLOR_WHITE, i == 0 ? 240 : 205);
             lv_obj_set_pos(label, 182, y);
             lv_obj_set_width(label, 112);
             lv_obj_set_height(label, 15);
             lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
             label = make_label(context->parent, track.artist,
-                               &lv_font_montserrat_8,
-                               COLOR_WHITE, 75);
+                               &lv_font_montserrat_10,
+                               COLOR_WHITE, 170);
             lv_obj_set_pos(label, 182, y + 15);
             lv_obj_set_width(label, 112);
             lv_obj_set_height(label, 15);
@@ -212,14 +242,14 @@ void crazypod_search_screen_render(
     label = make_label(context->parent,
                        CP_TR("Wheel Choose  Select Action"),
                        &lv_font_montserrat_8,
-                       COLOR_WHITE, 125);
+                       COLOR_WHITE, 190);
     lv_obj_set_pos(label, 174, 200);
     lv_obj_set_width(label, 128);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     label = make_label(context->parent,
                        CP_TR("Choose View Results to listen"),
                        &lv_font_montserrat_8,
-                       COLOR_WHITE, 95);
+                       COLOR_WHITE, 170);
     lv_obj_set_pos(label, 174, 216);
     lv_obj_set_width(label, 128);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);

@@ -32,7 +32,12 @@
     (CRAZYPOD_NOW_COVER_Y + CRAZYPOD_NOW_LYRICS_COVER_SIZE - \
      CRAZYPOD_NOW_COVER_CAPTION_HEIGHT)
 #define CRAZYPOD_NOW_SHADE_COLOR 0x05070A
-#define CRAZYPOD_NOW_SHADE_OPA 96
+/* Must match SHADE_OPA in crazypod_now_presentation.c and
+ * NOW_SHADE_OPA in crazypod_now_playing_render.c: the text
+ * contrast color is computed for exactly this shade. At 96
+ * the backdrop was brighter than calculated and white text
+ * could land on a too-light background. */
+#define CRAZYPOD_NOW_SHADE_OPA 118
 #define CRAZYPOD_NOW_LYRICS_X 144
 #define CRAZYPOD_NOW_LYRICS_Y 61
 #define CRAZYPOD_NOW_LYRICS_WIDTH 158
@@ -369,6 +374,16 @@ void crazypod_now_screen_render(
                     CRAZYPOD_NOW_COVER_CAPTION_HEIGHT,
                     0, COLOR_WHITE, 34);
             }
+            /* The caption glass tint is only ~19% dark, so
+             * white title/artist text vanished on bright cover
+             * bottoms. One static scrim guarantees contrast. */
+            make_box(
+                context->parent,
+                CRAZYPOD_NOW_COVER_X,
+                CRAZYPOD_NOW_COVER_CAPTION_Y,
+                CRAZYPOD_NOW_LYRICS_COVER_SIZE,
+                CRAZYPOD_NOW_COVER_CAPTION_HEIGHT,
+                0, CRAZYPOD_NOW_SHADE_COLOR, 118);
             make_box(
                 context->parent,
                 CRAZYPOD_NOW_COVER_X,
@@ -393,7 +408,7 @@ void crazypod_now_screen_render(
                 context->parent,
                 track != NULL ? track->artist : CP_TR("Local Music"),
                 context->lyrics_context_font,
-                COLOR_WHITE, 180);
+                COLOR_WHITE, 225);
             lv_obj_set_size(artist, 96, 16);
             lv_obj_set_style_text_align(
                 artist, LV_TEXT_ALIGN_CENTER, 0);
@@ -414,7 +429,7 @@ void crazypod_now_screen_render(
             view->lyrics_previous = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_context_font,
-                content_color, 96);
+                content_color, 165);
             view->lyrics_current = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_current_font,
@@ -422,7 +437,7 @@ void crazypod_now_screen_render(
             view->lyrics_next = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_context_font,
-                content_color, 150);
+                content_color, 195);
             hide_label(view->lyrics_previous);
             hide_label(view->lyrics_current);
             hide_label(view->lyrics_next);
@@ -472,7 +487,7 @@ void crazypod_now_screen_render(
                 context->parent, 190, 143,
                 CRAZYPOD_UI_ICON_HEART,
                 favorite ? COLOR_FAVORITE : content_color,
-                favorite ? LV_OPA_COVER : 120);
+                favorite ? LV_OPA_COVER : 165);
             if(crazypod_queue_repeat() == REPEAT_ONE)
                 mode_icon = CRAZYPOD_UI_ICON_REPEAT_ONE;
             else if(crazypod_queue_repeat() == REPEAT_ALL)
@@ -503,19 +518,19 @@ void crazypod_now_screen_render(
     view->wave_tick = current_tick;
     view->progress_marker = make_box(
         view->wave_surface, 0, 14, 7, 7,
-        LV_RADIUS_CIRCLE, COLOR_WHITE, LV_OPA_COVER);
+        LV_RADIUS_CIRCLE, content_color, LV_OPA_COVER);
     lv_obj_set_style_shadow_width(view->progress_marker, 6, 0);
     lv_obj_set_style_shadow_color(
         view->progress_marker, lv_color_hex(context->primary_color), 0);
     lv_obj_set_style_shadow_opa(view->progress_marker, 190, 0);
     lv_obj_remove_flag(view->progress_marker, LV_OBJ_FLAG_CLICKABLE);
     view->elapsed = make_label(context->parent, "0:00",
-                             &lv_font_montserrat_8,
-                             COLOR_WHITE, 180);
+                             &lv_font_montserrat_10,
+                             content_color, 215);
     lv_obj_set_pos(view->elapsed, 30, 218);
     view->remaining = make_label(context->parent, "-0:00",
-                               &lv_font_montserrat_8,
-                               COLOR_WHITE, 180);
+                               &lv_font_montserrat_10,
+                               content_color, 215);
     lv_obj_set_width(view->remaining, 60);
     lv_obj_set_style_text_align(view->remaining, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(view->remaining, 230, 218);

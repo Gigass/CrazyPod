@@ -77,7 +77,7 @@ void crazypod_album_flow_screen_render(
     lv_label_set_long_mode(album_title, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(album_title, 30, 180);
     album_artist = make_label(
-        parent, "", &lv_font_montserrat_10, COLOR_WHITE, 145);
+        parent, "", &lv_font_montserrat_12, COLOR_WHITE, 190);
     lv_obj_set_width(album_artist, 260);
     lv_obj_set_height(album_artist, 19);
     lv_obj_set_style_text_align(
@@ -85,7 +85,7 @@ void crazypod_album_flow_screen_render(
     lv_label_set_long_mode(album_artist, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(album_artist, 30, 204);
     album_position = make_label(
-        parent, "", &lv_font_montserrat_8, COLOR_WHITE, 70);
+        parent, "", &lv_font_montserrat_10, COLOR_WHITE, 155);
     lv_obj_set_width(album_position, 60);
     lv_obj_set_style_text_align(
         album_position, LV_TEXT_ALIGN_CENTER, 0);
