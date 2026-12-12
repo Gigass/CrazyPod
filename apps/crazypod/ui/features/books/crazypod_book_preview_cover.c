@@ -108,12 +108,18 @@ lv_obj_t *crazypod_book_preview_cover_create(
         make_box(cover, width - 4, 7, 2, height - 14, 0,
                  0xF4E8CB, 115);
     if(width >= 60) {
+        /* Cream text directly on the bright artwork palette
+         * measured as low as 2.0:1; a dark band behind the
+         * title keeps it readable on every palette color. */
+        make_box(cover, spine_width + 4, height / 2 - 8,
+                 width - spine_width - 8, 20, 2,
+                 0x000000, 150);
         label = make_label(
             cover,
             book != NULL && book->title[0] != '\0'
                 ? book->title : CP_TR("BOOK"),
             &lv_font_montserrat_8,
-            0xF7E7BE, 205);
+            0xFFFFFF, LV_OPA_COVER);
         lv_obj_set_pos(label, spine_width + 7, height / 2 - 4);
         lv_obj_set_width(label, width - spine_width - 13);
         lv_obj_set_style_text_align(

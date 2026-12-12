@@ -190,13 +190,42 @@ bool crazypod_books_feature_item_detail(
 
         *detail = NULL;
         book = crazypod_book_get(resolved_index);
-        if(book == NULL || book->author[0] == '\0')
+        if(book == NULL)
             return true;
-        snprintf(books_detail_buffer, sizeof(books_detail_buffer),
-                 "%s · %d%%", book->author,
+        /* Books without author metadata used to lose the
+         * progress percent entirely; show it on its own. */
+        if(book->author[0] == '\0')
+            snprintf(books_detail_buffer,
+                     sizeof(books_detail_buffer),
+                     "%d%%",
+                     book->content_size == 0 ? 0
+                         : (int)((uint32_t)(
+                               (uint64_t)book->progress * 100u /
+                               book->content_size)));
+        else
+            snprintf(books_detail_buffer,
+                     sizeof(books_detail_buffer),
+                     "%s · %d%%", book->author,
+                     book->content_size == 0 ? 0
+                         : (int)((uint32_t)(
+                               (uint64_t)book->progress * 100u /
+                               book->content_size)));
+        *detail = books_detail_buffer;
+        return true;
+    }
+    case BOOKS_ROUTE_BOOKMARKS: {
+        book = crazypod_book_get(state->group);
+        *detail = NULL;
+        if(book == NULL ||
+           book->bookmark == CRAZYPOD_BOOKMARK_NONE)
+            return true;
+        snprintf(books_detail_buffer,
+                 sizeof(books_detail_buffer),
+                 "%d%%",
                  book->content_size == 0 ? 0
-                     : (int)((uint32_t)((uint64_t)book->progress * 100u /
-                             book->content_size)));
+                     : (int)((uint32_t)(
+                           (uint64_t)book->bookmark * 100u /
+                           book->content_size)));
         *detail = books_detail_buffer;
         return true;
     }
