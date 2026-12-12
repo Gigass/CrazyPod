@@ -3,6 +3,7 @@
 #ifdef IPOD_6G
 
 #include "../../crazypod_frameclock.h"
+#include "../../crazypod_appearance_mode.h"
 #include "../../crazypod_coverflow.h"
 #include "../../crazypod_lcd.h"
 #include "../../crazypod_state.h"
@@ -319,9 +320,8 @@ void crazypod_composition_configure(
     const struct crazypod_home_actions_callbacks home_actions = {
         .open_queue = crazypod_now_playing_overlay_show_queue,
         .toggle_playback = crazypod_playback_toggle,
-        .notes_dark = crazypod_notes_feature_dark,
-        .toggle_notes_appearance =
-            crazypod_notes_feature_toggle_dark,
+        .appearance_dark = crazypod_appearance_dark,
+        .toggle_appearance = crazypod_appearance_toggle_dark_void,
     };
 
     crazypod_preview_motion_configure(&preview);

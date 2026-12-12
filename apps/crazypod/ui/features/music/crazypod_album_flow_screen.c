@@ -15,6 +15,11 @@
 #include "crazypod_album_flow_screen.h"
 
 #define COLOR_WHITE 0xFFFFFF
+static uint32_t flow_ink(void)
+{
+    return crazypod_ui_widget_light_mode()
+        ? 0x141418 : COLOR_WHITE;
+}
 
 static lv_obj_t *album_title;
 static lv_obj_t *album_artist;
@@ -59,7 +64,8 @@ void crazypod_album_flow_screen_render(
 {
     int count = crazypod_music_album_count();
 
-    lv_obj_set_style_bg_color(parent, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(parent, lv_color_hex(crazypod_ui_widget_light_mode()
+        ? 0xFFFFFF : 0x000000), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     if(count <= 0) {
         crazypod_empty_state_render(
@@ -69,7 +75,7 @@ void crazypod_album_flow_screen_render(
     }
 
     album_title = make_label(
-        parent, "", metadata_font, COLOR_WHITE, LV_OPA_COVER);
+        parent, "", metadata_font, flow_ink(), LV_OPA_COVER);
     lv_obj_set_width(album_title, 260);
     lv_obj_set_height(album_title, 23);
     lv_obj_set_style_text_align(
@@ -77,7 +83,7 @@ void crazypod_album_flow_screen_render(
     lv_label_set_long_mode(album_title, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(album_title, 30, 180);
     album_artist = make_label(
-        parent, "", &lv_font_montserrat_12, COLOR_WHITE, 190);
+        parent, "", &lv_font_montserrat_12, flow_ink(), 190);
     lv_obj_set_width(album_artist, 260);
     lv_obj_set_height(album_artist, 19);
     lv_obj_set_style_text_align(
@@ -85,7 +91,7 @@ void crazypod_album_flow_screen_render(
     lv_label_set_long_mode(album_artist, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(album_artist, 30, 204);
     album_position = make_label(
-        parent, "", &lv_font_montserrat_10, COLOR_WHITE, 155);
+        parent, "", &lv_font_montserrat_10, flow_ink(), 200);
     lv_obj_set_width(album_position, 60);
     lv_obj_set_style_text_align(
         album_position, LV_TEXT_ALIGN_CENTER, 0);

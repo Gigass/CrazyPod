@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "crazypod_checksum.h"
+#include "crazypod_appearance_mode.h"
 #include "crazypod_notes.h"
 #include "dir.h"
 
@@ -273,15 +274,35 @@ int main(int argc, char **argv)
     notes_test_root = argv[1];
     assert(mkdir(notes_test_root, 0700) == 0);
 
-    /* Appearance: default light, persisted both ways. */
+    /* Global appearance: default light, persisted both
+     * ways, notes delegate to the same state. */
     crazypod_notes_init();
+    assert(!crazypod_appearance_dark());
     assert(!crazypod_notes_dark());
-    assert(crazypod_notes_set_dark(true));
-    crazypod_notes_init();
+    assert(crazypod_appearance_set_dark(true));
+    crazypod_appearance_mode_reload();
+    assert(crazypod_appearance_dark());
     assert(crazypod_notes_dark());
     assert(crazypod_notes_toggle_dark());
     crazypod_notes_init();
-    assert(!crazypod_notes_dark());
+    assert(!crazypod_appearance_dark());
+    /* Legacy notes-only value is honored when the
+     * global file is absent. */
+    make_directory("/.crazypod");
+    write_host_text("/.crazypod/notes-appearance", "dark\n");
+    {
+        char path[2048];
+
+        snprintf(path, sizeof(path),
+                 "%s/.crazypod/appearance-mode",
+                 notes_test_root);
+        remove(path);
+    }
+    crazypod_appearance_mode_reload();
+    assert(crazypod_appearance_dark());
+    assert(crazypod_appearance_set_dark(false));
+    assert(crazypod_appearance_route_light(false));
+    assert(!crazypod_appearance_route_light(true));
 
     /* Legacy migration plus computer-copied files. */
     write_legacy_data();

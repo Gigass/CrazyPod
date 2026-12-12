@@ -16,6 +16,11 @@
 
 #define COLOR_DETAIL 0x08080D
 #define COLOR_WHITE 0xFFFFFF
+static uint32_t library_ink(void)
+{
+    return crazypod_ui_widget_light_mode()
+        ? 0x141418 : COLOR_WHITE;
+}
 #define COLOR_CYAN 0x26CFF5
 
 struct music_library_state {
@@ -97,7 +102,7 @@ static void render_loading(void)
                         CRAZYPOD_MUSIC_VALIDATION_RUNNING
                         ? CP_TR("Checking Music Library")
                         : CP_TR("Building Music Library"),
-        &lv_font_montserrat_12, COLOR_WHITE, LV_OPA_COVER);
+        &lv_font_montserrat_12, library_ink(), LV_OPA_COVER);
     lv_obj_set_width(title, 260);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 30, 132);
@@ -133,7 +138,7 @@ static void render_loading(void)
     }
     detail_label = crazypod_ui_widget_label(
         library.host.parent, detail, &lv_font_montserrat_10,
-        COLOR_WHITE, 185);
+        library_ink(), 210);
     library.loading_detail = detail_label;
     lv_obj_set_width(detail_label, 260);
     lv_obj_set_style_text_align(
@@ -144,7 +149,7 @@ static void render_loading(void)
             library.host.parent,
             CP_TR("Press MENU to go back. "
                   "Re-entering will retry."),
-            &lv_font_montserrat_10, COLOR_WHITE, 185);
+            &lv_font_montserrat_10, library_ink(), 210);
 
         lv_obj_set_width(hint, 260);
         lv_obj_set_style_text_align(

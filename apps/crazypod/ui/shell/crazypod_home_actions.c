@@ -34,7 +34,7 @@ enum home_action {
     HOME_ACTION_QUEUE = 0,
     HOME_ACTION_BRIGHTNESS,
     HOME_ACTION_VOLUME,
-    HOME_ACTION_NOTES_APPEARANCE,
+    HOME_ACTION_APPEARANCE,
 };
 
 struct home_actions_state {
@@ -43,6 +43,9 @@ struct home_actions_state {
     lv_obj_t *panel;
     lv_obj_t *cells[HOME_ACTION_COUNT];
     lv_obj_t *icons[HOME_ACTION_COUNT];
+    lv_obj_t *circles[HOME_ACTION_COUNT];
+    lv_obj_t *sun;
+    lv_obj_t *moon;
     lv_obj_t *detail;
     lv_obj_t *caption;
     lv_obj_t *level_arc;
@@ -55,6 +58,12 @@ struct home_actions_state {
 
 static struct home_actions_state actions;
 
+static bool appearance_dark(void)
+{
+    return actions.callbacks.appearance_dark != NULL &&
+        actions.callbacks.appearance_dark();
+}
+
 static const char *action_title(enum home_action action)
 {
     switch(action) {
@@ -64,11 +73,10 @@ static const char *action_title(enum home_action action)
         return CP_TR("Brightness");
     case HOME_ACTION_VOLUME:
         return CP_TR("VOLUME");
-    case HOME_ACTION_NOTES_APPEARANCE:
-        return actions.callbacks.notes_dark != NULL &&
-                actions.callbacks.notes_dark()
-            ? CP_TR("Notes Appearance: Dark")
-            : CP_TR("Notes Appearance: Light");
+    case HOME_ACTION_APPEARANCE:
+        return appearance_dark()
+            ? CP_TR("Appearance: Dark")
+            : CP_TR("Appearance: Light");
     }
     return "";
 }
@@ -82,8 +90,8 @@ static enum crazypod_menu_icon action_icon(enum home_action action)
         return CRAZYPOD_MENU_ICON_BRIGHTNESS;
     case HOME_ACTION_VOLUME:
         return CRAZYPOD_MENU_ICON_SPEAKER;
-    case HOME_ACTION_NOTES_APPEARANCE:
-        return CRAZYPOD_MENU_ICON_NOTE;
+    case HOME_ACTION_APPEARANCE:
+        return CRAZYPOD_MENU_ICON_NONE;
     }
     return CRAZYPOD_MENU_ICON_NONE;
 }
@@ -120,6 +128,9 @@ static void clear_objects(void)
     actions.panel = NULL;
     memset(actions.cells, 0, sizeof(actions.cells));
     memset(actions.icons, 0, sizeof(actions.icons));
+    memset(actions.circles, 0, sizeof(actions.circles));
+    actions.sun = NULL;
+    actions.moon = NULL;
     actions.detail = NULL;
     actions.caption = NULL;
     actions.level_arc = NULL;
@@ -141,7 +152,8 @@ static void begin_overlay(int width, int height)
         crazypod_popup_centered_geometry(width, height);
 
     delete_overlay();
-    actions.light = crazypod_ui_widget_light_mode();
+    actions.light = !appearance_dark();
+    crazypod_ui_widget_set_light_mode(actions.light);
     actions.root = make_box(
         actions.parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
@@ -169,6 +181,43 @@ static void begin_overlay(int width, int height)
     crazypod_popup_animate(actions.panel, geometry.y);
 }
 
+/* The appearance cell itself follows the mode: a sun
+ * on a pale yellow disc in light mode, a crescent moon
+ * on a dark navy disc in dark mode. */
+static void refresh_appearance_button(void)
+{
+    int index = (int)HOME_ACTION_APPEARANCE;
+    bool dark = appearance_dark();
+    bool selected = actions.selected == HOME_ACTION_APPEARANCE;
+
+    if(actions.circles[index] == NULL ||
+       !lv_obj_is_valid(actions.circles[index]))
+        return;
+    lv_obj_set_style_bg_color(
+        actions.circles[index],
+        lv_color_hex(dark ? 0x1B2340 : 0xFFF3C4), 0);
+    lv_obj_set_style_bg_opa(
+        actions.circles[index], LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(actions.circles[index], 1, 0);
+    lv_obj_set_style_border_color(
+        actions.circles[index],
+        lv_color_hex(dark ? 0x8E9BB8 : 0xE8A33D), 0);
+    lv_obj_set_style_border_opa(
+        actions.circles[index], selected ? LV_OPA_COVER : 160, 0);
+    if(actions.sun != NULL && lv_obj_is_valid(actions.sun)) {
+        if(dark)
+            lv_obj_add_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_HIDDEN);
+    }
+    if(actions.moon != NULL && lv_obj_is_valid(actions.moon)) {
+        if(dark)
+            lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(actions.moon, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void refresh_action_selection(void)
 {
     int index;
@@ -193,13 +242,57 @@ static void refresh_action_selection(void)
                 : (selected ? COLOR_ACCENT : COLOR_WHITE)), 0);
         lv_obj_set_style_border_opa(
             actions.cells[index], selected ? 170 : 48, 0);
-        lv_obj_set_style_opa(
-            actions.icons[index], selected ? LV_OPA_COVER : 200, 0);
+        if(actions.icons[index] != NULL)
+            lv_obj_set_style_opa(
+                actions.icons[index],
+                selected ? LV_OPA_COVER : 200, 0);
     }
+    refresh_appearance_button();
     if(actions.caption != NULL &&
        lv_obj_is_valid(actions.caption))
         CP_LV_LABEL_SET_TEXT(
             actions.caption, action_title(actions.selected));
+}
+
+static void make_appearance_glyphs(lv_obj_t *circle)
+{
+    int i;
+    lv_obj_t *disc;
+    lv_obj_t *cut;
+
+    /* Sun: amber disc with eight short rays. */
+    actions.sun = make_box(circle, 0, 0,
+        HOME_ACTION_ICON_CIRCLE_SIZE,
+        HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
+        LV_OPA_TRANSP);
+    lv_obj_remove_flag(actions.sun, LV_OBJ_FLAG_CLICKABLE);
+    for(i = 0; i < 8; ++i) {
+        static const int ray_x[8] =
+            { 20, 29, 33, 29, 20, 11, 7, 11 };
+        static const int ray_y[8] =
+            { 4, 8, 20, 29, 33, 29, 20, 8 };
+        lv_obj_t *ray = make_box(actions.sun,
+            ray_x[i] - 1, ray_y[i] - 1, 3, 3,
+            LV_RADIUS_CIRCLE, 0xF5A623, LV_OPA_COVER);
+
+        lv_obj_remove_flag(ray, LV_OBJ_FLAG_CLICKABLE);
+    }
+    disc = make_box(actions.sun, 13, 13, 16, 16,
+        LV_RADIUS_CIRCLE, 0xFFC93C, LV_OPA_COVER);
+    lv_obj_remove_flag(disc, LV_OBJ_FLAG_CLICKABLE);
+
+    /* Moon: pale crescent cut by a navy disc. */
+    actions.moon = make_box(circle, 0, 0,
+        HOME_ACTION_ICON_CIRCLE_SIZE,
+        HOME_ACTION_ICON_CIRCLE_SIZE, 0, 0x000000,
+        LV_OPA_TRANSP);
+    lv_obj_remove_flag(actions.moon, LV_OBJ_FLAG_CLICKABLE);
+    disc = make_box(actions.moon, 10, 8, 24, 24,
+        LV_RADIUS_CIRCLE, 0xF2E8C9, LV_OPA_COVER);
+    lv_obj_remove_flag(disc, LV_OBJ_FLAG_CLICKABLE);
+    cut = make_box(actions.moon, 19, 5, 22, 22,
+        LV_RADIUS_CIRCLE, 0x1B2340, LV_OPA_COVER);
+    lv_obj_remove_flag(cut, LV_OBJ_FLAG_CLICKABLE);
 }
 
 static void show_action_list(void)
@@ -236,6 +329,7 @@ static void show_action_list(void)
             asset = crazypod_menu_icon_asset(action_icon(action));
         lv_obj_t *circle;
         int x = inset + index * (cell_width + gap);
+        (void)scaled_icon;
 
         actions.cells[index] = make_box(
             actions.panel, x, cells_y,
@@ -247,6 +341,11 @@ static void show_action_list(void)
             HOME_ACTION_ICON_CIRCLE_SIZE,
             LV_RADIUS_CIRCLE, ink_color(), 20);
         lv_obj_center(circle);
+        actions.circles[index] = circle;
+        if(action == HOME_ACTION_APPEARANCE) {
+            make_appearance_glyphs(circle);
+            continue;
+        }
         actions.icons[index] = lv_image_create(circle);
         lv_image_set_src(actions.icons[index], asset);
         if(scaled_icon)
@@ -424,11 +523,12 @@ static void activate(void)
         show_action_list();
         return;
     }
-    if(actions.selected == HOME_ACTION_NOTES_APPEARANCE) {
-        if(actions.callbacks.toggle_notes_appearance != NULL)
-            actions.callbacks.toggle_notes_appearance();
-        /* Stay open so the caption shows the new state. */
-        refresh_action_selection();
+    if(actions.selected == HOME_ACTION_APPEARANCE) {
+        if(actions.callbacks.toggle_appearance != NULL)
+            actions.callbacks.toggle_appearance();
+        /* Stay open, rebuilt in the new mode so the
+         * panel, button and caption all follow. */
+        show_action_list();
         return;
     }
     if(actions.selected == HOME_ACTION_QUEUE) {

@@ -13,6 +13,7 @@
 #include "../../../crazypod_books.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_book_session.h"
+#include "crazypod_books_feature.h"
 #include "crazypod_books_workflow.h"
 
 static struct crazypod_books_workflow_host workflow_host;
@@ -54,7 +55,7 @@ static void render_loading(
     const struct crazypod_book *book,
     const char *title, const char *detail)
 {
-    int theme = crazypod_books_theme();
+    int theme = crazypod_books_feature_effective_theme();
     uint32_t page_color = workflow_host.page_colors[theme];
     uint32_t ink_color = workflow_host.ink_colors[theme];
     lv_obj_t *label;

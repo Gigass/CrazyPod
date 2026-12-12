@@ -16,6 +16,30 @@
 #define CALENDAR_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CALENDAR_WHITE 0xFFFFFF
 #define CALENDAR_PANEL 0x1B1B22
+static bool cal_light(void)
+{
+    return crazypod_ui_widget_light_mode();
+}
+static uint32_t cal_bg(void)
+{
+    return cal_light() ? 0xFFFFFF : 0x101014;
+}
+static uint32_t cal_panel(void)
+{
+    return cal_light() ? 0xFFFFFF : 0x1C1C22;
+}
+static uint32_t cal_ink(void)
+{
+    return cal_light() ? 0x0E0E0E : 0xF2F2F5;
+}
+static uint32_t cal_muted(void)
+{
+    return cal_light() ? 0x6E6E78 : 0xA7A7B3;
+}
+static uint32_t cal_faint(void)
+{
+    return cal_light() ? 0x5C5C5C : 0xB8B8C2;
+}
 
 
 /*
@@ -111,22 +135,22 @@ void crazypod_calendar_screen_render_grid(
         previous_count);
     crazypod_ui_widget_box(
         content, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
-        0xFFFFFF, LV_OPA_COVER);
+        cal_bg(), LV_OPA_COVER);
     panel = crazypod_ui_widget_box(
-        content, 10, 38, 300, 194, 12, 0xFFFFFF, LV_OPA_COVER);
+        content, 10, 38, 300, 194, 12, cal_panel(), LV_OPA_COVER);
     lv_obj_set_style_border_width(panel, 1, 0);
     lv_obj_set_style_border_color(panel, lv_color_hex(0x000000), 0);
     lv_obj_set_style_border_opa(panel, 34, 0);
     label = crazypod_ui_widget_label(
         panel, CP_TR("CALENDAR"), &lv_font_montserrat_8,
-        0x6E6E78, LV_OPA_COVER);
+        cal_muted(), LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 14, 5);
     snprintf(text, sizeof(text), "%s %d",
              crazypod_l10n_text(months[date->month]), date->year);
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_16,
-        0x0E0E0E, LV_OPA_COVER);
+        cal_ink(), LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 22);
     snprintf(text, sizeof(text), "%s %d",
              crazypod_l10n_text(compact_weekdays[
@@ -135,17 +159,17 @@ void crazypod_calendar_screen_render_grid(
              date->day);
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_10,
-        0x5C5C5C, LV_OPA_COVER);
+        cal_faint(), LV_OPA_COVER);
     lv_obj_set_width(label, 72);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 210, 24);
     crazypod_ui_widget_box(
-        panel, 12, 50, 276, 1, 0, 0x0E0E0E, 205);
+        panel, 12, 50, 276, 1, 0, cal_ink(), 205);
 
     for(slot = 0; slot < 7; ++slot) {
         label = crazypod_ui_widget_label(
             panel, weekdays[slot], &lv_font_montserrat_8,
-            0x6E6E78, LV_OPA_COVER);
+            cal_muted(), LV_OPA_COVER);
         lv_obj_set_width(label, 40);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(label, 10 + slot * 40, 58);
@@ -189,14 +213,14 @@ void crazypod_calendar_screen_render_grid(
         if(selected)
             crazypod_ui_widget_box(
                 panel, x + 2, y - 1, 36, 19, 7,
-                0x0E0E0E, LV_OPA_COVER);
+                cal_ink(), LV_OPA_COVER);
         else if(is_today) {
             lv_obj_t *today_box = crazypod_ui_widget_box(
                 panel, x + 2, y - 1, 36, 19, 7,
                 0xFFFFFF, LV_OPA_TRANSP);
             lv_obj_set_style_border_width(today_box, 1, 0);
             lv_obj_set_style_border_color(
-                today_box, lv_color_hex(0x0E0E0E), 0);
+                today_box, lv_color_hex(cal_ink()), 0);
             lv_obj_set_style_border_opa(today_box, 210, 0);
         }
         snprintf(day_text, sizeof(day_text), CP_FMT("%d"), day);
@@ -205,8 +229,9 @@ void crazypod_calendar_screen_render_grid(
             /* Adjacent-month days use the weak palette
              * grey at full opacity; 0xB8B8B8 at 155 was
              * ~1.5:1, unreadable. */
-            selected ? CALENDAR_WHITE :
-                in_month ? 0x0E0E0E : 0x9A9AA4,
+            selected ? (cal_light() ? CALENDAR_WHITE
+                                     : 0x141418) :
+                in_month ? cal_ink() : 0x9A9AA4,
             LV_OPA_COVER);
         lv_obj_set_width(label, 40);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
@@ -215,7 +240,8 @@ void crazypod_calendar_screen_render_grid(
             crazypod_ui_widget_box(
                 panel, x + 19, y + 15, 3, 3,
                 LV_RADIUS_CIRCLE,
-                selected ? CALENDAR_WHITE : 0x0E0E0E,
+                selected ? (cal_light() ? CALENDAR_WHITE : 0x141418)
+                : cal_ink(),
                 in_month ? 205 : 150);
     }
 }
@@ -233,7 +259,7 @@ static void calendar_render_day_background(
     (void)date;
     crazypod_ui_widget_box(
         content, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
-        0xFFFFFF, LV_OPA_COVER);
+        cal_bg(), LV_OPA_COVER);
 }
 
 void crazypod_calendar_screen_render_day(
@@ -249,31 +275,31 @@ void crazypod_calendar_screen_render_day(
 
     calendar_render_day_background(content, date);
     overlay = crazypod_ui_widget_box(
-        content, 25, 49, 270, 172, 12, 0xFFFFFF, LV_OPA_COVER);
+        content, 25, 49, 270, 172, 12, cal_panel(), LV_OPA_COVER);
     lv_obj_set_style_border_width(overlay, 1, 0);
     lv_obj_set_style_border_color(
-        overlay, lv_color_hex(0x0E0E0E), 0);
+        overlay, lv_color_hex(cal_ink()), 0);
     lv_obj_set_style_border_opa(overlay, 210, 0);
     label = crazypod_ui_widget_label(
         overlay, CP_TR("SCHEDULE"), &lv_font_montserrat_8,
-        0x6E6E78, LV_OPA_COVER);
+        cal_muted(), LV_OPA_COVER);
     lv_obj_set_style_text_letter_space(label, 2, 0);
     lv_obj_set_pos(label, 14, 5);
     snprintf(text, sizeof(text), CP_FMT("%04d-%02d-%02d"),
              date->year, date->month + 1, date->day);
     label = crazypod_ui_widget_label(
         overlay, text, &lv_font_montserrat_16,
-        0x0E0E0E, LV_OPA_COVER);
+        cal_ink(), LV_OPA_COVER);
     lv_obj_set_pos(label, 14, 22);
     snprintf(text, sizeof(text), CP_FMT("%d item%s"),
              events->count, events->count == 1 ? "" : "s");
     label = crazypod_ui_widget_label(
-        overlay, text, &lv_font_montserrat_8, 0x5C5C5C, 220);
+        overlay, text, &lv_font_montserrat_8, cal_faint(), 220);
     lv_obj_set_width(label, 72);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, 184, 29);
     crazypod_ui_widget_box(
-        overlay, 12, 49, 246, 1, 0, 0x0E0E0E, 205);
+        overlay, 12, 49, 246, 1, 0, cal_ink(), 205);
 
     for(row = 0; row < 4; ++row) {
         int position = start + row;
@@ -289,19 +315,19 @@ void crazypod_calendar_screen_render_day(
              * clearer fill plus the light-theme left bar. */
             crazypod_ui_widget_box(
                 overlay, 10, y - 2, 250, 25, 7,
-                0xE9E9E4, LV_OPA_COVER);
+                cal_light() ? 0xE9E9E4 : 0x2C2C34, LV_OPA_COVER);
             crazypod_ui_widget_box(
                 overlay, 10, y - 2, 3, 25, 1,
-                0x141418, LV_OPA_COVER);
+                cal_ink(), LV_OPA_COVER);
         }
         if(position == events->count) {
             label = crazypod_ui_widget_label(
                 overlay, LV_SYMBOL_EDIT, &lv_font_montserrat_10,
-                0x0E0E0E, 220);
+                cal_ink(), 220);
             lv_obj_set_pos(label, 17, y + 4);
             label = crazypod_ui_widget_label(
                 overlay, CP_TR("Add Event"), &lv_font_montserrat_10,
-                0x0E0E0E, LV_OPA_COVER);
+                cal_ink(), LV_OPA_COVER);
             lv_obj_set_pos(label, 43, y + 3);
             continue;
         }
@@ -312,17 +338,17 @@ void crazypod_calendar_screen_render_day(
         label = crazypod_ui_widget_label(
             overlay,
             event->time[0] != '\0' ? event->time : CP_TR("All day"),
-            &lv_font_montserrat_8, 0x5C5C5C, 230);
+            &lv_font_montserrat_8, cal_faint(), 230);
         lv_obj_set_width(label, 44);
         lv_obj_set_pos(label, 17, y + 4);
         crazypod_ui_widget_box(
-            overlay, 64, y + 2, 2, 17, 1, 0x0E0E0E, 210);
+            overlay, 64, y + 2, 2, 17, 1, cal_ink(), 210);
         label = crazypod_ui_widget_label(
             overlay,
             event->summary[0] != '\0' ? event->summary
                                       : CP_TR("Untitled"),
             &lv_font_montserrat_10,
-            0x0E0E0E, LV_OPA_COVER);
+            cal_ink(), LV_OPA_COVER);
         lv_obj_set_width(label, 180);
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
         lv_obj_set_pos(label, 75, y + 3);
@@ -339,7 +365,7 @@ void crazypod_calendar_screen_render_detail(
     char text[180];
 
     panel = crazypod_ui_widget_box(
-        content, 18, 54, 284, 145, 12, CALENDAR_PANEL, 230);
+        content, 18, 54, 284, 145, 12, cal_panel(), 230);
     snprintf(text, sizeof(text),
              CP_FMT("%s\n\n%04d-%02d-%02d\n%s\n\n%s"),
              event != NULL ? event->summary : CP_FMT("No Event"),
@@ -352,7 +378,7 @@ void crazypod_calendar_screen_render_detail(
                 ? CP_FMT("Center: Event Actions")
                 : CP_FMT("Imported from .ics"));
     label = crazypod_ui_widget_label(
-        panel, text, CALENDAR_FONT, CALENDAR_WHITE, 235);
+        panel, text, CALENDAR_FONT, cal_ink(), 235);
     lv_obj_set_pos(label, 14, 14);
     lv_obj_set_width(label, 256);
     /* Long imported summaries truncate with dots inside

@@ -332,9 +332,19 @@ void crazypod_now_screen_render(
         lv_obj_set_style_bg_grad_dir(
             backdrop, LV_GRAD_DIR_VER, 0);
     }
-    shade = make_box(
-        context->parent, 0, 0, 320, 240, 0,
-        CRAZYPOD_NOW_SHADE_COLOR, CRAZYPOD_NOW_SHADE_OPA);
+    if(crazypod_ui_widget_light_mode()) {
+        /* Light mode: wash the artwork backdrop toward
+         * white and switch content to ink.  The caption
+         * scrim over the cover itself stays dark. */
+        content_color = 0x141418;
+        shade = make_box(
+            context->parent, 0, 0, 320, 240, 0,
+            COLOR_WHITE, 205);
+    }
+    else
+        shade = make_box(
+            context->parent, 0, 0, 320, 240, 0,
+            CRAZYPOD_NOW_SHADE_COLOR, CRAZYPOD_NOW_SHADE_OPA);
     (void)shade;
 
     {

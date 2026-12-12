@@ -57,7 +57,7 @@ bool crazypod_note_read_range(
     uint32_t id, uint32_t offset, char *output, size_t size,
     size_t *read_count);
 
-/* Notes-only appearance, persisted across restarts. */
+/* Notes follow the global appearance mode. */
 bool crazypod_notes_dark(void);
 bool crazypod_notes_set_dark(bool dark);
 bool crazypod_notes_toggle_dark(void);

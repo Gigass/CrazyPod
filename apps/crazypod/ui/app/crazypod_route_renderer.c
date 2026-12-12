@@ -11,6 +11,7 @@
 
 #include "../../crazypod_l10n.h"
 #include "../../crazypod_appearance.h"
+#include "../../crazypod_appearance_mode.h"
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
 #include "../../crazypod_miniapp_asset_font.h"
@@ -83,19 +84,14 @@ static uint32_t secondary_color(void)
         crazypod_appearance_get()->secondary_color);
 }
 
-/* 音乐（Apple Music）保持深色，其余 App 走浅色；
- * 备忘录可从首页菜单切换为深色（状态已缓存，
- * 这里不读盘）。 */
+/* Global appearance: every app follows the light/dark
+ * mode toggled from the home Menu popup.  The state is
+ * cached in memory, so this never touches the disk. */
 static bool light_app_route(const struct route_state *state)
 {
-    return (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING &&
-        !crazypod_notes_feature_route_dark(state->route);
-}
-
-static bool notes_route(const struct route_state *state)
-{
-    return state->route >= NOTES_ROUTE_MENU &&
-        state->route <= NOTES_ROUTE_READER;
+    (void)state;
+    return crazypod_appearance_route_light(
+        crazypod_appearance_dark());
 }
 
 static void render_theme_font_error(void)
@@ -191,22 +187,16 @@ static void render_menu(const struct route_state *state)
 {
     int item_count = host.item_count(state);
     bool light = light_app_route(state);
-    bool notes_dark =
-        crazypod_notes_feature_route_dark(state->route);
-    /* 音乐保留左右分栏 + 封面预览；备忘录深浅都全宽 */
-    bool wide = light || notes_route(state);
+    /* All apps use the wide list in both modes. */
+    bool wide = true;
     const struct crazypod_menu_screen_context context = {
         .parent = crazypod_shell_product_content(),
         .item_count = item_count,
         .primary_color =
-            light ? COLOR_LIGHT_SELECTED
-            : notes_dark ? 0x2C2C34
-            : ((int)state->route <= (int)MUSIC_ROUTE_NOW_PLAYING
-                ? 0x26262C : primary_color()),
+            light ? COLOR_LIGHT_SELECTED : 0x2C2C34,
         .secondary_color =
-            light ? COLOR_LIGHT_SELECTED
-            : notes_dark ? 0x2C2C34 : secondary_color(),
-        .panel_color = light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+            light ? COLOR_LIGHT_SELECTED : 0x2C2C34,
+        .panel_color = light ? COLOR_LIGHT_PANEL : 0x101014,
         .text_color = light ? COLOR_LIGHT_TEXT : COLOR_WHITE,
         .gradient_highlight = false,
         .light_theme = light,
@@ -242,9 +232,15 @@ static void render_music(const struct route_state *state)
     if(crazypod_music_feature_render_special(
            crazypod_shell_product_content(), state,
            host.metadata_font, host.item_count(state),
-           host.item_title, primary_color(), secondary_color(),
-           COLOR_PANEL,
-           crazypod_appearance_get()->highlight_style != 0,
+           host.item_title,
+           crazypod_appearance_dark() ? primary_color()
+                                      : COLOR_LIGHT_SELECTED,
+           crazypod_appearance_dark() ? secondary_color()
+                                      : COLOR_LIGHT_SELECTED,
+           crazypod_appearance_dark() ? COLOR_PANEL
+                                      : COLOR_LIGHT_PANEL,
+           crazypod_appearance_dark() &&
+               crazypod_appearance_get()->highlight_style != 0,
            make_search_panel)) {
         return;
     }
@@ -304,9 +300,12 @@ static void render_feature(
             .parent = crazypod_shell_product_content(),
             .metadata_font = host.metadata_font,
             .primary_color = primary_color(),
-            .panel_color = COLOR_PANEL,
-            .foreground_color = COLOR_WHITE,
-            .muted_color = COLOR_MUTED,
+            .panel_color = crazypod_appearance_dark()
+                ? COLOR_PANEL : COLOR_LIGHT_PANEL,
+            .foreground_color = crazypod_appearance_dark()
+                ? COLOR_WHITE : COLOR_LIGHT_TEXT,
+            .muted_color = crazypod_appearance_dark()
+                ? COLOR_MUTED : 0x5F5F68,
             .now = now,
         };
 
@@ -329,7 +328,11 @@ static void render_feature(
         if(crazypod_customize_feature_render(
                state, crazypod_shell_product_content(),
                host.metadata_font, primary_color(),
-               COLOR_PANEL, COLOR_WHITE, COLOR_CYAN))
+               crazypod_appearance_dark() ? COLOR_PANEL
+                                          : COLOR_LIGHT_PANEL,
+               crazypod_appearance_dark() ? COLOR_WHITE
+                                          : COLOR_LIGHT_TEXT,
+               COLOR_CYAN))
             return;
         break;
     case CRAZYPOD_FEATURE_SETTINGS:
@@ -370,25 +373,25 @@ void crazypod_route_renderer_render(
         state->route, CRAZYPOD_ROUTE_FLAG_SOLID_BLACK);
     bool hide_status = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_HIDE_STATUS);
-    int theme = crazypod_books_theme();
-    bool notes_dark =
-        crazypod_notes_feature_route_dark(state->route);
+    int theme = crazypod_books_feature_effective_theme();
+    bool dark = crazypod_appearance_dark();
     bool lightly = light_app_route(state) &&
         !book_reader && !solid_black;
-    bool light = lightly && !fullscreen;
+    /* Fullscreen pages follow the global mode too;
+     * solid-black and book-reader routes opt out above. */
+    bool light = lightly;
 
     crazypod_ui_widget_set_light_mode(light);
     uint32_t background = book_reader
         ? crazypod_books_feature_page_colors()[theme]
         : solid_black ? 0x000000
-        : notes_dark ? 0x101014
         : lightly ? COLOR_LIGHT_PANEL
-        : fullscreen
+        : fullscreen && !dark
             ? crazypod_organizer_feature_background(state->route)
-            : crazypod_appearance_menu_color();
+            : 0x101014;
     uint32_t foreground = book_reader
         ? crazypod_books_feature_ink_colors()[theme]
-        : notes_dark ? 0xF2F2F5
+        : dark ? 0xF2F2F5
         : lightly ? COLOR_LIGHT_TEXT
         : fullscreen &&
           crazypod_route_registry_has_flag(
@@ -435,9 +438,7 @@ void crazypod_route_renderer_render(
     /* The content background above already fills the
      * screen; a second opaque full-screen box would
      * only add a 76.8K-pixel overdraw layer. */
-    menu_wallpaper = solid_black || book_reader || fullscreen ||
-            lightly || notes_dark
-        ? NULL : crazypod_custom_menu_wallpaper();
+    menu_wallpaper = NULL;
     if(menu_wallpaper != NULL) {
         lv_obj_t *image =
             lv_image_create(content);
@@ -469,10 +470,14 @@ void crazypod_route_renderer_prepare_loading(void)
     reset_feature_surfaces();
     lv_obj_clean(crazypod_shell_product_content());
     crazypod_status_bar_set_palette(
-        1, COLOR_WHITE, COLOR_DETAIL);
+        1, crazypod_appearance_dark() ? COLOR_WHITE
+                                     : COLOR_LIGHT_TEXT,
+        crazypod_appearance_dark() ? COLOR_DETAIL
+                                   : COLOR_LIGHT_PANEL);
     lv_obj_set_style_bg_color(
         crazypod_shell_product_content(),
-        lv_color_hex(COLOR_DETAIL), 0);
+        lv_color_hex(crazypod_appearance_dark()
+            ? COLOR_DETAIL : COLOR_LIGHT_PANEL), 0);
     lv_obj_set_style_bg_opa(
         crazypod_shell_product_content(), LV_OPA_COVER, 0);
 }

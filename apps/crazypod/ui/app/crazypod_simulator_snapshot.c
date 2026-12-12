@@ -13,6 +13,7 @@
 #include "kernel.h"
 #include "lvgl.h"
 
+#include "../../crazypod_appearance_mode.h"
 #include "../../crazypod_books.h"
 #include "../../crazypod_frameclock.h"
 #include "../../crazypod_l10n.h"
@@ -985,6 +986,14 @@ bool crazypod_simulator_snapshot_prepare(
 
     if(host == NULL || getenv("CRAZYPOD_SIM_DUMP") == NULL)
         return false;
+    {
+        const char *appearance =
+            getenv("CRAZYPOD_SIM_APPEARANCE");
+
+        if(appearance != NULL)
+            (void)crazypod_appearance_set_dark(
+                strcmp(appearance, "dark") == 0);
+    }
     if(language != NULL) {
         for(language_index = 0;
             language_index < CRAZYPOD_LANGUAGE_COUNT;

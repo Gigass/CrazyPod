@@ -2725,7 +2725,7 @@
         "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:320"
       ]
     },
-    "Notes Appearance: Dark": {
+    "Appearance: Dark": {
       "locations": [
         "apps/crazypod/ui/shell/crazypod_home_actions.c:70"
       ]
@@ -2735,7 +2735,7 @@
         "apps/crazypod/ui/presentation/crazypod_menu_screen.c:184"
       ]
     },
-    "Notes Appearance: Light": {
+    "Appearance: Light": {
       "locations": [
         "apps/crazypod/ui/shell/crazypod_home_actions.c:71"
       ]

@@ -13,14 +13,11 @@
 #include "file.h"
 
 #include "crazypod_checksum.h"
+#include "crazypod_appearance_mode.h"
 #include "crazypod_notes.h"
 
 #define NOTES_DIRECTORY "/Notes"
 #define NOTES_STATE_DIRECTORY "/.crazypod"
-#define NOTES_APPEARANCE_PATH \
-    NOTES_STATE_DIRECTORY "/notes-appearance"
-#define NOTES_APPEARANCE_TEMP \
-    NOTES_STATE_DIRECTORY "/notes-appearance.tmp"
 #define LEGACY_DIRECTORY NOTES_STATE_DIRECTORY "/notes"
 #define LEGACY_INDEX_PATH LEGACY_DIRECTORY "/index.bin"
 #define LEGACY_DRAFT_PATH LEGACY_DIRECTORY "/draft.bin"
@@ -68,8 +65,6 @@ struct legacy_draft_disk {
 
 static struct crazypod_note notes[NOTES_MAX];
 static int note_count;
-static bool dark_appearance;
-static bool appearance_loaded;
 static char search_cache_query[128];
 static uint32_t search_cache_ids[NOTES_MAX];
 static int search_cache_count = -1;
@@ -182,68 +177,22 @@ static int compare_text(const char *left, const char *right)
 }
 
 /* ------------------------------------------------------------------ */
-/* Appearance                                                          */
+/* Appearance: notes follow the global light/dark mode.               */
 /* ------------------------------------------------------------------ */
-
-static void appearance_load(void)
-{
-    char text[16];
-    int fd;
-    ssize_t count;
-
-    dark_appearance = false;
-    appearance_loaded = true;
-    fd = open(NOTES_APPEARANCE_PATH, O_RDONLY);
-    if(fd < 0)
-        return;
-    count = read(fd, text, sizeof(text) - 1);
-    close(fd);
-    if(count <= 0)
-        return;
-    text[count] = '\0';
-    dark_appearance = strncmp(text, "dark", 4) == 0;
-}
 
 bool crazypod_notes_dark(void)
 {
-    if(!appearance_loaded)
-        appearance_load();
-    return dark_appearance;
+    return crazypod_appearance_dark();
 }
 
 bool crazypod_notes_set_dark(bool dark)
 {
-    static const char dark_text[] = "dark\n";
-    static const char light_text[] = "light\n";
-    const char *text = dark ? dark_text : light_text;
-    int fd;
-    bool success;
-
-    /* Update the cache first so the page recolors even
-     * if the state file cannot be written. */
-    dark_appearance = dark;
-    appearance_loaded = true;
-    mkdir(NOTES_STATE_DIRECTORY);
-    fd = open(NOTES_APPEARANCE_TEMP,
-              O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if(fd < 0)
-        return false;
-    success = write_exact(fd, text, strlen(text));
-    if(fsync(fd) < 0)
-        success = false;
-    if(close(fd) < 0)
-        success = false;
-    if(!success || rename(NOTES_APPEARANCE_TEMP,
-                          NOTES_APPEARANCE_PATH) < 0) {
-        remove(NOTES_APPEARANCE_TEMP);
-        return false;
-    }
-    return true;
+    return crazypod_appearance_set_dark(dark);
 }
 
 bool crazypod_notes_toggle_dark(void)
 {
-    return crazypod_notes_set_dark(!crazypod_notes_dark());
+    return crazypod_appearance_toggle_dark();
 }
 
 /* ------------------------------------------------------------------ */
@@ -751,7 +700,7 @@ void crazypod_notes_init(void)
     search_cache_count = -1;
     line_count_id = 0;
     window_cache_id = 0;
-    appearance_load();
+    crazypod_appearance_mode_reload();
 }
 
 int crazypod_notes_count(void)
