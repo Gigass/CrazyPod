@@ -43,7 +43,7 @@
 #define MEDIA_PANEL_Y \
     (LCD_HEIGHT - MEDIA_PANEL_HEIGHT - MEDIA_PANEL_BOTTOM_MARGIN)
 #define MEDIA_PANEL_TINT_COLOR 0x11131A
-#define MEDIA_PANEL_TINT_OPA 48
+#define MEDIA_PANEL_TINT_OPA 76
 #define MEDIA_ARTWORK_SIZE 74
 #define MEDIA_ARTWORK_X 12
 #define MEDIA_ARTWORK_Y 10
@@ -1034,7 +1034,7 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.date_label = make_label(
         lock_state.root, "",
         crazypod_runtime_font_at_size_weight(10, 700),
-        COLOR_WHITE, 225);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(lock_state.date_label, LCD_WIDTH);
     lv_obj_set_style_text_align(
         lock_state.date_label, LV_TEXT_ALIGN_CENTER, 0);
@@ -1141,7 +1141,7 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.media_album = make_label(
         lock_state.media_panel, "",
         crazypod_runtime_font_at_size(MEDIA_ALBUM_FONT_SIZE),
-        0xD4E2EA, 205);
+        0xD4E2EA, 232);
     lv_obj_set_pos(lock_state.media_album, MEDIA_TEXT_X, 51);
     lv_obj_set_size(lock_state.media_album, MEDIA_TEXT_WIDTH, 14);
     crazypod_marquee_configure_centered(
@@ -1150,18 +1150,18 @@ lv_obj_t *crazypod_lock_screen_create(
     progress_track = make_box(
         lock_state.media_panel, MEDIA_TEXT_X, 69,
         MEDIA_PROGRESS_WIDTH, 3, LV_RADIUS_CIRCLE,
-        COLOR_WHITE, 70);
+        COLOR_WHITE, 105);
     lock_state.media_progress_fill = make_box(
         progress_track, 0, 0, 0, 3,
         LV_RADIUS_CIRCLE, COLOR_CYAN, LV_OPA_COVER);
     lock_state.media_elapsed = make_label(
         lock_state.media_panel, "0:00", &lv_font_montserrat_8,
-        COLOR_WHITE, 210);
+        COLOR_WHITE, 238);
     lv_obj_set_pos(lock_state.media_elapsed, MEDIA_TEXT_X, 75);
     lv_obj_set_width(lock_state.media_elapsed, 58);
     lock_state.media_remaining = make_label(
         lock_state.media_panel, "--:--", &lv_font_montserrat_8,
-        COLOR_WHITE, 210);
+        COLOR_WHITE, 238);
     lv_obj_set_pos(
         lock_state.media_remaining,
         MEDIA_TEXT_X + MEDIA_PROGRESS_WIDTH - 50, 75);
@@ -1236,7 +1236,7 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.hint_label = make_label(
         lock_state.hint_progress, "",
         crazypod_runtime_font_at_size_weight(8, 700),
-        COLOR_WHITE, 220);
+        COLOR_WHITE, LV_OPA_COVER);
     CP_LV_LABEL_SET_TEXT(
         lock_state.hint_label, CP_TR("Hold Center to Unlock"));
     lv_obj_set_size(

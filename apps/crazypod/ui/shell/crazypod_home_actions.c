@@ -182,7 +182,7 @@ static void refresh_action_selection(void)
                 ? COLOR_INK
                 : (selected ? COLOR_ACCENT : COLOR_WHITE)), 0);
         lv_obj_set_style_border_opa(
-            actions.cells[index], selected ? 160 : 28, 0);
+            actions.cells[index], selected ? 170 : 48, 0);
         lv_obj_set_style_opa(
             actions.icons[index], selected ? LV_OPA_COVER : 200, 0);
     }
@@ -207,7 +207,7 @@ static void show_action_list(void)
     begin_overlay(width, height);
     title = make_label(
         actions.panel, CP_TR("ACTIONS"),
-        &lv_font_montserrat_10, ink_color(), 110);
+        &lv_font_montserrat_10, ink_color(), 165);
     lv_obj_set_pos(title, inset, 11);
     lv_obj_set_width(title, width - 2 * inset);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
@@ -288,7 +288,7 @@ static void show_adjustment(void)
     begin_overlay(width, height);
     title = make_label(
         actions.panel, action_title(actions.selected),
-        &lv_font_montserrat_10, ink_color(), 120);
+        &lv_font_montserrat_10, ink_color(), 175);
     lv_obj_set_pos(title, 12, 12);
     lv_obj_set_width(title, width - 24);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
@@ -303,7 +303,7 @@ static void show_adjustment(void)
     lv_obj_set_style_arc_width(actions.level_arc, 8, LV_PART_MAIN);
     lv_obj_set_style_arc_color(
         actions.level_arc, lv_color_hex(ink_color()), LV_PART_MAIN);
-    lv_obj_set_style_arc_opa(actions.level_arc, 28, LV_PART_MAIN);
+    lv_obj_set_style_arc_opa(actions.level_arc, 48, LV_PART_MAIN);
     lv_obj_set_style_arc_width(actions.level_arc, 8, LV_PART_INDICATOR);
     lv_obj_set_style_arc_color(
         actions.level_arc, lv_color_hex(accent_color()),
@@ -331,7 +331,7 @@ static void show_adjustment(void)
     lv_obj_align(actions.level_value, LV_ALIGN_CENTER, 0, 13);
     actions.detail = make_label(
         actions.panel, CP_TR("Wheel adjusts"),
-        &lv_font_montserrat_8, ink_color(), 75);
+        &lv_font_montserrat_8, ink_color(), 155);
     lv_obj_set_pos(actions.detail, 10, 163);
     lv_obj_set_width(actions.detail, width - 20);
     lv_obj_set_style_text_align(

@@ -48,6 +48,15 @@ static void set_flash_opacity(void *target, int32_t value)
 static uint32_t notification_color(
     enum crazypod_notification_kind kind)
 {
+    /* The bright accents wash out on the white light-mode
+     * toast; use deep variants there. */
+    if(crazypod_ui_widget_light_mode()) {
+        if(kind == CRAZYPOD_NOTIFICATION_SUCCESS)
+            return 0x1E9E4A;
+        if(kind == CRAZYPOD_NOTIFICATION_ERROR)
+            return 0xD92D20;
+        return 0x0A84C6;
+    }
     if(kind == CRAZYPOD_NOTIFICATION_SUCCESS)
         return COLOR_SUCCESS;
     if(kind == CRAZYPOD_NOTIFICATION_ERROR)
@@ -136,9 +145,25 @@ void crazypod_notification_show_for(
         LV_OPA_COVER);
     font = lv_obj_get_style_text_font(label, 0);
     line_height = lv_font_get_line_height(font);
-    lv_obj_set_pos(label, 46, (NOTIFICATION_HEIGHT - line_height) / 2);
-    lv_obj_set_size(label, NOTIFICATION_WIDTH - 58, line_height);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    /* The toast is tall enough for two lines; wrapping
+     * shows roughly twice as much of a long message as
+     * single-line truncation did. Short messages stay
+     * vertically centered on one line. */
+    {
+        lv_point_t text_size = { 0, 0 };
+        int lines;
+
+        lv_text_get_size(
+            &text_size, lv_label_get_text(label), font,
+            0, 0, NOTIFICATION_WIDTH - 58, LV_TEXT_FLAG_NONE);
+        lines = text_size.y > line_height ? 2 : 1;
+        lv_obj_set_pos(
+            label, 46,
+            (NOTIFICATION_HEIGHT - lines * line_height) / 2);
+        lv_obj_set_size(label, NOTIFICATION_WIDTH - 58,
+                        lines * line_height);
+    }
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
 
     if(crazypod_state_reduce_motion()) {

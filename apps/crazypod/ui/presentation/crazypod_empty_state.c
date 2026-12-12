@@ -40,10 +40,15 @@ void crazypod_empty_state_render(
     message_height = crazypod_popup_wrapped_text_height(
         message, &lv_font_montserrat_8,
         content_width, 2);
+    /* The title label resolves montserrat_12 up to the
+     * 18px runtime face, so reserve that line height or
+     * the message overlaps the title. */
     geometry = crazypod_popup_centered_geometry(
         geometry.width,
         16 + (has_symbol ? 38 : 0) +
-        lv_font_get_line_height(&lv_font_montserrat_12) +
+        lv_font_get_line_height(
+            crazypod_ui_widget_resolve_font(
+                title, &lv_font_montserrat_12)) +
         8 + message_height + 16);
     root = crazypod_ui_widget_box(
         parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
@@ -70,8 +75,10 @@ void crazypod_empty_state_render(
     if(has_symbol) {
         label = crazypod_ui_widget_label(
             panel, symbol, &lv_font_montserrat_24,
-            crazypod_ui_widget_light_mode() ? 0x9A9AA4
-                                            : COLOR_WHITE, 155);
+            crazypod_ui_widget_light_mode() ? 0x6E6E78
+                                            : COLOR_WHITE,
+            crazypod_ui_widget_light_mode() ? LV_OPA_COVER
+                                            : 175);
         lv_obj_set_width(label, geometry.width);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);
@@ -88,11 +95,14 @@ void crazypod_empty_state_render(
         label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 14, y);
     y += lv_font_get_line_height(
-        &lv_font_montserrat_12) + 8;
+        crazypod_ui_widget_resolve_font(
+            title, &lv_font_montserrat_12)) + 8;
     label = crazypod_ui_widget_label(
         panel, message, &lv_font_montserrat_8,
-        crazypod_ui_widget_light_mode() ? 0x6E6E78
-                                        : COLOR_WHITE, 200);
+        crazypod_ui_widget_light_mode() ? 0x5F5F68
+                                        : COLOR_WHITE,
+        crazypod_ui_widget_light_mode() ? LV_OPA_COVER
+                                        : 215);
     lv_obj_set_width(label, content_width);
     lv_obj_set_height(label, message_height);
     lv_obj_set_style_text_align(

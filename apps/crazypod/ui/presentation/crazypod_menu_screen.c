@@ -68,7 +68,7 @@ void crazypod_menu_screen_render(
                         context->header_font != NULL
                             ? context->header_font
                             : context->metadata_font,
-                        context->text_color, light ? 230 : 85);
+                        context->text_color, light ? 230 : 175);
     lv_obj_set_pos(header, CRAZYPOD_MENU_HEADER_X,
                    wide ? 34 : CRAZYPOD_MENU_HEADER_Y);
     lv_obj_set_width(header, wide ? 288 : CRAZYPOD_MENU_HEADER_WIDTH);
@@ -297,7 +297,7 @@ void crazypod_menu_screen_render(
                 context->detail_font != NULL
                     ? context->detail_font
                     : context->row_font,
-                context->text_color, selected ? 170 : 120);
+                context->text_color, selected ? 190 : 155);
 
             lv_obj_set_width(sub, text_width);
             lv_obj_set_pos(sub, text_x, 20);
@@ -310,7 +310,7 @@ void crazypod_menu_screen_render(
                             light ? "" :
                             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET,
                             &lv_font_montserrat_8,
-                            context->text_color, selected ? 205 : 90);
+                            context->text_color, selected ? 205 : 140);
         crazypod_ui_widget_align_row_label(
             marker, wide ? row_width - 16 : 128,
             CRAZYPOD_UI_ROW_LABEL_MARKER);
@@ -327,15 +327,15 @@ void crazypod_menu_screen_render(
             wide ? 64 : CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
             &thumb_y, &thumb_height);
         bar = make_box(context->parent,
-                       wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
+                       wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
                        wide ? 64 : CRAZYPOD_MENU_SCROLL_Y,
-                       2, track_height, 1,
-                       context->text_color, light ? 14 : 25);
+                       wide ? 3 : 2, track_height, 1,
+                       context->text_color, light ? 28 : 40);
         (void)bar;
         bar = make_box(context->parent,
-                       wide ? 313 : CRAZYPOD_MENU_SCROLL_X,
-                       thumb_y, 2, thumb_height, 1,
-                       context->text_color, light ? 90 : 155);
+                       wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
+                       thumb_y, wide ? 3 : 2, thumb_height, 1,
+                       context->text_color, light ? 150 : 170);
         crazypod_menu_list_bind_scroll_thumb(bar);
     }
 
