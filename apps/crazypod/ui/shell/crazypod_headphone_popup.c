@@ -693,7 +693,7 @@ static void apply_timeline(int timeline_ms)
             popup.status,
             connected
                 ? (lv_opa_t)lerp(110, 255, smooth_step(reveal))
-                : (popup.light ? 175 : 110),
+                : (popup.light ? 195 : 165),
             0);
     if(popup.surface != NULL)
         lv_obj_invalidate(popup.surface);
@@ -943,7 +943,7 @@ static void show_popup(enum crazypod_headphone_popup_style style)
 
     popup.status = crazypod_ui_widget_label(
         popup.panel, CP_TR("Connecting..."),
-        &lv_font_montserrat_10, ink, popup.light ? 175 : 110);
+        &lv_font_montserrat_10, ink, popup.light ? 195 : 165);
     lv_obj_set_size(popup.status, PANEL_WIDTH - 20, 18);
     lv_obj_set_pos(popup.status, content_x + 10, content_y + 133);
     lv_obj_set_style_text_align(

@@ -75,10 +75,25 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
         screen, "00:00", &lv_font_montserrat_12,
         STATUS_WHITE, LV_OPA_COVER);
     lv_obj_set_pos(bar->time, 34, 7);
+    /* The desktop bar floats over the wallpaper; a dark
+     * outline keeps white glyphs readable on a bright
+     * image and is invisible against dark pages. */
+    lv_obj_set_style_text_outline_stroke_color(
+        bar->time, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_text_outline_stroke_width(
+        bar->time, 1, 0);
+    lv_obj_set_style_text_outline_stroke_opa(
+        bar->time, 140, 0);
 
     bar->playing = crazypod_ui_widget_label(
         screen, LV_SYMBOL_PLAY, &lv_font_montserrat_10,
         STATUS_WHITE, LV_OPA_COVER);
+    lv_obj_set_style_text_outline_stroke_color(
+        bar->playing, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_text_outline_stroke_width(
+        bar->playing, 1, 0);
+    lv_obj_set_style_text_outline_stroke_opa(
+        bar->playing, 140, 0);
     lv_obj_set_pos(bar->playing, BATTERY_X - 25, 11);
     lv_obj_add_flag(bar->playing, LV_OBJ_FLAG_HIDDEN);
 
@@ -91,7 +106,7 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     }
 
     bar->battery = crazypod_ui_widget_box(
-        screen, BATTERY_X, 11, 27, 12, 3, STATUS_WHITE, 64);
+        screen, BATTERY_X, 11, 27, 12, 3, STATUS_WHITE, 92);
     /* The number is drawn twice at the same spot: light text on the empty
      * part of the glyph, and dark text inside the fill. The fill clips its
      * children, so each digit changes colour exactly where the fill ends. */
@@ -117,11 +132,17 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
         bar->battery_percent_fill, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(bar->battery_percent_fill, 0, BATTERY_DIGIT_Y);
     bar->charge = crazypod_ui_widget_label(
-        screen, LV_SYMBOL_CHARGE, &lv_font_montserrat_8,
+        screen, LV_SYMBOL_CHARGE, &lv_font_montserrat_10,
         STATUS_WHITE, LV_OPA_COVER);
-    lv_obj_set_pos(bar->charge, BATTERY_CHARGE_X, 12);
+    lv_obj_set_style_text_outline_stroke_color(
+        bar->charge, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_text_outline_stroke_width(
+        bar->charge, 1, 0);
+    lv_obj_set_style_text_outline_stroke_opa(
+        bar->charge, 140, 0);
+    lv_obj_set_pos(bar->charge, BATTERY_CHARGE_X, 11);
     bar->battery_cap = crazypod_ui_widget_box(
-        screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 128);
+        screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 165);
     bar->palette_valid = false;
     bar->rendered_minute = -1;
     bar->rendered_battery_width = -1;

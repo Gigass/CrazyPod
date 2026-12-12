@@ -105,7 +105,7 @@ static void update_selection_chrome(void)
         lv_obj_set_size(indicators[i], width, 4);
         lv_obj_set_style_bg_opa(
             indicators[i],
-            i == selected_app ? LV_OPA_COVER : 89, 0);
+            i == selected_app ? LV_OPA_COVER : 140, 0);
         indicator_x += width + HOME_INDICATOR_GAP;
     }
 }
@@ -305,10 +305,26 @@ lv_obj_t *crazypod_desktop_create(
     lv_obj_set_width(title, LCD_WIDTH);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 0, 150);
-    for(i = 0; i < CRAZYPOD_APP_COUNT; ++i)
+    /* White text sits directly on the wallpaper, which
+     * can be a bright custom image or a light background
+     * color; a dark outline (as on the lock screen)
+     * keeps the app name readable either way. */
+    lv_obj_set_style_text_outline_stroke_color(
+        title, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_text_outline_stroke_width(title, 1, 0);
+    lv_obj_set_style_text_outline_stroke_opa(title, 170, 0);
+    for(i = 0; i < CRAZYPOD_APP_COUNT; ++i) {
         indicators[i] = crazypod_ui_widget_box(
             screen, 0, 169, 5, 4,
-            LV_RADIUS_CIRCLE, COLOR_WHITE, 89);
+            LV_RADIUS_CIRCLE, COLOR_WHITE, 140);
+        /* Same reason: a soft dark shadow defines the
+         * white dots on a bright wallpaper. */
+        lv_obj_set_style_shadow_width(indicators[i], 4, 0);
+        lv_obj_set_style_shadow_offset_y(indicators[i], 1, 0);
+        lv_obj_set_style_shadow_color(
+            indicators[i], lv_color_hex(0x000000), 0);
+        lv_obj_set_style_shadow_opa(indicators[i], 130, 0);
+    }
 
     crazypod_now_capsule_create(screen, metadata_font);
     selected_app = 0;

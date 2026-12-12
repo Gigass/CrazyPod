@@ -24,7 +24,7 @@
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_CYAN 0x26CFF5
 #define CAPSULE_TINT_COLOR 0x11131A
-#define CAPSULE_TINT_OPA 48
+#define CAPSULE_TINT_OPA 76
 #define CAPSULE_FALLBACK_OPA 34
 #define CAPSULE_SIDE_MARGIN 0
 #define CAPSULE_BOTTOM_MARGIN 0
@@ -380,7 +380,7 @@ void crazypod_now_capsule_create(
     crazypod_marquee_configure(capsule.track, false);
     capsule.artist = crazypod_ui_widget_label(
         capsule.root, CP_TR("Local Music"), &lv_font_montserrat_8,
-        COLOR_WHITE, 190);
+        COLOR_WHITE, 222);
     lv_obj_set_pos(
         capsule.artist,
         70 + CAPSULE_CONTENT_X_OFFSET,
@@ -395,7 +395,7 @@ void crazypod_now_capsule_create(
         70 + CAPSULE_CONTENT_X_OFFSET,
         47 + CAPSULE_CONTENT_Y_OFFSET,
         171, 3,
-        LV_RADIUS_CIRCLE, COLOR_WHITE, 31);
+        LV_RADIUS_CIRCLE, COLOR_WHITE, 72);
     capsule.progress = crazypod_ui_widget_box(
         progress_track, 0, 0, 6, 3, LV_RADIUS_CIRCLE,
         0x2ECC71, LV_OPA_COVER);

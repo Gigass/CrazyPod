@@ -121,7 +121,7 @@ static void refresh_prompt(void)
             prompt.markers[index],
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
         lv_obj_set_style_text_opa(
-            prompt.markers[index], selected ? 210 : 90, 0);
+            prompt.markers[index], selected ? 210 : 140, 0);
     }
 }
 
@@ -294,7 +294,7 @@ void crazypod_usb_prompt_show(unsigned request)
         maximum_label_width = 1;
     title = make_label(
         prompt.panel, CP_TR("USB CONNECTED"), &lv_font_montserrat_10,
-        ink, 110);
+        ink, 165);
     lv_obj_set_width(title, geometry.width - 2 * option_inset);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, option_inset, title_y);
@@ -344,7 +344,7 @@ void crazypod_usb_prompt_show(unsigned request)
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
         prompt.markers[index] = make_label(
             prompt.rows[index], LV_SYMBOL_BULLET,
-            &lv_font_montserrat_8, ink, 90);
+            &lv_font_montserrat_8, ink, 140);
         lv_obj_set_width(prompt.markers[index], marker_width);
         lv_obj_set_style_text_align(
             prompt.markers[index], LV_TEXT_ALIGN_CENTER, 0);

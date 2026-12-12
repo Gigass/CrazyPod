@@ -126,7 +126,7 @@ static void render_editor(
         value != NULL && value[0] != '\0'
             ? value : empty_text,
         &lv_font_montserrat_12, ink,
-        value != NULL && value[0] != '\0' ? 255 : 130);
+        value != NULL && value[0] != '\0' ? 255 : 175);
     lv_obj_set_pos(label, 10, 35);
     lv_obj_set_size(label, 98, 23);
     crazypod_marquee_configure_centered(label, true);

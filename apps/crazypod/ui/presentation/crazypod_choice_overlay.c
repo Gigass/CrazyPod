@@ -16,7 +16,7 @@
 #define CHOICE_ROWS_DARK 4
 #define COLOR_PANEL 0x1B1B22
 #define COLOR_LIGHT_INK 0x141418
-#define COLOR_LIGHT_MUTED 0x6E6E78
+#define COLOR_LIGHT_MUTED 0x5F5F68
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_SUCCESS 0x34DB7A
 #define COLOR_FAILURE 0xFF4D59
@@ -340,7 +340,7 @@ static void refresh(void)
                 : (selected ? 255 : 180), 0);
         lv_obj_set_style_text_opa(
             view.markers[row], current ? 235 :
-            selected ? 190 : 80, 0);
+            selected ? 190 : 135, 0);
         if(lv_obj_get_width(view.hold_fills[row]) != 0)
             lv_obj_set_width(view.hold_fills[row], 0);
 
@@ -358,6 +358,11 @@ static void refresh(void)
         else if(crazypod_choice_overlay_light) {
             lv_obj_remove_flag(
                 view.swatches[row], LV_OBJ_FLAG_HIDDEN);
+            /* The swatch is created nearly transparent as a
+             * placeholder; a real color must be opaque or
+             * the color picker shows blank circles. */
+            lv_obj_set_style_bg_opa(
+                view.swatches[row], LV_OPA_COVER, 0);
             lv_obj_set_x(view.labels[row], 38);
             lv_obj_set_width(view.labels[row], 232);
         }
@@ -500,7 +505,7 @@ void crazypod_choice_overlay_show(
     else {
         view.title = crazypod_ui_widget_label(
             view.panel, "", &lv_font_montserrat_10,
-            COLOR_WHITE, 180);
+            COLOR_WHITE, 215);
         lv_obj_set_width(view.title, view.geometry.width - 24);
         lv_obj_set_style_text_align(
             view.title, LV_TEXT_ALIGN_CENTER, 0);
@@ -509,7 +514,7 @@ void crazypod_choice_overlay_show(
         lv_obj_set_pos(view.title, 12, 12);
         view.value = crazypod_ui_widget_label(
             view.panel, "", &lv_font_montserrat_8,
-            COLOR_WHITE, 170);
+            COLOR_WHITE, 200);
         lv_obj_set_width(view.value, view.geometry.width - 24);
         lv_obj_set_style_text_align(
             view.value, LV_TEXT_ALIGN_CENTER, 0);
@@ -573,26 +578,27 @@ void crazypod_choice_overlay_show(
     track = crazypod_ui_widget_box(
         view.panel,
         crazypod_choice_overlay_light
-            ? 313 : view.geometry.width - 8,
+            ? 312 : view.geometry.width - 8,
         view.row_y +
-            (crazypod_choice_overlay_light ? 8 : 3), 2,
+            (crazypod_choice_overlay_light ? 8 : 3),
+        crazypod_choice_overlay_light ? 3 : 2,
         crazypod_choice_overlay_light
             ? 168 : CHOICE_ROWS_DARK * POPUP_ROW_HEIGHT - 6,
         1,
         crazypod_choice_overlay_light
             ? COLOR_LIGHT_INK : COLOR_WHITE,
-        crazypod_choice_overlay_light ? 14 : 24);
+        crazypod_choice_overlay_light ? 28 : 40);
     view.scroll_track = track;
     view.scroll_thumb = crazypod_ui_widget_box(
         view.panel,
         crazypod_choice_overlay_light
-            ? 313 : view.geometry.width - 8,
+            ? 312 : view.geometry.width - 8,
         view.row_y +
             (crazypod_choice_overlay_light ? 8 : 3),
-        2, 20, 1,
+        crazypod_choice_overlay_light ? 3 : 2, 20, 1,
         crazypod_choice_overlay_light
             ? COLOR_LIGHT_INK : COLOR_WHITE,
-        crazypod_choice_overlay_light ? 90 : 150);
+        crazypod_choice_overlay_light ? 150 : 170);
 
     refresh();
     if(callbacks->animate_panel != NULL)
@@ -649,7 +655,12 @@ void crazypod_choice_overlay_cancel_hold_feedback(void)
 void crazypod_choice_overlay_show_receipt(
     const char *label, bool success, bool animated)
 {
-    uint32_t color = success ? COLOR_SUCCESS : COLOR_FAILURE;
+    /* The light receipt panel is opaque white, so the
+     * bright dark-mode accents and white label would be
+     * nearly invisible there; use deep variants. */
+    uint32_t color = crazypod_choice_overlay_light
+        ? (success ? 0x1E9E4A : 0xD92D20)
+        : (success ? COLOR_SUCCESS : COLOR_FAILURE);
     const char *symbol = success ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE;
     const char *resolved_label = label != NULL ? label : "";
     struct crazypod_popup_geometry geometry;
@@ -722,7 +733,9 @@ void crazypod_choice_overlay_show_receipt(
     lv_obj_center(view.receipt_symbol);
     view.receipt_label = crazypod_ui_widget_label(
         view.panel, resolved_label, view.metadata_font,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_choice_overlay_light ? COLOR_LIGHT_INK
+                                      : COLOR_WHITE,
+        LV_OPA_COVER);
     lv_obj_set_width(
         view.receipt_label, geometry.width - 20);
     lv_obj_set_height(view.receipt_label, label_height);

@@ -82,7 +82,7 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
             !light &&
                 crazypod_appearance_get()->highlight_style != 0,
             icon, selected ? 255 : 170,
-            marker_text, selected ? 205 : 90);
+            marker_text, selected ? 205 : 140);
     }
     if(count > visible_rows) {
         int thumb_height;
