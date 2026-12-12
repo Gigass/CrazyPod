@@ -87,7 +87,9 @@ static void render_loading(void)
     library.host.prepare_loading_surface();
     symbol = crazypod_ui_widget_label(
         library.host.parent, LV_SYMBOL_REFRESH,
-        &lv_font_montserrat_24, COLOR_CYAN, LV_OPA_COVER);
+        &lv_font_montserrat_24,
+        crazypod_ui_widget_light_mode() ? 0x0B6B82 : COLOR_CYAN,
+        LV_OPA_COVER);
     lv_obj_set_pos(symbol, 148, 91);
     title = crazypod_ui_widget_label(
         library.host.parent,

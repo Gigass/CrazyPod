@@ -158,9 +158,13 @@ void crazypod_search_screen_render(
                 lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
             }
             lv_obj_set_style_border_width(row_box, 1, 0);
-            lv_obj_set_style_border_color(row_box,
-                                           lv_color_hex(COLOR_WHITE), 0);
-            lv_obj_set_style_border_opa(row_box, 90, 0);
+            lv_obj_set_style_border_color(
+                row_box,
+                lv_color_hex(crazypod_ui_widget_light_mode()
+                                 ? 0x141418 : COLOR_WHITE), 0);
+            lv_obj_set_style_border_opa(
+                row_box,
+                crazypod_ui_widget_light_mode() ? 120 : 90, 0);
         }
 
         title = context->item_title(state, index);

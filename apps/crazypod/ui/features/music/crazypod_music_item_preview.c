@@ -69,28 +69,37 @@ static lv_obj_t *make_preview_icon_part(
 {
     return make_box(
         parent, x, y, width, height, radius,
-        COLOR_CYAN, opacity);
+        crazypod_ui_widget_light_mode() ? 0x0B6B82 : COLOR_CYAN,
+        opacity);
 }
 
 static lv_obj_t *make_music_preview_icon(
     lv_obj_t *parent, enum crazypod_preview_icon icon, int x, int y)
 {
+    bool light = crazypod_ui_widget_light_mode();
     lv_obj_t *stage = make_box(
-        parent, x, y, 96, 96, 24, 0x102A38, 188);
+        parent, x, y, 96, 96, 24,
+        light ? 0xF2F2F5 : 0x102A38,
+        light ? LV_OPA_COVER : 188);
 
     lv_obj_set_style_bg_grad_color(
-        stage, lv_color_hex(0x07131B), 0);
+        stage,
+        lv_color_hex(light ? 0xE4E4E8 : 0x07131B), 0);
     lv_obj_set_style_bg_grad_dir(stage, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_border_width(stage, 1, 0);
     lv_obj_set_style_border_color(
-        stage, lv_color_hex(COLOR_CYAN), 0);
-    lv_obj_set_style_border_opa(stage, 58, 0);
+        stage,
+        lv_color_hex(light ? 0xD9D9DE : COLOR_CYAN), 0);
+    lv_obj_set_style_border_opa(
+        stage, light ? LV_OPA_COVER : 58, 0);
     if(icon == CRAZYPOD_PREVIEW_ICON_ARTIST) {
         make_preview_icon_part(
             stage, 29, 13, 30, 30, LV_RADIUS_CIRCLE, 245);
         make_preview_icon_part(
             stage, 17, 48, 54, 27, LV_RADIUS_CIRCLE, 225);
-        make_box(stage, 27, 62, 34, 14, 7, 0x102A38, 188);
+        make_box(stage, 27, 62, 34, 14, 7,
+                 light ? 0xF2F2F5 : 0x102A38,
+                 light ? LV_OPA_COVER : 188);
     }
     else {
         int row;
@@ -113,20 +122,25 @@ static void create_artwork(
     const lv_image_dsc_t *descriptor =
         track != NULL
             ? crazypod_artwork_load(slot, track, size) : NULL;
+    bool light_placeholder =
+        descriptor == NULL && crazypod_ui_widget_light_mode();
     lv_obj_t *card = make_box(
         parent, x, y, size, size, 7,
-        artwork_color(track != NULL ? track->album : "", 0),
+        light_placeholder ? 0xE8E8ED
+            : artwork_color(track != NULL ? track->album : "", 0),
         LV_OPA_COVER);
 
     lv_obj_set_style_bg_grad_color(
         card,
-        lv_color_hex(artwork_color(
-            track != NULL ? track->artist : "", 1)), 0);
+        lv_color_hex(light_placeholder ? 0xD8D8E0
+            : artwork_color(
+                track != NULL ? track->artist : "", 1)), 0);
     lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
     lv_obj_set_style_shadow_width(card, 5, 0);
     lv_obj_set_style_shadow_offset_y(card, 2, 0);
     lv_obj_set_style_shadow_color(card, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_shadow_opa(card, 55, 0);
+    lv_obj_set_style_shadow_opa(
+        card, crazypod_ui_widget_light_mode() ? 28 : 55, 0);
     lv_obj_set_style_clip_corner(card, true, 0);
     if(descriptor != NULL) {
         lv_obj_t *image = lv_image_create(card);
@@ -137,7 +151,8 @@ static void create_artwork(
     else {
         lv_obj_t *symbol = make_label(
             card, LV_SYMBOL_AUDIO, &lv_font_montserrat_16,
-            COLOR_WHITE, 210);
+            light_placeholder ? 0x5F5F68 : COLOR_WHITE,
+            light_placeholder ? LV_OPA_COVER : 210);
 
         lv_obj_center(symbol);
     }
