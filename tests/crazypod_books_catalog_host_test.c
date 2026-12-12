@@ -35,6 +35,7 @@ static struct test_file temporary;
 static struct test_file library;
 static struct test_file library_temporary;
 static struct test_file library_backup;
+static struct test_file book_text;
 static int probe_call_count;
 static int fsync_call_count;
 static struct open_file handles[4];
@@ -54,6 +55,8 @@ static struct test_file *test_file_at(const char *path)
         return &library_temporary;
     if(strcmp(path, LIBRARY_BACKUP) == 0)
         return &library_backup;
+    if(strcmp(path, "/cache/book.txt") == 0)
+        return &book_text;
     return NULL;
 }
 
@@ -352,6 +355,21 @@ int main(void)
 {
     const struct crazypod_book *book;
 
+    {
+        int line;
+
+        book_text.exists = true;
+        for(line = 0; line < 45; ++line) {
+            int written = snprintf(
+                (char *)book_text.data + book_text.size,
+                sizeof(book_text.data) - book_text.size,
+                "line %02d pad pad pad\n", line);
+
+            assert(written == 20);
+            book_text.size += (size_t)written;
+        }
+        assert(book_text.size == 900);
+    }
     crazypod_books_init();
     assert(crazypod_books_scan_needed());
     crazypod_books_scan();
@@ -365,6 +383,33 @@ int main(void)
     assert(crazypod_book_prepare(0));
     assert(crazypod_book_get(0)->content_size == 900);
     assert(crazypod_book_is_prepared(0));
+
+    /* Previous-page lookup paginates from the chapter
+     * start and returns the exact page starts before an
+     * offset, so stepping back never skips a page. */
+    {
+        char text[2048];
+        uint32_t boundaries[8];
+        uint32_t starts[64];
+        uint32_t next = 0;
+        int count = 0;
+        int i;
+
+        for(i = 0; i < 4; ++i) {
+            boundaries[i] = next;
+            assert(crazypod_book_read_page(
+                0, next, text, sizeof(text), &next));
+            assert(next > boundaries[i]);
+        }
+        assert(crazypod_book_previous_pages(
+            0, boundaries[3], starts, 64, &count));
+        assert(count == 3);
+        for(i = 0; i < 3; ++i)
+            assert(starts[i] == boundaries[i]);
+        assert(!crazypod_book_previous_pages(
+            0, 0, starts, 64, &count));
+        assert(count == 0);
+    }
 
     /* Rescan keeps the extracted size for the same book. */
     crazypod_books_scan();

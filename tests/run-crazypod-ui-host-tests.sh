@@ -105,6 +105,16 @@ cc -std=c99 -Wall -Wextra -Werror \
 "$test_root/crazypod_book_reader_input_host_test"
 
 cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-books-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    -I"$repo_root/apps/crazypod/ui/features/books" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_book_session.c" \
+    "$repo_root/tests/crazypod_book_session_host_test.c" \
+    -o "$test_root/crazypod_book_session_host_test"
+
+"$test_root/crazypod_book_session_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod/ui" \
     "$repo_root/apps/crazypod/ui/app/crazypod_screen_off_policy.c" \
     "$repo_root/tests/crazypod_screen_off_policy_host_test.c" \

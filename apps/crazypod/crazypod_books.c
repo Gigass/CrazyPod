@@ -1222,6 +1222,58 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     return true;
 }
 
+bool crazypod_book_previous_pages(int index, uint32_t offset,
+                                  uint32_t *starts,
+                                  int capacity, int *count)
+{
+    struct crazypod_book *book =
+        index >= 0 && index < book_count ? &books[index] : NULL;
+    static char probe_text[2048];
+    uint32_t current = 0;
+    int found = 0;
+    int guard;
+
+    if(count != NULL)
+        *count = 0;
+    if(book == NULL || starts == NULL || capacity <= 0 ||
+       offset == 0)
+        return false;
+    if(book->format == CRAZYPOD_BOOK_EPUB) {
+        /* Paginate from this chapter's start; at a chapter
+         * boundary the previous pages are the tail of the
+         * chapter before it. */
+        current = offset / CRAZYPOD_EPUB_CHAPTER_STRIDE *
+            CRAZYPOD_EPUB_CHAPTER_STRIDE;
+        if(current == offset)
+            current -= CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    }
+    /* The guard only stops a pathological book whose
+     * pagination fails to advance; real chapters and
+     * books paginate far fewer pages than this. */
+    for(guard = 0; current < offset && guard < 200000;
+        ++guard) {
+        uint32_t next = current;
+
+        if(found < capacity)
+            starts[found++] = current;
+        else {
+            memmove(starts, starts + 1,
+                    (size_t)(capacity - 1) * sizeof(*starts));
+            starts[capacity - 1] = current;
+        }
+        if(!crazypod_book_read_page(index, current,
+                                    probe_text,
+                                    sizeof(probe_text),
+                                    &next) ||
+           next <= current)
+            break;
+        current = next;
+    }
+    if(count != NULL)
+        *count = found;
+    return found > 0;
+}
+
 bool crazypod_book_set_progress(int index, uint32_t offset)
 {
     struct book_progress_disk *entry = progress_entry(index);

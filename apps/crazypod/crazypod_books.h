@@ -61,6 +61,15 @@ int crazypod_books_favorite_at(int position);
 bool crazypod_book_read_page(int index, uint32_t offset,
                              char *text, size_t size,
                              uint32_t *next_offset);
+/* Page starts immediately before offset, ascending, at
+ * most capacity of them, found by paginating forward
+ * from the chapter (or book) start. Lets the reader
+ * step back one page at a time even when its in-memory
+ * history is empty (resume, or flipping back further
+ * than the history reaches). */
+bool crazypod_book_previous_pages(int index, uint32_t offset,
+                                  uint32_t *starts,
+                                  int capacity, int *count);
 bool crazypod_book_set_progress(int index, uint32_t offset);
 bool crazypod_books_progress_dirty(void);
 bool crazypod_books_flush_progress(void);
