@@ -18,7 +18,7 @@
 static uint32_t flow_ink(void)
 {
     return crazypod_ui_widget_light_mode()
-        ? 0x141418 : COLOR_WHITE;
+        ? 0x141418 : 0xF2F2F5;
 }
 
 static lv_obj_t *album_title;
@@ -65,7 +65,7 @@ void crazypod_album_flow_screen_render(
     int count = crazypod_music_album_count();
 
     lv_obj_set_style_bg_color(parent, lv_color_hex(crazypod_ui_widget_light_mode()
-        ? 0xFFFFFF : 0x000000), 0);
+        ? 0xFFFFFF : 0x101014), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
     if(count <= 0) {
         crazypod_empty_state_render(

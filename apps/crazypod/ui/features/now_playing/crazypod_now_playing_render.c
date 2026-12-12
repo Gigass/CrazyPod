@@ -13,6 +13,7 @@
 #include "../../../crazypod_playlist.h"
 #include "../../../crazypod_runtime_font.h"
 #include "../../../crazypod_soundwave.h"
+#include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_now_playing_feature.h"
 #include "crazypod_now_presentation.h"
 #include "crazypod_now_screen.h"
@@ -138,6 +139,28 @@ static void refresh_wave_palette(
     wave_palette_generation = generation;
 }
 
+/* The wave palette is extracted for a dark backdrop
+ * (its highlight is white).  On the light page scale
+ * each colour down so its brightest channel is at
+ * most 0x5A: hue is kept, but every bar stays visible
+ * on white at the wave's drawing opacity. */
+static uint32_t light_wave_color(uint32_t color)
+{
+    unsigned red = (color >> 16) & 0xff;
+    unsigned green = (color >> 8) & 0xff;
+    unsigned blue = color & 0xff;
+    unsigned maximum = red > green ? red : green;
+
+    if(blue > maximum)
+        maximum = blue;
+    if(maximum <= 0x5A)
+        return color;
+    red = red * 0x5A / maximum;
+    green = green * 0x5A / maximum;
+    blue = blue * 0x5A / maximum;
+    return (red << 16) | (green << 8) | blue;
+}
+
 static void draw_wave(lv_event_t *event)
 {
     lv_obj_t *surface = lv_event_get_target(event);
@@ -151,14 +174,24 @@ static void draw_wave(lv_event_t *event)
     lv_obj_get_coords(surface, &area);
     playing = (audio_status() & AUDIO_STATUS_PLAY) != 0 &&
         (audio_status() & AUDIO_STATUS_PAUSE) == 0;
-    crazypod_sound_wave_draw_bar(
-        layer, &area,
-        (enum crazypod_sound_wave_style)
-            crazypod_appearance_get()->sound_wave_style,
-        crazypod_now_screen_wave_phase(), playing,
-        wave_palette.primary,
-        wave_palette.secondary,
-        wave_palette.highlight);
+    if(crazypod_ui_widget_light_mode())
+        crazypod_sound_wave_draw_bar(
+            layer, &area,
+            (enum crazypod_sound_wave_style)
+                crazypod_appearance_get()->sound_wave_style,
+            crazypod_now_screen_wave_phase(), playing,
+            light_wave_color(wave_palette.primary),
+            light_wave_color(wave_palette.secondary),
+            light_wave_color(wave_palette.highlight));
+    else
+        crazypod_sound_wave_draw_bar(
+            layer, &area,
+            (enum crazypod_sound_wave_style)
+                crazypod_appearance_get()->sound_wave_style,
+            crazypod_now_screen_wave_phase(), playing,
+            wave_palette.primary,
+            wave_palette.secondary,
+            wave_palette.highlight);
 }
 
 void crazypod_now_playing_feature_render(

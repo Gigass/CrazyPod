@@ -21,7 +21,9 @@
 #include "crazypod_now_screen.h"
 
 #define COLOR_CYAN 0x55D6E7
+#define COLOR_CYAN_LIGHT 0x0B6B82
 #define COLOR_FAVORITE 0xFF375F
+#define COLOR_FAVORITE_LIGHT 0xC4003B
 #define COLOR_WHITE 0xFFFFFF
 #define CRAZYPOD_NOW_COVER_X 24
 #define CRAZYPOD_NOW_COVER_Y 55
@@ -313,7 +315,19 @@ void crazypod_now_screen_render(
             &lyrics_artwork, &cover_caption,
             &presentation_backdrop,
             &content_color);
-    if(presentation_backdrop != NULL) {
+    if(crazypod_ui_widget_light_mode()) {
+        /* Light mode is the dark layout with only the
+         * palette swapped: a plain white page, ink
+         * content, the real cover untouched.  No washed
+         * artwork backdrop (the old white shade at 205
+         * over the blurred cover read as a grey
+         * neumorphic wash and hid the controls). */
+        content_color = 0x141418;
+        backdrop = make_box(
+            context->parent, 0, 0, 320, 240, 0,
+            COLOR_WHITE, LV_OPA_COVER);
+    }
+    else if(presentation_backdrop != NULL) {
         backdrop = lv_image_create(context->parent);
         lv_image_set_src(backdrop, presentation_backdrop);
         lv_obj_center(backdrop);
@@ -332,19 +346,12 @@ void crazypod_now_screen_render(
         lv_obj_set_style_bg_grad_dir(
             backdrop, LV_GRAD_DIR_VER, 0);
     }
-    if(crazypod_ui_widget_light_mode()) {
-        /* Light mode: wash the artwork backdrop toward
-         * white and switch content to ink.  The caption
-         * scrim over the cover itself stays dark. */
-        content_color = 0x141418;
-        shade = make_box(
-            context->parent, 0, 0, 320, 240, 0,
-            COLOR_WHITE, 205);
-    }
-    else
+    if(!crazypod_ui_widget_light_mode())
         shade = make_box(
             context->parent, 0, 0, 320, 240, 0,
             CRAZYPOD_NOW_SHADE_COLOR, CRAZYPOD_NOW_SHADE_OPA);
+    else
+        shade = NULL;
     (void)shade;
 
     {
@@ -364,7 +371,10 @@ void crazypod_now_screen_render(
             CRAZYPOD_NOW_LYRICS_COVER_SIZE,
             lyrics_artwork, false);
         make_box(context->parent, 134, 55, 1, 106, 0,
-                 content_color, 38);
+                 crazypod_ui_widget_light_mode()
+                     ? 0xD9D9DE : content_color,
+                 crazypod_ui_widget_light_mode()
+                     ? LV_OPA_COVER : 38);
         if(lyrics_available) {
             if(cover_caption != NULL) {
                 caption_material = lv_image_create(context->parent);
@@ -496,7 +506,11 @@ void crazypod_now_screen_render(
             crazypod_ui_widget_icon(
                 context->parent, 190, 143,
                 CRAZYPOD_UI_ICON_HEART,
-                favorite ? COLOR_FAVORITE : content_color,
+                favorite
+                    ? (crazypod_ui_widget_light_mode()
+                           ? COLOR_FAVORITE_LIGHT
+                           : COLOR_FAVORITE)
+                    : content_color,
                 favorite ? LV_OPA_COVER : 165);
             if(crazypod_queue_repeat() == REPEAT_ONE)
                 mode_icon = CRAZYPOD_UI_ICON_REPEAT_ONE;
@@ -509,7 +523,10 @@ void crazypod_now_screen_render(
             crazypod_ui_widget_icon(
                 context->parent, 215, 143, mode_icon,
                 crazypod_queue_repeat() != REPEAT_OFF ||
-                crazypod_queue_shuffle() ? COLOR_CYAN : content_color,
+                crazypod_queue_shuffle()
+                    ? (crazypod_ui_widget_light_mode()
+                           ? COLOR_CYAN_LIGHT : COLOR_CYAN)
+                    : content_color,
                 220);
         }
     }
@@ -531,8 +548,13 @@ void crazypod_now_screen_render(
         LV_RADIUS_CIRCLE, content_color, LV_OPA_COVER);
     lv_obj_set_style_shadow_width(view->progress_marker, 6, 0);
     lv_obj_set_style_shadow_color(
-        view->progress_marker, lv_color_hex(context->primary_color), 0);
-    lv_obj_set_style_shadow_opa(view->progress_marker, 190, 0);
+        view->progress_marker,
+        lv_color_hex(crazypod_ui_widget_light_mode()
+                         ? content_color
+                         : context->primary_color), 0);
+    lv_obj_set_style_shadow_opa(
+        view->progress_marker,
+        crazypod_ui_widget_light_mode() ? 70 : 190, 0);
     lv_obj_remove_flag(view->progress_marker, LV_OBJ_FLAG_CLICKABLE);
     view->elapsed = make_label(context->parent, "0:00",
                              &lv_font_montserrat_10,
