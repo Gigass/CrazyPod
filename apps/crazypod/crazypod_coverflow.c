@@ -17,6 +17,7 @@
 #include "crazypod_coverflow.h"
 #include "crazypod_coverflow_motion.h"
 #include "crazypod_frameclock.h"
+#include "crazypod_appearance_mode.h"
 #include "crazypod_music.h"
 
 #define FLOW_CACHE_SLOTS CRAZYPOD_COVERFLOW_ARTWORK_SLOTS
@@ -185,7 +186,8 @@ static inline fb_data blend565(fb_data foreground, fb_data background,
 static void clear_flow_area(void)
 {
     fb_data *pixels = framebuffer();
-    fb_data color = LCD_RGBPACK(0, 0, 0);
+    fb_data color = crazypod_appearance_dark()
+        ? LCD_RGBPACK(0, 0, 0) : LCD_RGBPACK(255, 255, 255);
     int y;
 
     for(y = FLOW_TOP; y < FLOW_BOTTOM; ++y)

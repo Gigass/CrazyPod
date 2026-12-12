@@ -32,7 +32,7 @@ static uint32_t workout_accent(bool running)
 {
     if(workout_light())
         return running ? 0x4C7A00 : 0xB26A00;
-    return workout_accent(running);
+    return running ? 0xA8F12D : 0xFFB340;
 }
 
 static void format_duration(

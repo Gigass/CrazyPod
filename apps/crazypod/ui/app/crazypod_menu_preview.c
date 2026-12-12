@@ -96,7 +96,13 @@ static void render_editor(
     lv_obj_t *label;
 
     bool light = crazypod_ui_widget_light_mode();
-    uint32_t ink = light ? 0x141418 : COLOR_WHITE;
+    uint32_t primary = primary_color();
+    unsigned luminance =
+        ((primary >> 16) & 0xFF) * 299 +
+        ((primary >> 8) & 0xFF) * 587 +
+        (primary & 0xFF) * 114;
+    uint32_t ink = light || luminance > 140000
+        ? 0x141418 : COLOR_WHITE;
 
     card = crazypod_ui_widget_box(
         parent, crazypod_preview_centered_x(118),

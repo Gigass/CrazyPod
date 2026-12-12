@@ -173,7 +173,21 @@ static lv_obj_t *make_search_panel(
     lv_obj_t *parent, enum crazypod_glass_slot slot,
     int x, int y, int width, int height, int radius)
 {
-    bool prepared = crazypod_glass_slot_prepare_frame(
+    bool prepared;
+
+    if(!crazypod_appearance_dark()) {
+        lv_obj_t *panel = crazypod_ui_widget_box(
+            parent, x, y, width, height, radius,
+            0xF2F2F5, LV_OPA_COVER);
+
+        lv_obj_set_style_border_width(panel, 1, 0);
+        lv_obj_set_style_border_color(
+            panel, lv_color_hex(0xD9D9DE), 0);
+        lv_obj_set_style_border_opa(panel, LV_OPA_COVER, 0);
+        lv_obj_remove_flag(panel, LV_OBJ_FLAG_CLICKABLE);
+        return panel;
+    }
+    prepared = crazypod_glass_slot_prepare_frame(
         slot, x, y, width, height,
         CRAZYPOD_GLASS_TEXT_PANEL);
 
@@ -227,7 +241,8 @@ static void render_menu(const struct route_state *state)
 
 static void render_music(const struct route_state *state)
 {
-    if(state->route == MUSIC_ROUTE_SEARCH)
+    if(state->route == MUSIC_ROUTE_SEARCH &&
+       crazypod_appearance_dark())
         create_panel_backgrounds();
     if(crazypod_music_feature_render_special(
            crazypod_shell_product_content(), state,

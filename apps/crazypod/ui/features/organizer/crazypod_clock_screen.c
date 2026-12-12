@@ -250,7 +250,7 @@ void crazypod_stopwatch_screen_render(
         model->reset_armed
             ? CP_TR("Press LEFT again to reset")
             : CP_TR("Wheel changes style before first lap"),
-        &lv_font_montserrat_8, 0x6E6E78, LV_OPA_COVER);
+        &lv_font_montserrat_8, clock_muted(), LV_OPA_COVER);
     lv_obj_set_width(label, 130);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
     lv_obj_set_pos(label, 166, 168);
