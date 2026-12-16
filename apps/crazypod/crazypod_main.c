@@ -150,9 +150,15 @@ static void crazypod_platform_init(void)
     verify_device_data();
 #endif
 
-    filesystem_init();
-    set_cpu_frequency(CPUFREQ_NORMAL);
+    /*
+     * Boost before anything else that can take time. system_init()
+     * already left the clock tree at the boost level, so the old
+     * set_cpu_frequency(CPUFREQ_NORMAL) first downclocked to
+     * 54 MHz (and dropped the core voltage) only for cpu_boost()
+     * to raise both again immediately.
+     */
     cpu_boost(true);
+    filesystem_init();
 
     i2c_init();
     power_init();
@@ -228,7 +234,14 @@ static void crazypod_platform_init(void)
     crazypod_ui_usb_prompt_init();
     usb_start_monitoring();
 #endif
-    cpu_boost(false);
+    /*
+     * Keep the boot boost and hand it to the UI thread instead of
+     * dropping to 54 MHz here and boosting again at UI entry
+     * (two clock/voltage transitions plus a low-clock window
+     * while the UI thread is created). The UI releases it through
+     * its normal guarded set_cpu_boost(false) path.
+     */
+    crazypod_ui_adopt_boot_cpu_boost();
 }
 
 int main(void) NORETURN_ATTR;

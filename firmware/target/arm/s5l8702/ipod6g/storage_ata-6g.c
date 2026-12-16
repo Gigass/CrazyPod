@@ -804,7 +804,13 @@ static int ata_power_up(void)
                 PASS_RC(ata_set_feature(0x42, 0x80), 3, 8); /* Enable lowest noise mode */
         }
 
-        PASS_RC(ata_identify(identify_info), 3, 9); /* Finally, re-read identify info */
+        /*
+         * No second IDENTIFY here: every identify_info word used
+         * after this point (capacity, LBA48, logical sector size,
+         * flush support) is a static capability word already read
+         * by the first ata_identify() above, and this runs twice
+         * per boot (bootloader + firmware) plus on every wake.
+         */
     }
 
     spinup_time = current_tick - spinup_start;

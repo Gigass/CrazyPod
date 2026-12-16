@@ -173,6 +173,13 @@ static void set_cpu_boost(bool enabled)
     cpu_boost(enabled);
     cpu_is_boosted = enabled;
 }
+void crazypod_ui_adopt_boot_cpu_boost(void)
+{
+    /* The counted cpu_boost(true) was already taken by platform
+     * init; only the ownership flag moves, so the matching
+     * release stays paired with exactly one boost. */
+    cpu_is_boosted = true;
+}
 static void keep_cpu_boosted(int ticks)
 {
     long deadline = current_tick + ticks;
@@ -255,22 +262,6 @@ static void configure_composition(void)
     crazypod_composition_configure(&host);
     crazypod_coverflow_configure(keep_cpu_boosted);
     crazypod_runtime_services_configure(render_current_route);
-}
-
-static lv_obj_t *create_boot_screen(void)
-{
-    lv_obj_t *screen = lv_obj_create(NULL);
-    lv_obj_t *logo;
-
-    crazypod_ui_widget_make_plain(screen);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-
-    logo = lv_image_create(screen);
-    lv_image_set_src(logo, crazypod_lcd_boot_logo_image());
-    lv_obj_center(logo);
-    lv_obj_remove_flag(logo, LV_OBJ_FLAG_CLICKABLE);
-    return screen;
 }
 
 static bool lock_screen_begin_unlock_transition(void)
@@ -830,7 +821,6 @@ static bool simulator_prepare_snapshot(void)
 void crazypod_ui_run(void)
 {
     lv_display_t *display;
-    lv_obj_t *boot_screen;
 #ifdef SIMULATOR
     bool simulator_snapshot_pending;
     bool simulator_recording_pending = false;
@@ -841,12 +831,13 @@ void crazypod_ui_run(void)
     int simulator_snapshot_stage = 0;
 #endif
 
-    /* Platform init drops its boost before the UI thread
-     * starts, so icon/wallpaper loading, CRC work and LVGL
-     * page construction would otherwise run at the normal
-     * clock. set_cpu_boost() is guarded by cpu_is_boosted,
-     * so the later boost request stays a no-op and the
-     * counted cpu_boost() stays paired with one release. */
+    /* Icon/wallpaper loading, CRC work and LVGL page
+     * construction must not run at the normal clock. On
+     * hardware platform init hands its boot boost to this
+     * thread (crazypod_ui_adopt_boot_cpu_boost), making this
+     * a no-op; on the simulator it takes the boost here.
+     * Either way the counted cpu_boost() stays paired with
+     * one release. */
     set_cpu_boost(true);
     lcd_set_viewport(NULL);
 #ifdef HAVE_SW_POWEROFF
@@ -889,7 +880,6 @@ void crazypod_ui_run(void)
     font_unload_all();
     (void)crazypod_runtime_font_init();
 
-    boot_screen = create_boot_screen();
     {
         const struct crazypod_desktop_host desktop_host = {
             .create_corner_masks = crazypod_screen_corners_create,
@@ -908,10 +898,13 @@ void crazypod_ui_run(void)
     lv_timer_create(crazypod_playback_update_timer, 250, NULL);
     lv_timer_create(update_persistent_state, 1000, NULL);
 
-    lv_screen_load(boot_screen);
-    lv_refr_now(display);
-    crazypod_present_tick();
-    set_cpu_boost(true);
+    /*
+     * No LVGL boot screen refresh here: platform init already
+     * put the same boot logo on the panel, and nothing above
+     * presents over it, so rendering and presenting an
+     * identical logo frame only delayed the desktop. The
+     * logo stays up while runtime services start.
+     */
     crazypod_runtime_services_start();
     lv_screen_load(crazypod_desktop_screen());
     lv_refr_now(display);
