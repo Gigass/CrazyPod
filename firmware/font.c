@@ -422,8 +422,15 @@ static struct font* font_load_header(int fd, struct font *pheader,
     return pf;
 }
 
-/* load a font with room for glyphs, limited to bufsize if not zero */
-int font_load_ex( const char *path, size_t buf_size, int glyphs )
+/* load a font with room for glyphs, limited to bufsize if not zero.
+ * preload_glyphs runs glyph_cache_load(): the saved .gc set, or
+ * latin1 when there is none, is read glyph by glyph (two seeks
+ * and two small reads each) before the caller can draw anything.
+ * Lazy loads skip that and let font_get_bits() pull each glyph
+ * through the same load_cache_entry() path on first use, so
+ * rendering is identical and only the timing moves. */
+static int font_load_ex_internal( const char *path, size_t buf_size,
+                                  int glyphs, bool preload_glyphs )
 {
     /* needed to handle the font properly after it's loaded */
     size_t path_len = strlen(path);
@@ -510,11 +517,13 @@ int font_load_ex( const char *path, size_t buf_size, int glyphs )
             old_refcount = pd->refcount;
             pd->refcount = 1;
             font_unload(font_id);
-            font_id = font_load_ex(path, bufsize, glyphs);
+            font_id = font_load_ex_internal(path, bufsize, glyphs,
+                                            preload_glyphs);
             if (font_id < 0)
             {
                 failed = true;
-                font_id = font_load_ex(path, old_bufsize, 0);
+                font_id = font_load_ex_internal(path, old_bufsize, 0,
+                                                preload_glyphs);
                 /* we couldn't even get the old size, this shouldn't happen */
                 if ( font_id < 0 )
                     return -1;
@@ -594,18 +603,23 @@ int font_load_ex( const char *path, size_t buf_size, int glyphs )
             return -1;
         }
 
-        /* trick to get a small cache for each file section   *
-         * during glyph_cache_load()                          */
-        pf->fd_width  = open( path, O_RDONLY|O_BINARY );
-        pf->fd_offset = open( path, O_RDONLY|O_BINARY );
+        if ( preload_glyphs )
+        {
+            /* trick to get a small cache for each file section *
+             * during glyph_cache_load()                        */
+            pf->fd_width  = open( path, O_RDONLY|O_BINARY );
+            pf->fd_offset = open( path, O_RDONLY|O_BINARY );
 
-        glyph_cache_load( path, pf );
+            glyph_cache_load( path, pf );
 
-        /* cached font: pf->fd stays open until the font is unloaded */
-        close( pf->fd_width );
-        pf->fd_width = -1;
-        close( pf->fd_offset );
-        pf->fd_offset = -1;
+            close( pf->fd_width );
+            pf->fd_width = -1;
+            close( pf->fd_offset );
+            pf->fd_offset = -1;
+        }
+        /* cached font: pf->fd stays open until the font is unloaded.
+         * Lazy loads keep fd_width/fd_offset at -1, which
+         * load_cache_entry() already treats as "use pf->fd". */
     }
     else
     {
@@ -626,6 +640,16 @@ int font_load_ex( const char *path, size_t buf_size, int glyphs )
     core_put_data_pinned(pdata);
     logf("%s id: [%d], %s", __func__, font_id, path);
     return font_id; /* success!*/
+}
+
+int font_load_ex( const char *path, size_t buf_size, int glyphs )
+{
+    return font_load_ex_internal(path, buf_size, glyphs, true);
+}
+
+int font_load_ex_lazy( const char *path, size_t buf_size, int glyphs )
+{
+    return font_load_ex_internal(path, buf_size, glyphs, false);
 }
 
 int font_load(const char *path)

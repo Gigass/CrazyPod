@@ -232,6 +232,7 @@ static struct artwork_directory_cache artwork_track_directory;
 static struct artwork_directory_cache artwork_parent_directory;
 static volatile unsigned artwork_cache_generation;
 static bool artwork_validation_required;
+static bool artwork_directories_ready;
 static uint32_t artwork_library_key_cache;
 static unsigned artwork_library_key_generation;
 static int artwork_library_key_album_count;
@@ -310,6 +311,27 @@ static void artwork_cache_keys(const struct artwork_decode_request *request,
     *key_b = b;
 }
 
+/*
+ * Cache directories are created on first write, not at
+ * boot: init used to issue nineteen mkdir calls (three
+ * parents plus sixteen shards), each a FAT directory
+ * walk, before the first frame, although the desktop
+ * needs no artwork cache directory at all. Shard
+ * directories were already created by
+ * artwork_cache_path() on store; this only defers the
+ * parents to the same moment. Reset on USB resume,
+ * when the host may have removed them.
+ */
+static void ensure_artwork_directories(void)
+{
+    if(artwork_directories_ready)
+        return;
+    mkdir(CRAZYPOD_DIRECTORY);
+    mkdir(CRAZYPOD_CACHE_DIRECTORY);
+    mkdir(CRAZYPOD_COVER_CACHE_DIRECTORY);
+    artwork_directories_ready = true;
+}
+
 static void artwork_cache_path(const struct artwork_decode_request *request,
                                char *path, size_t path_size,
                                uint32_t *key_a, uint32_t *key_b,
@@ -322,8 +344,10 @@ static void artwork_cache_path(const struct artwork_decode_request *request,
     shard = (*key_a >> 28) & 0x0f;
     snprintf(directory, sizeof(directory), "%s/%X",
              CRAZYPOD_COVER_CACHE_DIRECTORY, shard);
-    if(create_directory)
+    if(create_directory) {
+        ensure_artwork_directories();
         mkdir(directory);
+    }
     /* Keep FAT directory entries in 8.3 form while retaining 44 key bits. */
     snprintf(path, path_size, "%s/%X/%08lX.%03lX",
              CRAZYPOD_COVER_CACHE_DIRECTORY, shard,
@@ -1314,6 +1338,7 @@ static bool artwork_progress_save(int next_index, int total)
     disk.library_key = artwork_library_key();
     disk.next_index = (uint32_t)next_index;
     disk.checksum = artwork_progress_checksum(&disk);
+    ensure_artwork_directories();
     remove(CRAZYPOD_ARTWORK_PROGRESS_TMP);
     fd = open(CRAZYPOD_ARTWORK_PROGRESS_TMP,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -1348,6 +1373,7 @@ static bool artwork_ready_save(void)
     disk.album_count = (uint32_t)crazypod_music_album_count();
     disk.library_key = artwork_library_key();
     disk.checksum = artwork_ready_checksum(&disk);
+    ensure_artwork_directories();
     remove(CRAZYPOD_ARTWORK_READY_TMP);
     fd = open(CRAZYPOD_ARTWORK_READY_TMP,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -1410,6 +1436,7 @@ static void artwork_require_validation(void)
     remove(CRAZYPOD_ARTWORK_PROGRESS_TMP);
     remove(CRAZYPOD_ARTWORK_PROGRESS_PATH);
     artwork_prime_persisted = 0;
+    ensure_artwork_directories();
     fd = open(CRAZYPOD_ARTWORK_VALIDATE_PATH,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd >= 0) {
@@ -1707,14 +1734,7 @@ void crazypod_artwork_init(void)
         capsule_pixels[1];
     artwork_slots[CRAZYPOD_CAPSULE_ARTWORK_SLOT].capacity_size =
         CRAZYPOD_CAPSULE_ARTWORK_SIZE;
-    mkdir(CRAZYPOD_DIRECTORY);
-    mkdir(CRAZYPOD_CACHE_DIRECTORY);
-    mkdir(CRAZYPOD_COVER_CACHE_DIRECTORY);
-    /* The sixteen shard directories are not created
-     * here: each mkdir is a FAT directory walk on the
-     * boot path, and artwork_cache_store already creates
-     * the one shard it writes to. A load from a shard
-     * that does not exist yet is an ordinary cache miss. */
+    artwork_directories_ready = false;
     artwork_validation_required =
         file_exists(CRAZYPOD_ARTWORK_VALIDATE_PATH) ||
         !file_exists(CRAZYPOD_ARTWORK_READY_PATH);
@@ -2073,6 +2093,7 @@ void crazypod_artwork_suspend(void)
 
 void crazypod_artwork_resume(void)
 {
+    artwork_directories_ready = false;
     mutex_lock(&artwork_mutex);
     artwork_storage_suspended = false;
     mutex_unlock(&artwork_mutex);
