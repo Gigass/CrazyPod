@@ -11,8 +11,8 @@
 /* Decoded EPUB illustrations for the reader page.
  *
  * Three slots hold the current, next and previous
- * page images (288x120 RGB565 each, ~67.5 KiB per
- * slot, ~203 KiB of BSS in total). Rendering only
+ * page images (288x105 RGB565 each, ~59 KiB per
+ * slot, ~177 KiB of BSS in total). Rendering only
  * looks up the cache; the background service decodes
  * one image per slice after input settles, so page
  * turns never wait on a decode. A failed decode is

@@ -41,11 +41,15 @@ static inline int crazypod_reader_image_block_lines(
     return lines[font_size < 0 ? 0 :
                  font_size > 2 ? 2 : font_size];
 }
-/* Decoded illustration box: fits the widest block
- * (default font, 7 image lines * 17 px = 119) with a
- * small margin, inside the 300 px text column. */
+/* Decoded illustration box, inside the 300 px text
+ * column. The height fits the shortest image block
+ * (large font, 5 image lines * 21 px = 105) so the
+ * reader never transform-scales the bitmap: LVGL's
+ * image transform garbles RGB565 sources in this
+ * build (verified in the simulator), so every font
+ * size draws the decoded pixels 1:1. */
 #define CRAZYPOD_READER_IMAGE_MAX_WIDTH 288
-#define CRAZYPOD_READER_IMAGE_MAX_HEIGHT 120
+#define CRAZYPOD_READER_IMAGE_MAX_HEIGHT 105
 
 enum crazypod_book_format {
     CRAZYPOD_BOOK_TXT,

@@ -139,20 +139,18 @@ void crazypod_books_screen_render_reader(
             lv_obj_t *picture = lv_image_create(page);
             int width = image_pixels->header.w;
             int height = image_pixels->header.h;
-            int scale = 256;
 
-            /* The large font's block is shorter than
-             * the decode box; scale down to fit. */
-            if(height > image_box_height)
-                scale = image_box_height * 256 / height;
+            /* Drawn 1:1, never transform-scaled: the
+             * decode box fits every font size's block
+             * (see CRAZYPOD_READER_IMAGE_MAX_HEIGHT),
+             * and LVGL's image transform garbles
+             * RGB565 sources in this build. */
             lv_image_set_src(picture, image_pixels);
-            lv_image_set_pivot(picture, 0, 0);
-            lv_image_set_scale(picture, scale);
+            lv_obj_set_size(picture, width, height);
             lv_obj_set_pos(
                 picture,
-                (320 - width * scale / 256) / 2,
-                image_y + (image_box_height -
-                           height * scale / 256) / 2);
+                (320 - width) / 2,
+                image_y + (image_box_height - height) / 2);
         }
         else {
             /* Loading or failed: hold the exact box so
