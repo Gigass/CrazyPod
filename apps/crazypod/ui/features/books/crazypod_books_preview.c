@@ -8,7 +8,9 @@
 
 #include "lvgl.h"
 
+#include "../../../crazypod_book_cover.h"
 #include "../../../crazypod_books.h"
+#include "crazypod_books_cover_service.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "../../presentation/crazypod_preview_motion.h"
 #include "crazypod_book_preview_cover.h"
@@ -406,6 +408,40 @@ void crazypod_books_preview_render(
 
     if(index >= 0 && state->route != BOOKS_ROUTE_MENU)
         crazypod_books_feature_request_probe(index);
+    if(index >= 0 &&
+       (state->route == BOOKS_ROUTE_LIBRARY ||
+        state->route == BOOKS_ROUTE_RECENTS ||
+        state->route == BOOKS_ROUTE_FAVORITES)) {
+        /* Queue the selected cover plus its neighbors in
+         * scroll-direction order; rendering itself only
+         * reads the LRU. Direction is the sign of the
+         * last selection move on this route. */
+        static enum crazypod_route last_route;
+        static int last_selected = -1;
+        static int direction = 1;
+        int positions[6];
+        int neighbors[6];
+        int count;
+        int i;
+
+        if(state->route != last_route) {
+            last_route = state->route;
+            direction = 1;
+        }
+        else if(state->selected != last_selected)
+            direction = state->selected > last_selected
+                ? 1 : -1;
+        last_selected = state->selected;
+        count = crazypod_book_cover_prefetch_order(
+            state->selected, direction,
+            crazypod_books_feature_item_count(state),
+            positions, 6);
+        for(i = 0; i < count; ++i)
+            neighbors[i] = books_route_book_index(
+                state, positions[i]);
+        crazypod_books_cover_service_request_selection(
+            index, state->selected, neighbors, count);
+    }
     book = crazypod_book_get(index);
     crazypod_books_feature_item_title(
         state, state->selected, &title);

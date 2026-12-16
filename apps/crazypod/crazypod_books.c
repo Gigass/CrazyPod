@@ -90,6 +90,9 @@ static bool books_scan_loaded;
 static bool books_scan_dirty;
 static int active_epub_index = -1;
 static bool progress_dirty;
+static bool catalog_dirty;
+
+static bool books_catalog_save(void);
 static bool progress_unsynced;
 static bool books_state_directory_ready;
 /* One open page file, reused across page turns instead of
@@ -550,12 +553,20 @@ bool crazypod_books_progress_dirty(void)
 
 bool crazypod_books_flush_progress(void)
 {
+    bool progress_ok;
+    bool catalog_ok;
+
     /* Durable flush (lock, screen-off, shutdown, leaving
      * the reader, USB): also re-save a checkpoint that was
      * written without fsync, so the latest position is on
-     * stable storage, not just in the disk cache. */
-    return (!progress_dirty && !progress_unsynced) ||
+     * stable storage, not just in the disk cache. The
+     * debounced catalog rides along so probed details
+     * survive the same exits; progress goes first because
+     * it is the record that must not be lost. */
+    progress_ok = (!progress_dirty && !progress_unsynced) ||
         state_save_ex(true);
+    catalog_ok = !catalog_dirty || books_catalog_save();
+    return progress_ok && catalog_ok;
 }
 
 bool crazypod_books_checkpoint_progress(void)
@@ -762,8 +773,9 @@ static bool books_catalog_save(void)
         success = write_exact(fd, &entry, sizeof(entry));
     }
     /* No fsync: rebuildable cache guarded by checksum.
-     * Syncing it after every deferred probe would put
-     * the HDD stall back into library scrolling; a torn
+     * Callers debounce through catalog_dirty, so this
+     * whole-file rewrite runs when idle or on leaving
+     * the books pages, not after every probe; a torn
      * catalog only costs a rescan, progress is separate. */
     close(fd);
     if(!success || rename(BOOKS_CATALOG_TEMP,
@@ -771,7 +783,20 @@ static bool books_catalog_save(void)
         remove(BOOKS_CATALOG_TEMP);
         return false;
     }
+    catalog_dirty = false;
     return true;
+}
+
+bool crazypod_books_catalog_dirty(void)
+{
+    return catalog_dirty;
+}
+
+bool crazypod_books_flush_catalog(void)
+{
+    /* A failed write stays dirty so the idle service
+     * retries it instead of losing the probed details. */
+    return !catalog_dirty || books_catalog_save();
 }
 
 static bool books_catalog_load(void)
@@ -922,6 +947,7 @@ void crazypod_books_init(void)
     close_page_fd();
     progress_dirty = false;
     progress_unsynced = false;
+    catalog_dirty = false;
     scan_snapshot_count = 0;
     mkdir(BOOKS_DIRECTORY);
     reset_book_catalog();
@@ -1025,7 +1051,9 @@ void crazypod_books_invalidate_scan(void)
 {
     /* USB is about to change the disk under us: persist any
      * debounced reading progress and drop cached handles
-     * and in-memory EPUB state before it does. */
+     * and in-memory EPUB state before it does. The
+     * catalog is deleted below, so do not flush it. */
+    catalog_dirty = false;
     (void)crazypod_books_flush_progress();
     close_page_fd();
     crazypod_epub_forget_cached_state();
@@ -1201,7 +1229,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                    &book->content_size))
                 return false;
             active_epub_index = index;
-            (void)books_catalog_save();
+            catalog_dirty = true;
         }
         if(offset >= book->content_size)
             offset = 0;
@@ -1437,7 +1465,7 @@ static bool prepare_epub_book(int index)
     book->details_loaded = true;
     if(book->content_size != previous_content_size ||
        previous_content_size == 0)
-        (void)books_catalog_save();
+        catalog_dirty = true;
     return true;
 }
 
@@ -1475,8 +1503,10 @@ bool crazypod_book_probe(int index)
         snprintf(book->title, sizeof(book->title), "%s", title);
     book->details_loaded = true;
     /* Persist so the next cold boot renders this row
-     * without probing again. */
-    (void)books_catalog_save();
+     * without probing again, but debounced: rewriting
+     * the whole catalog after every probe put a full
+     * file write back into library scrolling. */
+    catalog_dirty = true;
     return true;
 }
 

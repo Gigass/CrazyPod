@@ -12,6 +12,7 @@
 #include "crazypod_book_reader_input.h"
 #include "crazypod_books_actions.h"
 #include "crazypod_books_confirmation.h"
+#include "crazypod_books_cover_service.h"
 #include "crazypod_books_preview.h"
 #include "crazypod_books_screen.h"
 #include "crazypod_books_workflow.h"
@@ -541,10 +542,20 @@ bool crazypod_books_feature_service_reader(
 
 bool crazypod_books_feature_service_background(long now)
 {
+    enum crazypod_books_cover_service_result cover;
+    bool probe_settling = false;
+
     if(crazypod_books_workflow_opening_pending()) {
         crazypod_books_workflow_service_opening();
         return false;
     }
+    /* Priority: visible cover, probe, prefetch, catalog
+     * flush, chapter extraction; one disk slice/tick. */
+    cover = crazypod_books_cover_service_visible(now);
+    if(cover == CRAZYPOD_COVER_SERVICE_RERENDER)
+        return true;
+    if(cover != CRAZYPOD_COVER_SERVICE_IDLE)
+        return false;
     if(probe_pending_index >= 0) {
         const struct crazypod_book *book =
             crazypod_book_get(probe_pending_index);
@@ -560,18 +571,27 @@ bool crazypod_books_feature_service_background(long now)
                 probe_due_tick = now + PROBE_SETTLE_TICKS;
             }
             if(TIME_BEFORE(now, probe_due_tick))
-                return false;
-            /* One book per service tick, then ask the
-             * caller to re-render its row/preview with
-             * the probed title, author and cover. The
-             * background extraction slice is skipped this
-             * tick so the two never queue on the HDD. */
-            (void)crazypod_book_probe(probe_pending_index);
-            probe_pending_index = -1;
-            probe_seen_index = -1;
-            return true;
+                probe_settling = true;
+            else {
+                /* Re-render with the probed title, author
+                 * and cover; lower priorities wait a tick. */
+                (void)crazypod_book_probe(
+                    probe_pending_index);
+                probe_pending_index = -1;
+                probe_seen_index = -1;
+                return true;
+            }
         }
     }
+    /* Prefetch may run while the probe settles; the
+     * catalog flush and extraction wait for it. */
+    cover = crazypod_books_cover_service_prefetch(now);
+    if(cover != CRAZYPOD_COVER_SERVICE_IDLE)
+        return false;
+    if(probe_settling)
+        return false;
+    if(crazypod_books_cover_service_catalog(now))
+        return false;
     if(crazypod_books_workflow_background_due())
         (void)crazypod_books_background_step();
     return false;
@@ -586,6 +606,7 @@ bool crazypod_books_feature_background_pending(void)
 {
     return crazypod_books_workflow_opening_pending() ||
         probe_pending_index >= 0 ||
+        crazypod_books_cover_service_pending() ||
         crazypod_books_background_pending();
 }
 
@@ -597,6 +618,13 @@ int crazypod_books_feature_background_wait_ticks(
     if(crazypod_books_workflow_opening_pending())
         return opening_wait_ticks;
     wait = crazypod_books_workflow_background_wait_ticks(now);
+    if(crazypod_books_cover_service_pending()) {
+        int cover_wait =
+            crazypod_books_cover_service_wait_ticks(now);
+
+        if(cover_wait < wait)
+            wait = cover_wait;
+    }
     if(probe_pending_index >= 0) {
         long remaining = probe_seen_index ==
                 probe_pending_index
@@ -613,6 +641,7 @@ int crazypod_books_feature_background_wait_ticks(
 void crazypod_books_feature_note_input(long now)
 {
     crazypod_books_workflow_note_input(now);
+    crazypod_books_cover_service_note_input(now);
 }
 
 void crazypod_books_feature_flush_progress(void)

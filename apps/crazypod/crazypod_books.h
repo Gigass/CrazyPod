@@ -73,6 +73,14 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
 bool crazypod_book_set_progress(int index, uint32_t offset);
 bool crazypod_books_progress_dirty(void);
 bool crazypod_books_flush_progress(void);
+/* Catalog (probed title/author/cover) persistence is
+ * debounced: probes only mark it dirty instead of
+ * rewriting the whole file per book. The background
+ * service flushes it when idle, and leaving the books
+ * pages, lock, screen-off and shutdown flush it through
+ * crazypod_books_flush_progress above. */
+bool crazypod_books_catalog_dirty(void);
+bool crazypod_books_flush_catalog(void);
 /* Periodic checkpoint: same rotation, no fsync. The
  * durable flush above still syncs the latest position. */
 bool crazypod_books_checkpoint_progress(void);

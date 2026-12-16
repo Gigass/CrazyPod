@@ -277,38 +277,72 @@ static bool decode_cover(const char *path, struct book_cover_slot *slot)
         bitmap.width, bitmap.height);
 }
 
+static uint32_t cover_key(const struct crazypod_book *book)
+{
+    return path_hash(book->cover_path) ^
+        book->size ^ (book->mtime * 16777619u);
+}
+
+static struct book_cover_slot *cover_slot_for(uint32_t key)
+{
+    int i;
+
+    for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
+        if(cover_slots[i].key == key &&
+           (cover_slots[i].valid || cover_slots[i].failed))
+            return &cover_slots[i];
+    }
+    return NULL;
+}
+
 const lv_image_dsc_t *crazypod_book_cover_get(
     int book_index, int max_width, int max_height)
+{
+    const struct crazypod_book *book;
+    struct book_cover_slot *slot;
+
+    (void)max_width;
+    (void)max_height;
+    /* Cache-only: this runs inside list/preview
+     * rendering, where a .thumb read blocked 5-25 ms
+     * and a first decode 100-450 ms per scroll step.
+     * The deferred probe fills cover_path and the
+     * background cover service loads the pixels; both
+     * trigger a re-render, and until then the caller
+     * draws the placeholder cover. */
+    book = crazypod_book_get(book_index);
+    if(book == NULL || book->cover_path[0] == '\0')
+        return NULL;
+    slot = cover_slot_for(cover_key(book));
+    if(slot == NULL || !slot->valid)
+        return NULL;
+    slot->last_used = ++cover_use_counter;
+    return &slot->descriptor;
+}
+
+bool crazypod_book_cover_needs_load(int book_index)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(book_index);
+
+    if(book == NULL || book->cover_path[0] == '\0')
+        return false;
+    return cover_slot_for(cover_key(book)) == NULL;
+}
+
+bool crazypod_book_cover_load(int book_index)
 {
     const struct crazypod_book *book;
     uint32_t key;
     struct book_cover_slot *slot = NULL;
     int i;
 
-    (void)max_width;
-    (void)max_height;
-    /* No probe here: this runs inside list/preview
-     * rendering. The deferred probe fills cover_path and
-     * triggers a re-render; until then the placeholder
-     * cover is shown instead of blocking the scroll. */
     book = crazypod_book_get(book_index);
     if(book == NULL || book->cover_path[0] == '\0')
-        return NULL;
-
-    key = path_hash(book->cover_path) ^
-        book->size ^ (book->mtime * 16777619u);
-    for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
-        if(cover_slots[i].key != key)
-            continue;
-        cover_slots[i].last_used = ++cover_use_counter;
-        if(cover_slots[i].valid)
-            return &cover_slots[i].descriptor;
-        /* A cover that failed to decode (including PNG,
-         * which the decoder does not support) must not be
-         * retried on every list render. */
-        if(cover_slots[i].failed)
-            return NULL;
-    }
+        return false;
+    key = cover_key(book);
+    if(cover_slot_for(key) != NULL)
+        return false;
 
     /* LRU eviction, preferring a never-used slot. */
     for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
@@ -328,15 +362,42 @@ const lv_image_dsc_t *crazypod_book_cover_get(
     slot->last_used = ++cover_use_counter;
     if(cover_thumb_load(book->cover_path, key, slot)) {
         slot->valid = true;
-        return &slot->descriptor;
+        return true;
     }
     if(!decode_cover(book->cover_path, slot)) {
+        /* A cover that failed to decode (including PNG,
+         * which the decoder does not support) must not be
+         * retried on every background slice. */
         slot->failed = true;
-        return NULL;
+        return false;
     }
     slot->valid = true;
     cover_thumb_store(book->cover_path, key, slot);
-    return &slot->descriptor;
+    return true;
+}
+
+int crazypod_book_cover_prefetch_order(
+    int center, int direction, int count,
+    int *out, int capacity)
+{
+    int written = 0;
+    int step = direction < 0 ? -1 : 1;
+    int distance;
+
+    if(out == NULL || capacity <= 0 || count <= 0)
+        return 0;
+    for(distance = 1; distance <= 3; ++distance) {
+        int ahead = center + step * distance;
+        int behind = center - step * distance;
+
+        if(ahead >= 0 && ahead < count &&
+           written < capacity)
+            out[written++] = ahead;
+        if(behind >= 0 && behind < count &&
+           written < capacity)
+            out[written++] = behind;
+    }
+    return written;
 }
 
 #endif

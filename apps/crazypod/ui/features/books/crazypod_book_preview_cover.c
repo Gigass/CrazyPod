@@ -9,6 +9,7 @@
 #include "lvgl.h"
 
 #include "../../../crazypod_book_cover.h"
+#include "crazypod_books_cover_service.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "../photos/crazypod_photos_feature.h"
 #include "../../presentation/crazypod_preview_primitives.h"
@@ -63,6 +64,13 @@ lv_obj_t *crazypod_book_preview_cover_create(
         book_index >= 0 && width >= 50
             ? crazypod_book_cover_get(
                   book_index, width, height) : NULL;
+
+    /* Cache-only render: a miss draws the placeholder
+     * below and queues the disk load for the background
+     * service, which re-renders when the cover lands. */
+    if(image == NULL && book_index >= 0 && width >= 50)
+        crazypod_books_cover_service_request_displayed(
+            book_index);
     uint32_t color = book != NULL
         ? artwork_color(book->path) : 0x70462A;
     lv_obj_t *cover = make_box(

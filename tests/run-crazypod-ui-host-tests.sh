@@ -141,6 +141,27 @@ cc -std=c99 -Wall -Wextra -Werror \
 mkdir "$test_root/cover"
 "$test_root/crazypod_book_cover_host_test" "$test_root/cover"
 
+# Rendering must never load a cover from disk either;
+# the background cover service is the only loader.
+if grep -rn "crazypod_book_cover_load" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_preview.c" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_book_preview_cover.c" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_screen.c" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_feature.c"; then
+    echo "cover load reachable from rendering" >&2
+    exit 1
+fi
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-book-cover-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    -I"$repo_root/apps/crazypod/ui/features/books" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_cover_service.c" \
+    "$repo_root/tests/crazypod_books_cover_service_host_test.c" \
+    -o "$test_root/crazypod_books_cover_service_host_test"
+
+"$test_root/crazypod_books_cover_service_host_test"
+
 cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod/ui" \
     "$repo_root/apps/crazypod/ui/app/crazypod_screen_off_policy.c" \

@@ -63,9 +63,11 @@ void crazypod_books_feature_flush_progress(void);
 void crazypod_books_feature_note_input(long now);
 /* Queue a deferred metadata probe (render-safe). */
 void crazypod_books_feature_request_probe(int index);
-/* Background slice (main loop): deferred probe or one
- * chapter extraction. True when the caller should
- * re-render (a probe just landed). */
+/* Background slice (main loop): visible cover, deferred
+ * probe, neighbor prefetch, catalog idle flush or one
+ * chapter extraction, in that priority order. True when
+ * the caller should re-render (a probe or a visible
+ * cover just landed). */
 bool crazypod_books_feature_service_background(long now);
 bool crazypod_books_feature_opening_pending(void);
 bool crazypod_books_feature_background_pending(void);
