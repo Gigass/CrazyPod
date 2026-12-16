@@ -25,7 +25,11 @@
 #define BOOKS_VERSION 2u
 #define BOOKS_VERSION_LEGACY 1u
 #define BOOKS_CATALOG_MAGIC 0x43504243u
-#define BOOKS_CATALOG_VERSION 1u
+/* Version 2 persists probed title/author/cover so a
+ * cold boot does not re-probe every book while the
+ * library scrolls. The catalog is a rebuildable cache;
+ * an old or torn one simply triggers a rescan. */
+#define BOOKS_CATALOG_VERSION 2u
 #define BOOKS_MAX 64
 #define BOOKS_SCAN_DEPTH 6
 #define BOOK_PAGE_INPUT_SIZE 1536
@@ -67,10 +71,14 @@ struct books_catalog_header_disk {
 
 struct book_catalog_entry_disk {
     char path[MAX_PATH];
+    char title[96];
+    char author[96];
+    char cover_path[MAX_PATH];
     uint32_t format;
     uint32_t size;
     uint32_t content_size;
     uint32_t mtime;
+    uint32_t details_loaded;
 };
 
 static struct crazypod_book books[BOOKS_MAX];
@@ -94,6 +102,10 @@ static uint32_t scan_snapshot_hash[BOOKS_MAX];
 static uint32_t scan_snapshot_size[BOOKS_MAX];
 static uint32_t scan_snapshot_mtime[BOOKS_MAX];
 static uint32_t scan_snapshot_content[BOOKS_MAX];
+static char scan_snapshot_title[BOOKS_MAX][96];
+static char scan_snapshot_author[BOOKS_MAX][96];
+static char scan_snapshot_cover[BOOKS_MAX][MAX_PATH];
+static bool scan_snapshot_details[BOOKS_MAX];
 static int scan_snapshot_count;
 
 static void close_page_fd(void)
@@ -657,6 +669,17 @@ static void add_book(const char *path, const struct dirinfo *info,
                scan_snapshot_size[i] == book->size &&
                scan_snapshot_mtime[i] == book->mtime) {
                 book->content_size = scan_snapshot_content[i];
+                if(scan_snapshot_details[i]) {
+                    snprintf(book->title, sizeof(book->title),
+                             "%s", scan_snapshot_title[i]);
+                    snprintf(book->author,
+                             sizeof(book->author),
+                             "%s", scan_snapshot_author[i]);
+                    snprintf(book->cover_path,
+                             sizeof(book->cover_path),
+                             "%s", scan_snapshot_cover[i]);
+                    book->details_loaded = true;
+                }
                 break;
             }
         }
@@ -694,6 +717,15 @@ static void catalog_entry_from_book(
 {
     memset(entry, 0, sizeof(*entry));
     snprintf(entry->path, sizeof(entry->path), "%s", book->path);
+    if(book->details_loaded) {
+        snprintf(entry->title, sizeof(entry->title),
+                 "%s", book->title);
+        snprintf(entry->author, sizeof(entry->author),
+                 "%s", book->author);
+        snprintf(entry->cover_path, sizeof(entry->cover_path),
+                 "%s", book->cover_path);
+        entry->details_loaded = 1;
+    }
     entry->format = (uint32_t)book->format;
     entry->size = book->size;
     entry->content_size = book->content_size;
@@ -729,8 +761,10 @@ static bool books_catalog_save(void)
         catalog_entry_from_book(&entry, &books[i]);
         success = write_exact(fd, &entry, sizeof(entry));
     }
-    if(fsync(fd) < 0)
-        success = false;
+    /* No fsync: rebuildable cache guarded by checksum.
+     * Syncing it after every deferred probe would put
+     * the HDD stall back into library scrolling; a torn
+     * catalog only costs a rescan, progress is separate. */
     close(fd);
     if(!success || rename(BOOKS_CATALOG_TEMP,
                           BOOKS_CATALOG_PATH) < 0) {
@@ -766,6 +800,12 @@ static bool books_catalog_load(void)
 
         valid = read_exact(fd, &entry, sizeof(entry)) &&
             memchr(entry.path, '\0', sizeof(entry.path)) != NULL &&
+            memchr(entry.title, '\0',
+                   sizeof(entry.title)) != NULL &&
+            memchr(entry.author, '\0',
+                   sizeof(entry.author)) != NULL &&
+            memchr(entry.cover_path, '\0',
+                   sizeof(entry.cover_path)) != NULL &&
             strncmp(entry.path, BOOKS_DIRECTORY "/",
                     sizeof(BOOKS_DIRECTORY)) == 0 &&
             entry.format <= CRAZYPOD_BOOK_EPUB;
@@ -781,6 +821,17 @@ static bool books_catalog_load(void)
         book->content_size = book->format == CRAZYPOD_BOOK_EPUB
             ? entry.content_size : entry.size;
         book->mtime = entry.mtime;
+        if(entry.details_loaded != 0) {
+            if(entry.title[0] != '\0')
+                snprintf(book->title, sizeof(book->title),
+                         "%s", entry.title);
+            snprintf(book->author, sizeof(book->author),
+                     "%s", entry.author);
+            snprintf(book->cover_path,
+                     sizeof(book->cover_path),
+                     "%s", entry.cover_path);
+            book->details_loaded = true;
+        }
         book->bookmark = CRAZYPOD_BOOKMARK_NONE;
         saved = saved_progress(path_hash(book->path));
         if(saved != NULL) {
@@ -934,7 +985,8 @@ void crazypod_books_scan(void)
     scan_snapshot_count = 0;
     for(i = 0; i < book_count && i < BOOKS_MAX; ++i) {
         if(books[i].format != CRAZYPOD_BOOK_EPUB ||
-           books[i].content_size == 0)
+           (books[i].content_size == 0 &&
+            !books[i].details_loaded))
             continue;
         scan_snapshot_hash[scan_snapshot_count] =
             path_hash(books[i].path);
@@ -943,6 +995,17 @@ void crazypod_books_scan(void)
             books[i].mtime;
         scan_snapshot_content[scan_snapshot_count] =
             books[i].content_size;
+        scan_snapshot_details[scan_snapshot_count] =
+            books[i].details_loaded;
+        snprintf(scan_snapshot_title[scan_snapshot_count],
+                 sizeof(scan_snapshot_title[0]),
+                 "%s", books[i].title);
+        snprintf(scan_snapshot_author[scan_snapshot_count],
+                 sizeof(scan_snapshot_author[0]),
+                 "%s", books[i].author);
+        snprintf(scan_snapshot_cover[scan_snapshot_count],
+                 sizeof(scan_snapshot_cover[0]),
+                 "%s", books[i].cover_path);
         ++scan_snapshot_count;
     }
     reset_book_catalog();
@@ -1372,7 +1435,8 @@ static bool prepare_epub_book(int index)
     if(title[0] != '\0')
         snprintf(book->title, sizeof(book->title), "%s", title);
     book->details_loaded = true;
-    if(book->content_size != previous_content_size)
+    if(book->content_size != previous_content_size ||
+       previous_content_size == 0)
         (void)books_catalog_save();
     return true;
 }
@@ -1410,6 +1474,9 @@ bool crazypod_book_probe(int index)
     if(title[0] != '\0')
         snprintf(book->title, sizeof(book->title), "%s", title);
     book->details_loaded = true;
+    /* Persist so the next cold boot renders this row
+     * without probing again. */
+    (void)books_catalog_save();
     return true;
 }
 

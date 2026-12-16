@@ -61,8 +61,12 @@ bool crazypod_books_feature_service_reader(
 void crazypod_books_feature_flush_progress(void);
 /* Page-turn/scroll input: background extraction yields. */
 void crazypod_books_feature_note_input(long now);
-/* Background chapter extraction slice (main loop). */
-void crazypod_books_feature_service_background(void);
+/* Queue a deferred metadata probe (render-safe). */
+void crazypod_books_feature_request_probe(int index);
+/* Background slice (main loop): deferred probe or one
+ * chapter extraction. True when the caller should
+ * re-render (a probe just landed). */
+bool crazypod_books_feature_service_background(long now);
 bool crazypod_books_feature_opening_pending(void);
 bool crazypod_books_feature_background_pending(void);
 /* Wait for pending book work: opening slices keep the

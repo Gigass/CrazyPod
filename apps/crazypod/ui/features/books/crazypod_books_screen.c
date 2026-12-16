@@ -168,7 +168,8 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
     char path[81];
     const char *format;
 
-    crazypod_book_probe(book_index);
+    /* Probe is deferred by the feature; show what is
+     * already known and re-render when it lands. */
     book = crazypod_book_get(book_index);
     format = book == NULL ? "" :
         book->format == CRAZYPOD_BOOK_TXT ? CP_TR("TXT") :

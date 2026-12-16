@@ -114,6 +114,33 @@ cc -std=c99 -Wall -Wextra -Werror \
 
 "$test_root/crazypod_book_session_host_test"
 
+# Rendering must never probe a book (unzip/copy on the UI
+# thread mid-scroll); the only probe call in the feature
+# is the deferred background service.
+if grep -rn "crazypod_book_probe" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_preview.c" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_screen.c" \
+    "$repo_root/apps/crazypod/crazypod_book_cover.c"; then
+    echo "book probe reachable from rendering" >&2
+    exit 1
+fi
+probe_calls=$(grep -c "crazypod_book_probe(" \
+    "$repo_root/apps/crazypod/ui/features/books/crazypod_books_feature.c")
+if [ "$probe_calls" != "1" ]; then
+    echo "expected exactly one deferred probe call" >&2
+    exit 1
+fi
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-book-cover-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/apps/crazypod/crazypod_book_cover.c" \
+    "$repo_root/tests/crazypod_book_cover_host_test.c" \
+    -o "$test_root/crazypod_book_cover_host_test"
+
+mkdir "$test_root/cover"
+"$test_root/crazypod_book_cover_host_test" "$test_root/cover"
+
 cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod/ui" \
     "$repo_root/apps/crazypod/ui/app/crazypod_screen_off_policy.c" \

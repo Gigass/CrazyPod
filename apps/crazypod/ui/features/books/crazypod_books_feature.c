@@ -44,6 +44,28 @@ static struct {
  * restart loses at most a page or two; lock, screen-off,
  * leaving the reader, shutdown and USB flush immediately. */
 #define READER_PROGRESS_FLUSH_TICKS (2 * HZ)
+/* Scroll must settle this long before the selected book
+ * is probed; probing inside row/preview rendering used
+ * to unzip and copy on the UI thread mid-scroll. */
+#define PROBE_SETTLE_TICKS ((HZ * 2 / 5) > 0 ? (HZ * 2 / 5) : 1)
+
+static int probe_pending_index = -1;
+static int probe_seen_index = -1;
+static long probe_due_tick;
+
+void crazypod_books_feature_request_probe(int index)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(index);
+
+    if(book == NULL || book->details_loaded ||
+       book->probe_failed ||
+       book->format != CRAZYPOD_BOOK_EPUB)
+        return;
+    /* Cheap store only; the disk work happens in
+     * service_background once scrolling settles. */
+    probe_pending_index = index;
+}
 
 int crazypod_books_feature_item_count(
     const struct route_state *state)
@@ -263,10 +285,9 @@ bool crazypod_books_feature_item_title(
         const struct crazypod_book *book =
             crazypod_book_get(resolved_index);
 
-        if(index == state->selected) {
-            crazypod_book_probe(resolved_index);
-            book = crazypod_book_get(resolved_index);
-        }
+        if(index == state->selected)
+            crazypod_books_feature_request_probe(
+                resolved_index);
 
         *title = book != NULL ? book->title : "";
         return true;
@@ -453,6 +474,7 @@ bool crazypod_books_feature_render(
     }
     if(state->route != BOOKS_ROUTE_INFO)
         return false;
+    crazypod_books_feature_request_probe(state->group);
     crazypod_books_screen_render_info(parent, state->group);
     return true;
 }
@@ -517,14 +539,42 @@ bool crazypod_books_feature_service_reader(
     return true;
 }
 
-void crazypod_books_feature_service_background(void)
+bool crazypod_books_feature_service_background(long now)
 {
     if(crazypod_books_workflow_opening_pending()) {
         crazypod_books_workflow_service_opening();
-        return;
+        return false;
+    }
+    if(probe_pending_index >= 0) {
+        const struct crazypod_book *book =
+            crazypod_book_get(probe_pending_index);
+
+        if(book == NULL || book->details_loaded ||
+           book->probe_failed) {
+            probe_pending_index = -1;
+            probe_seen_index = -1;
+        }
+        else {
+            if(probe_seen_index != probe_pending_index) {
+                probe_seen_index = probe_pending_index;
+                probe_due_tick = now + PROBE_SETTLE_TICKS;
+            }
+            if(TIME_BEFORE(now, probe_due_tick))
+                return false;
+            /* One book per service tick, then ask the
+             * caller to re-render its row/preview with
+             * the probed title, author and cover. The
+             * background extraction slice is skipped this
+             * tick so the two never queue on the HDD. */
+            (void)crazypod_book_probe(probe_pending_index);
+            probe_pending_index = -1;
+            probe_seen_index = -1;
+            return true;
+        }
     }
     if(crazypod_books_workflow_background_due())
         (void)crazypod_books_background_step();
+    return false;
 }
 
 bool crazypod_books_feature_opening_pending(void)
@@ -535,15 +585,29 @@ bool crazypod_books_feature_opening_pending(void)
 bool crazypod_books_feature_background_pending(void)
 {
     return crazypod_books_workflow_opening_pending() ||
+        probe_pending_index >= 0 ||
         crazypod_books_background_pending();
 }
 
 int crazypod_books_feature_background_wait_ticks(
     long now, int opening_wait_ticks)
 {
+    int wait;
+
     if(crazypod_books_workflow_opening_pending())
         return opening_wait_ticks;
-    return crazypod_books_workflow_background_wait_ticks(now);
+    wait = crazypod_books_workflow_background_wait_ticks(now);
+    if(probe_pending_index >= 0) {
+        long remaining = probe_seen_index ==
+                probe_pending_index
+            ? probe_due_tick - now : 1;
+
+        if(remaining < 1)
+            remaining = 1;
+        if(remaining < wait)
+            wait = (int)remaining;
+    }
+    return wait;
 }
 
 void crazypod_books_feature_note_input(long now)
