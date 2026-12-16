@@ -86,21 +86,18 @@ static lv_obj_t *make_procedural_record_sleeve(
     lv_obj_t *label;
     const lv_image_dsc_t *descriptor = NULL;
 
+    (void)defer_media;
+    (void)cache_only;
     if(track != NULL) {
-        if(defer_media) {
-            descriptor = crazypod_artwork_load_priority(
-                artwork_slot, track, size,
-                CRAZYPOD_MENU_ARTWORK_PRIORITY);
-            if(descriptor == NULL)
-                *crazypod_preview_motion_media_deferred_flag() = true;
-        }
-        else {
-            descriptor = cache_only
-                ? crazypod_artwork_load_cached_priority(
-                      artwork_slot, track, size, 180)
-                : crazypod_artwork_load(
-                      artwork_slot, track, size);
-        }
+        /* Never decode artwork synchronously while rendering
+         * the music home: a cold cover used to block the UI
+         * thread on HDD reads. Queue it and let the deferred
+         * refresh swap the placeholder for the real sleeve. */
+        descriptor = crazypod_artwork_load_priority(
+            artwork_slot, track, size,
+            CRAZYPOD_MENU_ARTWORK_PRIORITY);
+        if(descriptor == NULL)
+            *crazypod_preview_motion_media_deferred_flag() = true;
     }
 
     lv_obj_set_style_bg_grad_color(
@@ -112,6 +109,14 @@ static lv_obj_t *make_procedural_record_sleeve(
     lv_obj_set_style_border_color(
         sleeve, lv_color_hex(0xF3F5F6), 0);
     lv_obj_set_style_border_opa(sleeve, 62, 0);
+    if(descriptor != NULL) {
+        lv_obj_t *image = lv_image_create(sleeve);
+        lv_image_set_src(image, descriptor);
+        lv_obj_center(image);
+        lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_style_clip_corner(sleeve, true, 0);
+        return sleeve;
+    }
     crazypod_preview_add_bevel(
         sleeve, size, size, 0xFFFFFF, 0x111315);
     crazypod_ui_widget_box(
@@ -131,12 +136,6 @@ static lv_obj_t *make_procedural_record_sleeve(
     crazypod_ui_widget_box(sleeve, size - size / 4, size - size / 5,
              size / 10, 2, 1, 0xFFFFFF, 62);
     lv_obj_set_style_clip_corner(sleeve, true, 0);
-    if(descriptor != NULL) {
-        lv_obj_t *image = lv_image_create(sleeve);
-        lv_image_set_src(image, descriptor);
-        lv_obj_center(image);
-        lv_obj_remove_flag(image, LV_OBJ_FLAG_CLICKABLE);
-    }
     return sleeve;
 }
 static void add_flat_text(
@@ -159,14 +158,138 @@ static void add_flat_text(
 void crazypod_music_root_preview_render(
     lv_obj_t *parent, int selected, bool defer_media_value)
 {
-    struct crazypod_track current;
-    bool have_current;
+    static const char *const labels[] = {
+        CP_TR("Now Playing"), CP_TR("Album Flow"),
+        CP_TR("All Music"), CP_TR("Playlists"),
+        CP_TR("Artists"), CP_TR("Albums"),
+        CP_TR("Songs"), CP_TR("Search")
+    };
+    struct crazypod_track track;
+    struct crazypod_album album;
+    struct crazypod_playlist playlist;
+    char title[96];
+    char subtitle[96];
+    char footer[96];
+    bool have_track = false;
     lv_obj_t *card;
-    lv_obj_t *bar;
 
-    (void)selected;
+    if(selected < 0 || selected > 7)
+        selected = 0;
     defer_media = defer_media_value;
-    have_current = copy_current_track(&current);
+
+    /* The card used to ignore the selection and always show
+     * Now Playing, so scrolling the music home gave no
+     * feedback about the highlighted entry. Show the entry
+     * the user is actually on, with its real count. */
+    switch(selected) {
+    case 1:
+    case 5:
+        have_track = crazypod_music_album_count() > 0 &&
+            crazypod_music_copy_album_track(0, 0, &track);
+        if(crazypod_music_album_count() > 0 &&
+           crazypod_music_copy_album(0, &album)) {
+            snprintf(title, sizeof(title), "%s", album.title);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     album.artist[0] != '\0' ? album.artist
+                                              : CP_TR("Local Music"));
+        }
+        else {
+            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     CP_TR("Local Music"));
+        }
+        snprintf(footer, sizeof(footer), "%d %s",
+                 crazypod_music_album_count(),
+                 crazypod_l10n_text(CP_TR("Albums")));
+        break;
+    case 3:
+        have_track = crazypod_music_playlist_count() > 0 &&
+            crazypod_music_copy_playlist_track(0, 0, &track);
+        if(crazypod_music_playlist_count() > 0 &&
+           crazypod_music_copy_playlist(0, &playlist)) {
+            snprintf(title, sizeof(title), "%s", playlist.name);
+            snprintf(subtitle, sizeof(subtitle), "%u %s",
+                     (unsigned)playlist.track_count,
+                     crazypod_l10n_text(CP_TR("Songs")));
+        }
+        else {
+            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     CP_TR("Local Music"));
+        }
+        snprintf(footer, sizeof(footer), "%d %s",
+                 crazypod_music_playlist_count(),
+                 crazypod_l10n_text(CP_TR("Playlists")));
+        break;
+    case 4:
+        have_track = crazypod_music_artist_count() > 0 &&
+            crazypod_music_copy_artist_track(0, 0, &track);
+        if(have_track) {
+            snprintf(title, sizeof(title), "%s",
+                     track.artist[0] != '\0' ? track.artist
+                                              : labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     track.album[0] != '\0' ? track.album
+                                             : CP_TR("Local Music"));
+        }
+        else {
+            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     CP_TR("Local Music"));
+        }
+        snprintf(footer, sizeof(footer), "%d %s",
+                 crazypod_music_artist_count(),
+                 crazypod_l10n_text(CP_TR("Artists")));
+        break;
+    case 2:
+    case 6:
+        have_track = crazypod_music_track_count() > 0 &&
+            crazypod_music_copy_track(0, &track);
+        if(have_track) {
+            snprintf(title, sizeof(title), "%s", track.title);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     track.artist[0] != '\0' ? track.artist
+                                              : CP_TR("Local Music"));
+        }
+        else {
+            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     CP_TR("Local Music"));
+        }
+        snprintf(footer, sizeof(footer), "%d %s",
+                 crazypod_music_track_count(),
+                 crazypod_l10n_text(CP_TR("Songs")));
+        break;
+    case 7:
+        have_track = copy_current_track(&track);
+        snprintf(title, sizeof(title), "%s", labels[selected]);
+        snprintf(subtitle, sizeof(subtitle), "%d %s",
+                 crazypod_music_track_count(),
+                 crazypod_l10n_text(CP_TR("Songs")));
+        snprintf(footer, sizeof(footer), "%s",
+                 CP_TR("Local Music"));
+        break;
+    default:
+        have_track = copy_current_track(&track);
+        if(have_track) {
+            snprintf(title, sizeof(title), "%s", track.title);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     track.artist[0] != '\0' ? track.artist
+                                              : CP_TR("Local Music"));
+            snprintf(footer, sizeof(footer), "%s",
+                     track.album[0] != '\0' ? track.album
+                                             : labels[selected]);
+        }
+        else {
+            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(subtitle, sizeof(subtitle), "%s",
+                     CP_TR("Local Music"));
+            snprintf(footer, sizeof(footer), "%d %s",
+                     crazypod_music_track_count(),
+                     crazypod_l10n_text(CP_TR("Songs")));
+        }
+        break;
+    }
 
     card = crazypod_ui_widget_box(
         parent, 170, 42, 140, 192, 14, 0x16161C, 210);
@@ -176,30 +299,27 @@ void crazypod_music_root_preview_render(
     lv_obj_set_style_border_opa(card, 18, 0);
 
     (void)make_procedural_record_sleeve(
-        card, have_current ? &current : NULL, 14, 14, 112, 0,
+        card, have_track ? &track : NULL, 14, 14, 112, 0,
         CRAZYPOD_PREVIEW_ARTWORK_SLOT, false);
 
     add_flat_text(
-        card, have_current ? current.title : CP_TR("Now Playing"),
-        14, 138, 112, crazypod_runtime_font_at_size_weight(16, 700),
+        card, title, 14, 138, 112,
+        crazypod_runtime_font_at_size_weight(16, 700),
         COLOR_WHITE, LV_OPA_COVER);
     add_flat_text(
-        card,
-        have_current && current.artist[0] != '\0'
-            ? current.artist : CP_TR("Local Music"),
-        14, 160, 112, crazypod_runtime_font_at_size_weight(10, 400),
+        card, subtitle, 14, 160, 112,
+        crazypod_runtime_font_at_size_weight(10, 400),
         0xC6C6CE, LV_OPA_COVER);
 
-    bar = crazypod_ui_widget_box(
+    (void)crazypod_ui_widget_box(
         card, 14, 176, 112, 1, 0, 0xFFFFFF, 24);
-    (void)bar;
 
     crazypod_ui_widget_box(card, 14, 184, 2, 7, 1, 0xFA233B,
                            LV_OPA_COVER);
     crazypod_ui_widget_box(card, 18, 187, 2, 4, 1, 0xFA233B,
                            LV_OPA_COVER);
     add_flat_text(
-        card, CP_TR("Now Playing"), 26, 180, 100,
+        card, footer, 26, 180, 100,
         crazypod_runtime_font_at_size_weight(10, 400),
         0xFFFFFF, 220);
 }
