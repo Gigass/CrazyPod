@@ -169,6 +169,7 @@ int main(int argc, char **argv)
         test_books[i].details_loaded = true;
         file = fopen(test_books[i].cover_path, "wb");
         assert(file != NULL);
+        assert(fwrite("\xff\xd8\xff\xe0", 1, 4, file) == 4);
         assert(fseek(file, COVER_FILE_BYTES - 1, SEEK_SET) == 0);
         assert(fputc(0x5a, file) != EOF);
         fclose(file);
@@ -245,16 +246,34 @@ int main(int argc, char **argv)
     assert(image != NULL);
     assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS);
 
-    /* A failed cover (unsupported PNG) is remembered:
-     * no repeated load attempts, render stays a miss. */
+    /* A JPEG mislabeled .png still decodes (sniffed,
+     * not extension-gated). */
     snprintf(test_books[1].cover_path,
              sizeof(test_books[1].cover_path),
              "%s/cover.png", argv[1]);
+    file = fopen(test_books[1].cover_path, "wb");
+    assert(file != NULL);
+    assert(fwrite("\xff\xd8\xff\xe0", 1, 4, file) == 4);
+    fclose(file);
     assert(crazypod_book_cover_needs_load(1));
-    assert(!crazypod_book_cover_load(1));
-    assert(!crazypod_book_cover_needs_load(1));
-    assert(crazypod_book_cover_get(1, 72, 101) == NULL);
-    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS);
+    assert(crazypod_book_cover_load(1));
+    assert(crazypod_book_cover_get(1, 72, 101) != NULL);
+    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS + 1);
+
+    /* A failed cover (real PNG) is remembered:
+     * no repeated load attempts, render stays a miss. */
+    snprintf(test_books[2].cover_path,
+             sizeof(test_books[2].cover_path),
+             "%s/real-cover.png", argv[1]);
+    file = fopen(test_books[2].cover_path, "wb");
+    assert(file != NULL);
+    assert(fwrite("\x89PNG\r\n\x1a\n", 1, 8, file) == 8);
+    fclose(file);
+    assert(crazypod_book_cover_needs_load(2));
+    assert(!crazypod_book_cover_load(2));
+    assert(!crazypod_book_cover_needs_load(2));
+    assert(crazypod_book_cover_get(2, 72, 101) == NULL);
+    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS + 1);
 
     /* Rendering path never probes. */
     assert(probe_calls == 0);

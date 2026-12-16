@@ -84,6 +84,23 @@ const char *crazypod_epub_find_start_tag(
     return NULL;
 }
 
+const char *crazypod_epub_find_tag_end(const char *cursor)
+{
+    char quote = '\0';
+
+    for(; *cursor != '\0'; ++cursor) {
+        if(quote != '\0') {
+            if(*cursor == quote)
+                quote = '\0';
+        }
+        else if(*cursor == '"' || *cursor == '\'')
+            quote = *cursor;
+        else if(*cursor == '>')
+            return cursor;
+    }
+    return NULL;
+}
+
 bool crazypod_epub_token_contains(
     const char *tokens, const char *wanted)
 {

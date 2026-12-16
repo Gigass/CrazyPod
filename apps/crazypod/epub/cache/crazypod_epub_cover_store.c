@@ -110,7 +110,7 @@ bool crazypod_epub_cover_resolve_document(
     tag = crazypod_epub_find_start_tag(cover_xml, "img");
     if(tag == NULL)
         tag = crazypod_epub_find_start_tag(cover_xml, "image");
-    if(tag == NULL || (end = strchr(tag, '>')) == NULL)
+    if(tag == NULL || (end = crazypod_epub_find_tag_end(tag)) == NULL)
         return false;
     href[0] = '\0';
     if(!crazypod_epub_extract_attribute(
@@ -157,6 +157,30 @@ bool crazypod_epub_cover_persist(
     if(!crazypod_epub_cover_is_image(extension))
         return false;
 
+    /* Sniff the content, not the name: publishers
+     * mislabel covers (JPEG bytes in a .png, PNG in a
+     * .jpg). Persist under the canonical extension of
+     * the format the cover decoder can actually read;
+     * anything else (PNG included) is not copied. */
+    {
+        unsigned char header[8];
+        ssize_t count;
+        int fd = open(source, O_RDONLY);
+
+        if(fd < 0)
+            return false;
+        count = read(fd, header, sizeof(header));
+        close(fd);
+        if(count >= 2 && header[0] == 0xff &&
+           header[1] == 0xd8)
+            snprintf(extension, sizeof(extension), ".jpg");
+        else if(count >= 2 && header[0] == 'B' &&
+                header[1] == 'M')
+            snprintf(extension, sizeof(extension), ".bmp");
+        else
+            snprintf(extension, sizeof(extension), ".png");
+    }
+
     for(i = 0; i < sizeof(known_extensions) /
                     sizeof(known_extensions[0]); ++i) {
         snprintf(old_path, sizeof(old_path),
@@ -172,7 +196,8 @@ bool crazypod_epub_cover_persist(
             remove(temporary);
     }
     if(crazypod_epub_ascii_equal(extension, ".png")) {
-        /* The cover decoder does not support PNG, so a
+        /* Not a JPEG or BMP by content (PNG included):
+         * the cover decoder cannot read it, so a
          * persisted copy could only ever draw the
          * placeholder: do not copy it at all. The book
          * keeps its title/author and placeholder cover,

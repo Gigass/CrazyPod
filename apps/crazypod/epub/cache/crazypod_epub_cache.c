@@ -200,15 +200,39 @@ bool crazypod_epub_cache_load_book(
 
     if(fd < 0)
         return false;
+    /* String fields are NUL-checked before any
+     * strcmp/snprintf touches them: a torn record
+     * must fail validation, not read past the field
+     * looking for a terminator. */
     valid = read_exact(fd, &cache_disk, sizeof(cache_disk)) &&
         cache_disk.magic == EPUB_CACHE_MAGIC &&
         cache_disk.version == EPUB_CACHE_VERSION &&
         cache_disk.source_size == source_size &&
         cache_disk.source_mtime == source_mtime &&
+        memchr(cache_disk.source_path, '\0',
+               sizeof(cache_disk.source_path)) != NULL &&
+        memchr(cache_disk.title, '\0',
+               sizeof(cache_disk.title)) != NULL &&
+        memchr(cache_disk.author, '\0',
+               sizeof(cache_disk.author)) != NULL &&
+        memchr(cache_disk.cover_path, '\0',
+               sizeof(cache_disk.cover_path)) != NULL &&
         strcmp(cache_disk.source_path, source_path) == 0 &&
         cache_disk.chapter_count <= CRAZYPOD_EPUB_CHAPTER_MAX &&
         cache_disk.checksum == cache_checksum(&cache_disk);
     close(fd);
+    if(valid) {
+        uint32_t i;
+
+        for(i = 0; i < cache_disk.chapter_count; ++i) {
+            if(memchr(cache_disk.chapters[i].title, '\0',
+                      sizeof(cache_disk.chapters[i].title))
+                   == NULL) {
+                valid = false;
+                break;
+            }
+        }
+    }
     if(!valid)
         return false;
 
@@ -263,6 +287,14 @@ bool crazypod_epub_cache_load_info(
         info_disk.version == EPUB_CACHE_VERSION &&
         info_disk.source_size == source_size &&
         info_disk.source_mtime == source_mtime &&
+        memchr(info_disk.source_path, '\0',
+               sizeof(info_disk.source_path)) != NULL &&
+        memchr(info_disk.title, '\0',
+               sizeof(info_disk.title)) != NULL &&
+        memchr(info_disk.author, '\0',
+               sizeof(info_disk.author)) != NULL &&
+        memchr(info_disk.cover_path, '\0',
+               sizeof(info_disk.cover_path)) != NULL &&
         strcmp(info_disk.source_path, source_path) == 0 &&
         info_disk.checksum == info_checksum(&info_disk);
     /* No file_exists(cover_path) stat on the probe-hit

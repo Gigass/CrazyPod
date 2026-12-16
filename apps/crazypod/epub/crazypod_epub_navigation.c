@@ -17,7 +17,7 @@ int crazypod_epub_navigation_parse_epub3(
     const char *nav = xml;
 
     while((nav = crazypod_epub_find_start_tag(nav, "nav")) != NULL) {
-        const char *nav_open_end = strchr(nav, '>');
+        const char *nav_open_end = crazypod_epub_find_tag_end(nav);
         const char *nav_end;
         const char *cursor;
         char type[96];
@@ -44,7 +44,7 @@ int crazypod_epub_navigation_parse_epub3(
         while(count < capacity &&
               (cursor = crazypod_epub_find_start_tag(cursor, "a")) != NULL &&
               cursor < nav_end) {
-            const char *open_end = strchr(cursor, '>');
+            const char *open_end = crazypod_epub_find_tag_end(cursor);
             const char *close;
             struct crazypod_epub_navigation_entry *entry = &entries[count];
 
@@ -93,8 +93,8 @@ int crazypod_epub_navigation_parse_ncx(
             point_end = xml + strlen(xml);
         if(content == NULL || content >= point_end ||
            text == NULL || text >= point_end ||
-           (content_end = strchr(content, '>')) == NULL ||
-           (text_start = strchr(text, '>')) == NULL) {
+           (content_end = crazypod_epub_find_tag_end(content)) == NULL ||
+           (text_start = crazypod_epub_find_tag_end(text)) == NULL) {
             ++cursor;
             continue;
         }

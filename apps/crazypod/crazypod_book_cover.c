@@ -196,28 +196,6 @@ static void cover_thumb_store(
         remove(temporary);
 }
 
-static int ascii_lower(int value)
-{
-    return value >= 'A' && value <= 'Z'
-        ? value - 'A' + 'a' : value;
-}
-
-static bool extension_is(const char *path, const char *wanted)
-{
-    const char *dot = strrchr(path, '.');
-
-    if(dot == NULL)
-        return false;
-    while(*dot != '\0' && *wanted != '\0') {
-        if(ascii_lower((unsigned char)*dot) !=
-           ascii_lower((unsigned char)*wanted))
-            return false;
-        ++dot;
-        ++wanted;
-    }
-    return *dot == '\0' && *wanted == '\0';
-}
-
 static bool decode_cover(const char *path, struct book_cover_slot *slot)
 {
     struct bitmap bitmap;
@@ -228,11 +206,29 @@ static bool decode_cover(const char *path, struct book_cover_slot *slot)
     int decode_handle;
     int result;
     int row;
+    bool is_jpeg;
 
-    if(!extension_is(path, ".jpg") &&
-       !extension_is(path, ".jpeg") &&
-       !extension_is(path, ".bmp"))
-        return false;
+    /* Sniff the content, not the name: a JPEG named
+     * .png (or with a stale extension from an older
+     * cache) still decodes, and a PNG named .jpg is
+     * rejected up front instead of failing inside the
+     * JPEG decoder. */
+    {
+        unsigned char header[2];
+        ssize_t count;
+        int fd = open(path, O_RDONLY);
+
+        if(fd < 0)
+            return false;
+        count = read(fd, header, sizeof(header));
+        close(fd);
+        if(count < 2)
+            return false;
+        is_jpeg = header[0] == 0xff && header[1] == 0xd8;
+        if(!is_jpeg &&
+           !(header[0] == 'B' && header[1] == 'M'))
+            return false;
+    }
     decode_handle = core_alloc_ex(
         decode_bytes, &buflib_ops_locked);
     if(decode_handle < 0)
@@ -248,8 +244,7 @@ static bool decode_cover(const char *path, struct book_cover_slot *slot)
     bitmap.data = (unsigned char *)decode_buffer;
 
     crazypod_image_decode_lock();
-    if(extension_is(path, ".jpg") ||
-       extension_is(path, ".jpeg"))
+    if(is_jpeg)
         result = read_jpeg_file(
             path, &bitmap, decode_bytes,
             FORMAT_NATIVE | FORMAT_RESIZE | FORMAT_KEEP_ASPECT,

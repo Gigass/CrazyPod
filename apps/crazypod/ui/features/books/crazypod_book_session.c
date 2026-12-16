@@ -299,8 +299,16 @@ bool crazypod_book_session_turn_pages(int direction, int count)
             }
             else if(!crazypod_book_read_page(
                         selected_index, target, scratch,
-                        sizeof(scratch), &probe_next) ||
-                    probe_next <= target)
+                        sizeof(scratch), &probe_next)) {
+                /* The probe page itself is unreadable:
+                 * land on the last readable page of the
+                 * jump instead of failing the whole
+                 * merged turn and staying put. */
+                target = current;
+                --steps;
+                break;
+            }
+            else if(probe_next <= target)
                 break;
             current = target;
             next = probe_next;

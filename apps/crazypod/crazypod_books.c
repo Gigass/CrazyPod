@@ -423,20 +423,56 @@ static size_t utf8_character_bytes(const unsigned char *data,
     return offset + bytes <= count ? bytes : 0;
 }
 
-static size_t complete_gbk_bytes(const unsigned char *data, size_t count)
+/* Bytes of the window that form whole GBK characters.
+ * An invalid pair (lead byte with a non-trail byte
+ * after it, from a corrupt or mixed-encoding file)
+ * counts as one byte so the page still loads; only a
+ * lone lead byte at the very end of a non-final
+ * window is held back, since its trail byte may sit
+ * in the next window. At EOF it is included (and
+ * sanitized below) instead of stranding the reader
+ * on a page that can never advance. */
+static size_t complete_gbk_bytes(const unsigned char *data,
+                                 size_t count, bool at_eof)
 {
     size_t i = 0;
 
     while(i < count) {
         if(data[i] < 0x80 || !gbk_lead(data[i])) {
             ++i;
-        } else if(i + 1 < count && gbk_trail(data[i + 1])) {
-            i += 2;
+        } else if(i + 1 < count) {
+            i += gbk_trail(data[i + 1]) ? 2 : 1;
+        } else if(at_eof) {
+            ++i;
         } else {
             break;
         }
     }
     return i;
+}
+
+/* The GB2312 decoder consumes two bytes for any high
+ * byte, so an invalid lead byte would swallow the
+ * ASCII character after it. Replace every high byte
+ * that does not start a valid pair with '?' first:
+ * one source byte, one replacement character, and
+ * the following text stays intact. */
+static void sanitize_gbk_bytes(unsigned char *data,
+                               size_t count)
+{
+    size_t i = 0;
+
+    while(i < count) {
+        if(data[i] < 0x80) {
+            ++i;
+        } else if(gbk_lead(data[i]) && i + 1 < count &&
+                  gbk_trail(data[i + 1])) {
+            i += 2;
+        } else {
+            data[i] = '?';
+            ++i;
+        }
+    }
 }
 
 /* Chapter illustrations for paginate_text (EPUB only;
@@ -458,6 +494,7 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                             bool source_is_gbk, bool markdown,
                             char *text, size_t size,
                             int max_lines, int max_line_units,
+                            bool at_eof,
                             const struct paginate_images *page_images)
 {
     size_t input = 0;
@@ -620,8 +657,27 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
         size_t source_bytes = character_bytes;
         int units;
 
-        if(character_bytes == 0)
+        if(character_bytes == 0) {
+            /* Truncated UTF-8 sequence. Mid-book it is
+             * split by the read window and the next
+             * page re-reads it whole; at EOF it will
+             * never complete, so consume it as one
+             * replacement character instead of leaving
+             * an empty page that cannot advance. */
+            if(!at_eof || output + 3 >= size)
+                break;
+            if(line_units + 2 > max_line_units) {
+                if(visual_lines >= max_lines)
+                    break;
+                ++visual_lines;
+                line_units = 0;
+            }
+            memcpy(text + output, "\xef\xbf\xbd", 3);
+            output += 3;
+            input = utf8_count;
+            source_input = source_count;
             break;
+        }
         if(source_is_gbk) {
             source_bytes = source[source_input] < 0x80 ? 1 : 2;
             if(source_input + source_bytes > source_count)
@@ -698,6 +754,13 @@ static bool state_save_ex(bool sync)
     persisted.magic = BOOKS_MAGIC;
     persisted.version = BOOKS_VERSION;
     persisted.size = sizeof(persisted);
+    /* Every save is a new generation. Load picks the
+     * newest valid record among main/backup/temp, and
+     * that only works if a bookmark/favorite/settings
+     * save (which assigns no recent sequence) still
+     * outranks the backup it rotated away from. */
+    if(++persisted.next_sequence == 0)
+        persisted.next_sequence = 1;
     persisted.checksum = state_checksum(&persisted);
     fd = open_state_temp(BOOKS_STATE_TEMP);
     if(fd < 0)
@@ -1156,14 +1219,16 @@ void crazypod_books_init(void)
         have_state = true;
     if(load_state_file(BOOKS_STATE_BACKUP, &candidate) &&
        (!have_state ||
-        candidate.next_sequence > loaded.next_sequence)) {
+        (int32_t)(candidate.next_sequence -
+                  loaded.next_sequence) > 0)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
     }
     if(load_state_file(BOOKS_STATE_TEMP, &candidate) &&
        (!have_state ||
-        candidate.next_sequence > loaded.next_sequence)) {
+        (int32_t)(candidate.next_sequence -
+                  loaded.next_sequence) > 0)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
@@ -1363,8 +1428,49 @@ static struct book_progress_disk *progress_entry(int index)
         if(persisted.entries[i].path_hash == hash)
             return &persisted.entries[i];
     }
-    if(persisted.count >= BOOKS_MAX)
-        return NULL;
+    if(persisted.count >= BOOKS_MAX) {
+        /* The table is full of records for books that
+         * left the catalog (deleted over USB, or past
+         * the catalog cap): evict the stalest such
+         * record instead of never saving this book's
+         * progress, bookmark or favorite again. A
+         * record for a book still in the catalog is
+         * never evicted; with at most BOOKS_MAX books
+         * catalogued and this one among them, a stale
+         * record always exists. */
+        int victim = -1;
+        uint32_t victim_sequence = UINT32_MAX;
+        int book_index;
+
+        for(i = 0; i < persisted.count; ++i) {
+            bool catalogued = false;
+
+            for(book_index = 0; book_index < book_count;
+                ++book_index) {
+                if(path_hash(books[book_index].path) ==
+                   persisted.entries[i].path_hash) {
+                    catalogued = true;
+                    break;
+                }
+            }
+            if(!catalogued &&
+               persisted.entries[i].recent_sequence <
+                   victim_sequence) {
+                victim = (int)i;
+                victim_sequence =
+                    persisted.entries[i].recent_sequence;
+            }
+        }
+        if(victim < 0)
+            return NULL;
+        i = (uint32_t)victim;
+        memset(&persisted.entries[i], 0,
+               sizeof(persisted.entries[i]));
+        persisted.entries[i].path_hash = hash;
+        persisted.entries[i].bookmark =
+            CRAZYPOD_BOOKMARK_NONE;
+        return &persisted.entries[i];
+    }
     i = persisted.count++;
     memset(&persisted.entries[i], 0, sizeof(persisted.entries[i]));
     persisted.entries[i].path_hash = hash;
@@ -1430,22 +1536,27 @@ bool crazypod_book_read_page_ex(
             offset = 0;
         chapter = (int)(offset /
             CRAZYPOD_EPUB_CHAPTER_STRIDE);
-        if(!crazypod_epub_ensure_chapter(
-               chapter, epub_path, sizeof(epub_path),
-               &chapter_size))
-            return false;
-        if(offset % CRAZYPOD_EPUB_CHAPTER_STRIDE >=
-           chapter_size) {
-            /* Past this chapter's end: next chapter. */
-            if(chapter + 1 >= crazypod_epub_chapter_count())
+        /* Advance past chapters that cannot be read
+         * (missing/corrupt package entry, empty text)
+         * and past the end of a chapter, instead of
+         * stranding the reader on a page that can
+         * never load with the rest of the book behind
+         * it. The skipped chapter is retried on the
+         * next visit; nothing is cached as empty. */
+        for(;;) {
+            if(chapter >= crazypod_epub_chapter_count())
                 return false;
-            ++chapter;
-            offset = (uint32_t)chapter *
-                CRAZYPOD_EPUB_CHAPTER_STRIDE;
             if(!crazypod_epub_ensure_chapter(
                    chapter, epub_path, sizeof(epub_path),
-                   &chapter_size))
-                return false;
+                   &chapter_size) ||
+               offset % CRAZYPOD_EPUB_CHAPTER_STRIDE >=
+                   chapter_size) {
+                ++chapter;
+                offset = (uint32_t)chapter *
+                    CRAZYPOD_EPUB_CHAPTER_STRIDE;
+                continue;
+            }
+            break;
         }
         /* The ensured chapter's real text size weights
          * the progress percent; chapters not read yet
@@ -1507,9 +1618,12 @@ bool crazypod_book_read_page_ex(
     if(source_is_gbk) {
         unsigned char *end;
 
-        source_count = complete_gbk_bytes(page_input, source_count);
+        source_count = complete_gbk_bytes(
+            page_input, source_count,
+            count < (ssize_t)sizeof(page_input));
         if(source_count == 0)
             return false;
+        sanitize_gbk_bytes(page_input, source_count);
         end = iso_decode_ex(page_input, page_utf8, GB_2312,
                             (int)source_count,
                             (int)(sizeof(page_utf8) - 1));
@@ -1545,7 +1659,8 @@ bool crazypod_book_read_page_ex(
             utf8, utf8_count, page_input, source_count,
             source_is_gbk,
             book->format == CRAZYPOD_BOOK_MARKDOWN, text,
-            size, max_lines, max_line_units, images);
+            size, max_lines, max_line_units,
+            count < (ssize_t)sizeof(page_input), images);
     }
     if(next_offset != NULL) {
         if(book->format == CRAZYPOD_BOOK_EPUB) {
@@ -1682,24 +1797,40 @@ int crazypod_book_progress_percent(int index,
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
 {
     struct book_progress_disk *entry = progress_entry(index);
+    uint32_t previous;
+
     if(entry == NULL)
         return false;
+    previous = books[index].bookmark;
     books[index].bookmark =
         books[index].bookmark != CRAZYPOD_BOOKMARK_NONE &&
         books[index].bookmark == offset
             ? CRAZYPOD_BOOKMARK_NONE : offset;
     entry->bookmark = books[index].bookmark;
-    return state_save();
+    if(state_save())
+        return true;
+    /* The caller reports failure; do not let the
+     * change ride along on the next successful save. */
+    books[index].bookmark = previous;
+    entry->bookmark = previous;
+    return false;
 }
 
 bool crazypod_book_toggle_favorite(int index)
 {
     struct book_progress_disk *entry = progress_entry(index);
+    bool previous;
+
     if(entry == NULL)
         return false;
+    previous = books[index].favorite;
     books[index].favorite = !books[index].favorite;
     entry->favorite = books[index].favorite ? 1 : 0;
-    return state_save();
+    if(state_save())
+        return true;
+    books[index].favorite = previous;
+    entry->favorite = previous ? 1 : 0;
+    return false;
 }
 
 static bool prepare_epub_book(int index)
@@ -1975,18 +2106,30 @@ int crazypod_books_theme(void)
 
 bool crazypod_books_set_font_size(int value)
 {
+    uint32_t previous;
+
     if(value < 0 || value > 2)
         return false;
+    previous = persisted.font_size;
     persisted.font_size = (uint32_t)value;
-    return state_save();
+    if(state_save())
+        return true;
+    persisted.font_size = previous;
+    return false;
 }
 
 bool crazypod_books_set_theme(int value)
 {
+    uint32_t previous;
+
     if(value < 0 || value > 3)
         return false;
+    previous = persisted.theme;
     persisted.theme = (uint32_t)value;
-    return state_save();
+    if(state_save())
+        return true;
+    persisted.theme = previous;
+    return false;
 }
 
 #endif

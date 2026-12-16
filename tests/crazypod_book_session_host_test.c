@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "config.h"
@@ -17,6 +18,7 @@ static struct crazypod_book test_book = {
     .content_size = CONTENT_SIZE,
 };
 static bool fail_next_read;
+static uint32_t fail_at_offset = UINT32_MAX;
 static uint32_t saved_progress;
 static int progress_writes;
 static int page_reads;
@@ -33,6 +35,8 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     if(index != 0 || offset >= CONTENT_SIZE)
         return false;
     ++page_reads;
+    if(offset == fail_at_offset)
+        return false;
     if(fail_next_read) {
         fail_next_read = false;
         return false;
@@ -233,6 +237,21 @@ int main(void)
     assert(crazypod_book_session_turn_pages(1, 12));
     assert(crazypod_book_session_offset() == 1200);
     assert(page_reads == 11);
+
+    /* Merged jump over an unreadable page lands on
+     * the last readable page instead of failing the
+     * whole jump and staying put. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    fail_at_offset = 500;
+    progress_writes = 0;
+    assert(crazypod_book_session_turn_pages(1, 12));
+    assert(crazypod_book_session_offset() == 400);
+    assert(saved_progress == 400);
+    assert(progress_writes == 1);
+    fail_at_offset = UINT32_MAX;
+    turn(-1, 300);
 
     /* Book end: no prefetch, and flipping past the
      * last page is a silent no-op that keeps the
