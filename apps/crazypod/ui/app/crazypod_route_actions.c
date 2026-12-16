@@ -181,6 +181,21 @@ void crazypod_route_actions_pop(void)
     if(crazypod_ui_routes_depth() > 0 &&
        current_route()->route == BOOKS_ROUTE_READER)
         crazypod_books_feature_flush_progress();
+    /* Leaving the books pages flushes the debounced
+     * catalog (and any progress) in one merged write;
+     * moving between books routes keeps coalescing. */
+    if(crazypod_ui_routes_depth() > 0 &&
+       current_route()->route >= BOOKS_ROUTE_MENU &&
+       current_route()->route <= BOOKS_ROUTE_INFO) {
+        struct route_state *parent =
+            crazypod_ui_routes_at(
+                crazypod_ui_routes_depth() - 2);
+
+        if(parent == NULL ||
+           parent->route < BOOKS_ROUTE_MENU ||
+           parent->route > BOOKS_ROUTE_INFO)
+            crazypod_books_feature_flush_progress();
+    }
     if(crazypod_ui_routes_depth() > 0 &&
        current_route()->route == MUSIC_ROUTE_NOW_PLAYING)
         crazypod_now_playing_theme_close();

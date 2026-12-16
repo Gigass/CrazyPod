@@ -155,6 +155,7 @@ crazypod/ui/features/now_playing/crazypod_now_playing_overlay.c
 crazypod/ui/features/books/crazypod_books_feature.c
 crazypod/ui/features/books/crazypod_book_session.c
 crazypod/ui/features/books/crazypod_books_workflow.c
+crazypod/ui/features/books/crazypod_books_cover_service.c
 crazypod/ui/features/notes/crazypod_notes_feature.c
 crazypod/ui/features/photos/crazypod_photos_feature.c
 crazypod/ui/features/photos/crazypod_photos_runtime.c

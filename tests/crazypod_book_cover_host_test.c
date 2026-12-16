@@ -11,11 +11,13 @@
 #include "crazypod_books.h"
 #include "crazypod_image.h"
 
-/* Quantifies the cover cache: first sight decodes the
- * JPEG once and stores a 72x101 thumbnail; a different
+/* Quantifies the cover cache: rendering is cache-only
+ * (a miss reads no disk at all and draws the
+ * placeholder); the background load decodes the JPEG
+ * once and stores a 72x101 thumbnail; a different
  * requested size is a memory hit (size is not in the
- * key); after LRU eviction the thumbnail file serves the
- * cover with no JPEG decode and ~14.5 KiB of reads
+ * key); after LRU eviction the thumbnail file serves
+ * the cover with no JPEG decode and ~14.5 KiB of reads
  * instead of the full cover file. Rendering never
  * probes. */
 
@@ -174,7 +176,21 @@ int main(int argc, char **argv)
     snprintf(thumb_path, sizeof(thumb_path),
              "%s.thumb", test_books[0].cover_path);
 
-    /* First sight: one JPEG decode, thumbnail stored. */
+    /* Render path is cache-only: a cold miss returns
+     * NULL with zero disk work (no decode, no thumbnail
+     * read or write) so scrolling never blocks on it. */
+    assert(crazypod_book_cover_needs_load(0));
+    image = crazypod_book_cover_get(0, 72, 101);
+    assert(image == NULL);
+    assert(jpeg_calls == 0 && jpeg_bytes_read == 0);
+    assert(file_size(thumb_path) == -1);
+    printf("cover render miss: jpeg_calls=0 thumb=none\n");
+
+    /* Background load: one JPEG decode, thumbnail stored,
+     * then rendering hits the LRU. */
+    assert(crazypod_book_cover_load(0));
+    assert(!crazypod_book_cover_needs_load(0));
+    assert(!crazypod_book_cover_load(0));
     image = crazypod_book_cover_get(0, 72, 101);
     assert(image != NULL);
     assert(image->header.w == 72 && image->header.h == 101);
@@ -189,11 +205,18 @@ int main(int argc, char **argv)
     image = crazypod_book_cover_get(0, 70, 86);
     assert(image != NULL && jpeg_calls == 1);
 
-    /* Evict book 0 from the 16-slot LRU, then re-request:
-     * thumbnail hit, still no JPEG decode. */
-    for(i = 1; i < TEST_BOOKS; ++i)
+    /* Evict book 0 from the 16-slot LRU: rendering misses
+     * again without disk work, and the background load is
+     * a thumbnail hit with no JPEG decode. */
+    for(i = 1; i < TEST_BOOKS; ++i) {
+        assert(crazypod_book_cover_get(i, 72, 101) == NULL);
+        assert(crazypod_book_cover_load(i));
         assert(crazypod_book_cover_get(i, 72, 101) != NULL);
+    }
     assert(jpeg_calls == TEST_BOOKS);
+    assert(crazypod_book_cover_needs_load(0));
+    assert(crazypod_book_cover_get(0, 72, 101) == NULL);
+    assert(crazypod_book_cover_load(0));
     image = crazypod_book_cover_get(0, 72, 101);
     assert(image != NULL);
     assert(jpeg_calls == TEST_BOOKS);
@@ -209,14 +232,60 @@ int main(int argc, char **argv)
     assert(fseek(file, 40, SEEK_SET) == 0);
     assert(fputc(0xff, file) != EOF);
     fclose(file);
-    for(i = 1; i < TEST_BOOKS; ++i)
-        assert(crazypod_book_cover_get(i, 72, 101) != NULL);
+    /* Bump mtimes so every other cover is a fresh key
+     * and loading them evicts book 0 from the LRU. */
+    for(i = 1; i < TEST_BOOKS; ++i) {
+        test_books[i].mtime = 43;
+        assert(crazypod_book_cover_load(i));
+    }
+    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS - 1);
+    assert(crazypod_book_cover_get(0, 72, 101) == NULL);
+    assert(crazypod_book_cover_load(0));
     image = crazypod_book_cover_get(0, 72, 101);
     assert(image != NULL);
-    assert(jpeg_calls == TEST_BOOKS + 1);
+    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS);
+
+    /* A failed cover (unsupported PNG) is remembered:
+     * no repeated load attempts, render stays a miss. */
+    snprintf(test_books[1].cover_path,
+             sizeof(test_books[1].cover_path),
+             "%s/cover.png", argv[1]);
+    assert(crazypod_book_cover_needs_load(1));
+    assert(!crazypod_book_cover_load(1));
+    assert(!crazypod_book_cover_needs_load(1));
+    assert(crazypod_book_cover_get(1, 72, 101) == NULL);
+    assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS);
+
+    /* Prefetch order: nearest first, scroll direction
+     * wins each distance, clipped at the list ends. */
+    {
+        static const int forward[] = {6, 4, 7, 3, 8, 2};
+        static const int backward[] = {4, 6, 3, 7, 2, 8};
+        int order[6];
+
+        assert(crazypod_book_cover_prefetch_order(
+                   5, 1, 20, order, 6) == 6);
+        assert(memcmp(order, forward, sizeof(order)) == 0);
+        assert(crazypod_book_cover_prefetch_order(
+                   5, -1, 20, order, 6) == 6);
+        assert(memcmp(order, backward, sizeof(order)) == 0);
+        assert(crazypod_book_cover_prefetch_order(
+                   0, 1, 20, order, 6) == 3);
+        assert(order[0] == 1 && order[1] == 2 &&
+               order[2] == 3);
+        assert(crazypod_book_cover_prefetch_order(
+                   19, -1, 20, order, 6) == 3);
+        assert(order[0] == 18 && order[1] == 17 &&
+               order[2] == 16);
+        assert(crazypod_book_cover_prefetch_order(
+                   5, 1, 0, order, 6) == 0);
+        printf("cover prefetch order: +1,-1,+2,-2,+3,-3"
+               " / reversed\n");
+    }
 
     /* Rendering path never probes. */
     assert(probe_calls == 0);
-    puts("Book cover: thumb cache and LRU pass");
+    puts("Book cover: cache-only render, thumb LRU and"
+         " prefetch order pass");
     return 0;
 }

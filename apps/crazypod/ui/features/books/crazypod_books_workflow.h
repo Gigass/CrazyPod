@@ -34,6 +34,10 @@ void crazypod_books_workflow_begin_reader(
 void crazypod_books_workflow_service_opening(void);
 bool crazypod_books_workflow_opening_pending(void);
 bool crazypod_books_workflow_background_due(void);
+/* True once page-turn/scroll input has been quiet long
+ * enough for idle disk work (next-page prefetch) that
+ * must not queue ahead of the reader's next flip. */
+bool crazypod_books_workflow_input_quiet(long now);
 /* Recent page-turn/scroll input pauses background slices. */
 void crazypod_books_workflow_note_input(long now);
 /* Ticks until the next background slice is due (at least

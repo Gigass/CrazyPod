@@ -23,8 +23,6 @@ void crazypod_books_screen_render_reader(
     const char *page_text, uint32_t page_color, uint32_t ink_color,
     bool toolbar_visible)
 {
-    const struct crazypod_book *book =
-        crazypod_book_get(book_index);
     int theme = crazypod_books_theme();
     int font_size = crazypod_books_font_size();
     const lv_font_t *reader_font = font_size == 2
@@ -34,10 +32,11 @@ void crazypod_books_screen_render_reader(
     lv_obj_t *toolbar;
     lv_obj_t *label;
     char progress[24];
-    uint32_t total = book != NULL && book->content_size > 0
-        ? book->content_size : book != NULL ? book->size : 0;
-    unsigned percent = total > 0
-        ? (unsigned)((uint64_t)page_offset * 100u / total) : 0;
+    /* Same weighted calculation as the library,
+     * Continue and bookmark percents. */
+    unsigned percent = (unsigned)
+        crazypod_book_progress_percent(
+            book_index, page_offset);
 
     page = crazypod_ui_widget_box(content, 0, 0, 320, 240, 0,
                     page_color, LV_OPA_COVER);

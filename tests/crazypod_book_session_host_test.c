@@ -160,6 +160,89 @@ int main(void)
     assert(crazypod_book_session_offset() == 49500);
     turn(-1, 49400);
 
+    /* Next-page prefetch: idle load fills the buffer,
+     * the flip then needs no disk read, and the buffer
+     * refills for the following page. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    assert(crazypod_book_session_prefetch_pending());
+    page_reads = 0;
+    assert(crazypod_book_session_prefetch_next());
+    assert(page_reads == 1);
+    assert(!crazypod_book_session_prefetch_pending());
+    /* A second idle tick does no duplicate work. */
+    assert(!crazypod_book_session_prefetch_next());
+    assert(page_reads == 1);
+    turn(1, 100);
+    assert(page_reads == 1);
+    assert(strcmp(crazypod_book_session_text(),
+                  "page 100") == 0);
+    assert(crazypod_book_session_prefetch_pending());
+    assert(crazypod_book_session_prefetch_next());
+    turn(1, 200);
+    assert(page_reads == 2);
+
+    /* Flipping back keeps the page just left buffered,
+     * so flipping forward again is also read-free. */
+    turn(-1, 100);
+    page_reads = 0;
+    turn(1, 200);
+    assert(page_reads == 0);
+
+    /* A failed prefetch is not retried on every idle
+     * tick, does not disturb the current page, and the
+     * flip itself retries the read. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    fail_next_read = true;
+    assert(!crazypod_book_session_prefetch_next());
+    assert(!crazypod_book_session_prefetch_pending());
+    assert(crazypod_book_session_offset() == 0);
+    assert(strcmp(crazypod_book_session_text(),
+                  "page 0") == 0);
+    turn(1, 100);
+
+    /* A jump drops the buffered page instead of
+     * serving text paginated for another position. */
+    assert(crazypod_book_session_prefetch_next());
+    assert(crazypod_book_session_load(0, 50000));
+    page_reads = 0;
+    turn(1, 50100);
+    assert(page_reads == 1);
+
+    /* Merged wheel jump reuses the prefetched first
+     * step: 12 pages cost 10 probes + 1 final load. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    assert(crazypod_book_session_prefetch_next());
+    page_reads = 0;
+    assert(crazypod_book_session_turn_pages(1, 12));
+    assert(crazypod_book_session_offset() == 1200);
+    assert(page_reads == 11);
+
+    /* Book end: no prefetch, and flipping past the
+     * last page is a silent no-op that keeps the
+     * position, text and saved progress. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(
+        0, CONTENT_SIZE - PAGE_SIZE));
+    assert(!crazypod_book_session_prefetch_pending());
+    assert(!crazypod_book_session_prefetch_next());
+    progress_writes = 0;
+    assert(!crazypod_book_session_turn(1));
+    assert(!crazypod_book_session_turn_pages(1, 5));
+    assert(crazypod_book_session_offset() ==
+           CONTENT_SIZE - PAGE_SIZE);
+    assert(strcmp(crazypod_book_session_text(),
+                  "page 99900") == 0);
+    assert(progress_writes == 0);
+    /* And the way back still works from the boundary. */
+    turn(-1, CONTENT_SIZE - 2 * PAGE_SIZE);
+
     puts("Book session: fast paging never skips a page");
     return 0;
 }

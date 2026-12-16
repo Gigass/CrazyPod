@@ -37,6 +37,7 @@ static struct test_file library_temporary;
 static struct test_file library_backup;
 static struct test_file book_text;
 static int probe_call_count;
+static int catalog_write_count;
 static int fsync_call_count;
 static struct open_file handles[4];
 static struct crazypod_books_test_directory books_directory;
@@ -139,6 +140,8 @@ int books_test_rename(const char *from, const char *to)
 
     if(source == NULL || target == NULL || !source->exists)
         return -1;
+    if(strcmp(to, CATALOG_PATH) == 0)
+        ++catalog_write_count;
     *target = *source;
     memset(source, 0, sizeof(*source));
     return 0;
@@ -383,13 +386,28 @@ int main(void)
     assert(directory_open_count == 2);
     assert(strcmp(crazypod_book_get(1)->path,
                   "/Books/Series.epub") == 0);
-    /* A deferred probe persists title/author/cover in
-     * the catalog (without fsync), so the next cold boot
-     * renders the row with zero probes. */
+    /* A deferred probe only marks the catalog dirty:
+     * no whole-file rewrite per probe while scrolling.
+     * The coalesced flush (without fsync) persists
+     * title/author/cover, so the next cold boot renders
+     * the row with zero probes. */
     probe_call_count = 0;
     fsync_call_count = 0;
+    catalog_write_count = 0;
+    assert(!crazypod_books_catalog_dirty());
     assert(crazypod_book_probe(0));
     assert(probe_call_count == 1 && fsync_call_count == 0);
+    assert(crazypod_books_catalog_dirty());
+    assert(catalog_write_count == 0);
+    assert(crazypod_books_flush_catalog());
+    assert(!crazypod_books_catalog_dirty());
+    assert(catalog_write_count == 1 &&
+           fsync_call_count == 0);
+    /* A second flush with nothing pending writes nothing. */
+    assert(crazypod_books_flush_catalog());
+    assert(catalog_write_count == 1);
+    printf("catalog debounce: probe writes=0 flush"
+           " writes=1\n");
     crazypod_books_init();
     assert(!crazypod_books_scan_needed());
     book = crazypod_book_get(0);
@@ -401,9 +419,15 @@ int main(void)
     assert(crazypod_book_probe(0));
     assert(probe_call_count == 1);
     printf("catalog details: cold-boot probes=0\n");
+    catalog_write_count = 0;
     assert(crazypod_book_prepare(0));
     assert(crazypod_book_get(0)->content_size == 900);
     assert(crazypod_book_is_prepared(0));
+    /* Prepare also debounces instead of rewriting. */
+    assert(crazypod_books_catalog_dirty());
+    assert(catalog_write_count == 0);
+    assert(crazypod_books_flush_catalog());
+    assert(catalog_write_count == 1);
 
     /* Previous-page lookup paginates from the chapter
      * start and returns the exact page starts before an
@@ -500,6 +524,7 @@ int main(void)
     crazypod_books_invalidate_scan();
     assert(crazypod_books_scan_needed());
     assert(!catalog.exists);
+    assert(!crazypod_books_catalog_dirty());
     crazypod_books_init();
     assert(crazypod_books_scan_needed());
     assert(crazypod_books_count() == 0);

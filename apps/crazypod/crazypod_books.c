@@ -11,6 +11,7 @@
 #include "file.h"
 #include "rbunicode.h"
 
+#include "crazypod_book_progress.h"
 #include "crazypod_books.h"
 #include "crazypod_epub.h"
 
@@ -90,6 +91,9 @@ static bool books_scan_loaded;
 static bool books_scan_dirty;
 static int active_epub_index = -1;
 static bool progress_dirty;
+static bool catalog_dirty;
+
+static bool books_catalog_save(void);
 static bool progress_unsynced;
 static bool books_state_directory_ready;
 /* One open page file, reused across page turns instead of
@@ -97,6 +101,33 @@ static bool books_state_directory_ready;
 static int page_fd = -1;
 static int page_fd_index = -1;
 static char page_fd_path[MAX_PATH];
+/* Extracted chapter text sizes learned while reading the
+ * active EPUB, for the weighted progress percent. 0 =
+ * chapter not read yet; those are approximated from the
+ * known chapters (see crazypod_book_progress.h). Only
+ * the active book's table is kept, and it is in-memory
+ * only: stored progress offsets do not change. The cap
+ * matches the EPUB chapter table limit. */
+#define BOOK_CHAPTER_WEIGHT_MAX 384
+static uint32_t chapter_weights[BOOK_CHAPTER_WEIGHT_MAX];
+static int chapter_weights_index = -1;
+
+static void reset_chapter_weights(int index)
+{
+    memset(chapter_weights, 0, sizeof(chapter_weights));
+    chapter_weights_index = index;
+}
+
+static void learn_chapter_weight(int index, int chapter,
+                                 uint32_t size)
+{
+    if(chapter < 0 || chapter >= BOOK_CHAPTER_WEIGHT_MAX ||
+       size == 0)
+        return;
+    if(chapter_weights_index != index)
+        reset_chapter_weights(index);
+    chapter_weights[chapter] = size;
+}
 /* content_size snapshot across a rescan, keyed by path. */
 static uint32_t scan_snapshot_hash[BOOKS_MAX];
 static uint32_t scan_snapshot_size[BOOKS_MAX];
@@ -550,12 +581,20 @@ bool crazypod_books_progress_dirty(void)
 
 bool crazypod_books_flush_progress(void)
 {
+    bool progress_ok;
+    bool catalog_ok;
+
     /* Durable flush (lock, screen-off, shutdown, leaving
      * the reader, USB): also re-save a checkpoint that was
      * written without fsync, so the latest position is on
-     * stable storage, not just in the disk cache. */
-    return (!progress_dirty && !progress_unsynced) ||
+     * stable storage, not just in the disk cache. The
+     * debounced catalog rides along so probed details
+     * survive the same exits; progress goes first because
+     * it is the record that must not be lost. */
+    progress_ok = (!progress_dirty && !progress_unsynced) ||
         state_save_ex(true);
+    catalog_ok = !catalog_dirty || books_catalog_save();
+    return progress_ok && catalog_ok;
 }
 
 bool crazypod_books_checkpoint_progress(void)
@@ -762,8 +801,9 @@ static bool books_catalog_save(void)
         success = write_exact(fd, &entry, sizeof(entry));
     }
     /* No fsync: rebuildable cache guarded by checksum.
-     * Syncing it after every deferred probe would put
-     * the HDD stall back into library scrolling; a torn
+     * Callers debounce through catalog_dirty, so this
+     * whole-file rewrite runs when idle or on leaving
+     * the books pages, not after every probe; a torn
      * catalog only costs a rescan, progress is separate. */
     close(fd);
     if(!success || rename(BOOKS_CATALOG_TEMP,
@@ -771,7 +811,20 @@ static bool books_catalog_save(void)
         remove(BOOKS_CATALOG_TEMP);
         return false;
     }
+    catalog_dirty = false;
     return true;
+}
+
+bool crazypod_books_catalog_dirty(void)
+{
+    return catalog_dirty;
+}
+
+bool crazypod_books_flush_catalog(void)
+{
+    /* A failed write stays dirty so the idle service
+     * retries it instead of losing the probed details. */
+    return !catalog_dirty || books_catalog_save();
 }
 
 static bool books_catalog_load(void)
@@ -922,6 +975,7 @@ void crazypod_books_init(void)
     close_page_fd();
     progress_dirty = false;
     progress_unsynced = false;
+    catalog_dirty = false;
     scan_snapshot_count = 0;
     mkdir(BOOKS_DIRECTORY);
     reset_book_catalog();
@@ -982,6 +1036,9 @@ void crazypod_books_scan(void)
     int i;
 
     close_page_fd();
+    /* Book indexes are rebuilt below; learned chapter
+     * weights keyed by index would point at other books. */
+    reset_chapter_weights(-1);
     scan_snapshot_count = 0;
     for(i = 0; i < book_count && i < BOOKS_MAX; ++i) {
         if(books[i].format != CRAZYPOD_BOOK_EPUB ||
@@ -1025,9 +1082,12 @@ void crazypod_books_invalidate_scan(void)
 {
     /* USB is about to change the disk under us: persist any
      * debounced reading progress and drop cached handles
-     * and in-memory EPUB state before it does. */
+     * and in-memory EPUB state before it does. The
+     * catalog is deleted below, so do not flush it. */
+    catalog_dirty = false;
     (void)crazypod_books_flush_progress();
     close_page_fd();
+    reset_chapter_weights(-1);
     crazypod_epub_forget_cached_state();
     books_state_directory_ready = false;
     books_scan_dirty = true;
@@ -1201,7 +1261,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                    &book->content_size))
                 return false;
             active_epub_index = index;
-            (void)books_catalog_save();
+            catalog_dirty = true;
         }
         if(offset >= book->content_size)
             offset = 0;
@@ -1224,6 +1284,10 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                    &chapter_size))
                 return false;
         }
+        /* The ensured chapter's real text size weights
+         * the progress percent; chapters not read yet
+         * are approximated from the known ones. */
+        learn_chapter_weight(index, chapter, chapter_size);
         crazypod_epub_background_anchor(offset);
         source_path = epub_path;
         /* Read at the local offset; next_offset is
@@ -1385,6 +1449,39 @@ bool crazypod_book_set_progress(int index, uint32_t offset)
     return true;
 }
 
+int crazypod_book_progress_percent(int index,
+                                   uint32_t offset)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(index);
+    uint32_t total;
+
+    if(book == NULL || offset == CRAZYPOD_BOOKMARK_NONE)
+        return 0;
+    if(book->format == CRAZYPOD_BOOK_EPUB) {
+        /* content_size is chapters * stride; weighting
+         * by extracted chapter sizes is what makes the
+         * percent move inside a chapter instead of only
+         * jumping at chapter boundaries. Weights belong
+         * to the active book only; other books use the
+         * source-size approximation until opened. */
+        if(book->content_size == 0)
+            return 0;
+        return (int)(crazypod_book_progress_permille(
+            offset, book->content_size, book->size,
+            index == chapter_weights_index
+                ? chapter_weights : NULL,
+            BOOK_CHAPTER_WEIGHT_MAX) / 10u);
+    }
+    total = book->content_size > 0
+        ? book->content_size : book->size;
+    if(total == 0)
+        return 0;
+    if(offset >= total)
+        return 100;
+    return (int)((uint64_t)offset * 100u / total);
+}
+
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
 {
     struct book_progress_disk *entry = progress_entry(index);
@@ -1421,6 +1518,8 @@ static bool prepare_epub_book(int index)
     if(active_epub_index == index && book->content_size > 0 &&
        book->details_loaded)
         return true;
+    if(chapter_weights_index != index)
+        reset_chapter_weights(index);
     previous_content_size = book->content_size;
     if(!crazypod_epub_prepare(
            book->path, book->size, book->mtime,
@@ -1437,7 +1536,7 @@ static bool prepare_epub_book(int index)
     book->details_loaded = true;
     if(book->content_size != previous_content_size ||
        previous_content_size == 0)
-        (void)books_catalog_save();
+        catalog_dirty = true;
     return true;
 }
 
@@ -1475,8 +1574,10 @@ bool crazypod_book_probe(int index)
         snprintf(book->title, sizeof(book->title), "%s", title);
     book->details_loaded = true;
     /* Persist so the next cold boot renders this row
-     * without probing again. */
-    (void)books_catalog_save();
+     * without probing again, but debounced: rewriting
+     * the whole catalog after every probe put a full
+     * file write back into library scrolling. */
+    catalog_dirty = true;
     return true;
 }
 
