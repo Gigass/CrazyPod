@@ -666,7 +666,16 @@ void crazypod_lock_screen_refresh_appearance(void)
     if(lock_state.root == NULL)
         return;
     appearance = crazypod_appearance_get();
-    if(appearance->lock_wallpaper[0] != '\0') {
+    /* Fetching the wallpaper loads it (custom store read
+     * or the 300 KB default BMP). The lock screen is
+     * created hidden at boot and refreshed on appearance
+     * changes while unlocked, so only fetch when locked;
+     * crazypod_lock_screen_show() refreshes again before
+     * unhiding, which is when the pixels are needed. */
+    if(!lock_state.locked) {
+        color = crazypod_appearance_lock_color();
+    }
+    else if(appearance->lock_wallpaper[0] != '\0') {
         wallpaper = crazypod_custom_lock_wallpaper();
         color = crazypod_appearance_lock_color();
     }
@@ -687,7 +696,7 @@ void crazypod_lock_screen_refresh_appearance(void)
         lv_obj_add_flag(lock_state.wallpaper, LV_OBJ_FLAG_HIDDEN);
     }
     refresh_media_corners();
-    if(lock_state.media_active)
+    if(lock_state.media_active && lock_state.locked)
         refresh_media_material();
     lv_obj_invalidate(lock_state.root);
 }

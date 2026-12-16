@@ -13,6 +13,8 @@ static struct {
 } loaded[MAXFONTS];
 static int font_limit = MAXFONTS;
 static int open_files;
+static int coverage_opens;
+static int lazy_loads;
 static off_t cursor;
 static const char *fail_path;
 static enum crazypod_language language = CRAZYPOD_LANGUAGE_CHINESE_SIMPLIFIED;
@@ -31,6 +33,7 @@ int test_font_open(const char *path, int flags)
         return -1;
     assert(open_files == 0);
     ++open_files;
+    ++coverage_opens;
     cursor = 0;
     return 0;
 }
@@ -75,6 +78,11 @@ int font_load_ex(const char *path, size_t buffer_size, int glyphs)
     loaded[available].font.ascent = 12;
     return available;
 }
+int font_load_ex_lazy(const char *path, size_t buffer_size, int glyphs)
+{
+    ++lazy_loads;
+    return font_load_ex(path, buffer_size, glyphs);
+}
 void font_unload(int id)
 { assert(id >= 0 && id < MAXFONTS && loaded[id].refs > 0); --loaded[id].refs; }
 void font_lock(int id, bool lock)
@@ -104,6 +112,23 @@ static void shell_fonts(void)
     assert(crazypod_runtime_font_at_size(10));
     assert(crazypod_runtime_font_at_size_weight(8, 700));
     assert(loaded_count() == 11);
+    /* Eleven files, three faces: sc-system-400, sc-system-700 and the
+     * jp-system-400 fallback. Coverage is scanned once per face and
+     * shared across sizes; every load goes through the lazy path so
+     * no glyph set is preloaded before the first frame. */
+    {
+        unsigned entries = 0;
+        unsigned i;
+
+        for(i = 0; i < CRAZYPOD_COVERAGE_CACHE_MAX; ++i)
+            entries += coverage_cache[i].valid;
+        assert(entries == 3);
+    }
+    assert(lazy_loads == 11);
+    /* One coverage open per file (full scan for the three
+     * faces, 36-byte header probe for the eight siblings);
+     * repeat resolves of a loaded size open nothing. */
+    assert(coverage_opens == 11);
 }
 
 static void now_playing_fonts(void)
