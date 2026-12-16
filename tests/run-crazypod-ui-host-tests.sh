@@ -27,6 +27,20 @@ cc -std=c99 -Wall -Wextra -Werror \
 
 "$test_root/crazypod_ui_pure_host_test"
 
+# Calendar event counts are single-pass; they must agree
+# with the per-position index queries they replaced.
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/tests/crazypod-books-stubs" \
+    -I"$repo_root/apps/crazypod" \
+    -I"$repo_root/apps/crazypod/ui" \
+    "$repo_root/apps/crazypod/ui/features/organizer/crazypod_calendar_model.c" \
+    "$repo_root/apps/crazypod/ui/features/organizer/crazypod_calendar_controller.c" \
+    "$repo_root/apps/crazypod/ui/presentation/crazypod_ui_text.c" \
+    "$repo_root/tests/crazypod_calendar_controller_host_test.c" \
+    -o "$test_root/crazypod_calendar_controller_host_test"
+
+"$test_root/crazypod_calendar_controller_host_test"
+
 cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/tests/crazypod-books-stubs" \
     -I"$repo_root/apps/crazypod" \

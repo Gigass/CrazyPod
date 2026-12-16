@@ -30,6 +30,7 @@
 
 static long clock_last_render_tick;
 static long clock_last_render_key = -1;
+static long sleep_timer_last_render_key = -1;
 
 static int today_date(void)
 {
@@ -56,11 +57,21 @@ static int event_index(
 
 static int event_count(const struct route_state *state)
 {
-    int count = 0;
-
-    while(event_index(state, count) >= 0)
-        ++count;
-    return count;
+    /* Single pass over the event store. The old loop
+     * re-scanned every event for each match, and this
+     * count is asked per menu row (title, detail and
+     * icon) on every render, so a full 128-event store
+     * cost O(matches x events) per row while scrolling. */
+    if(state->route == CALENDAR_ROUTE_UPCOMING)
+        return crazypod_calendar_controller_upcoming_event_count(
+            today_date());
+    if(state->route == CALENDAR_ROUTE_TODAY)
+        return crazypod_calendar_controller_event_count_on_date(
+            today_date());
+    if(state->route == CALENDAR_ROUTE_DAY_EVENTS)
+        return crazypod_calendar_controller_event_count_on_date(
+            crazypod_calendar_controller_focus_date());
+    return 0;
 }
 
 static const char *editor_title(int index)
@@ -559,6 +570,18 @@ bool crazypod_organizer_feature_service(
     if(TIME_BEFORE(now, clock_last_render_tick + interval))
         return false;
     clock_last_render_tick = now;
+    if(route == CLOCK_ROUTE_SLEEP_TIMER) {
+        /* The page only changes when the timer starts,
+         * stops, or its remaining second changes; without
+         * this key an idle sleep-timer page rebuilt the
+         * whole menu and preview once a second forever. */
+        long key = get_sleep_timer_active()
+            ? (long)get_sleep_timer() + 1 : 0;
+
+        if(key == sleep_timer_last_render_key)
+            return false;
+        sleep_timer_last_render_key = key;
+    }
     if(route == CLOCK_ROUTE_VIEW && ticks_per_second > 0) {
         struct tm *time = get_time();
         long key = ((long)time->tm_hour * 3600 +

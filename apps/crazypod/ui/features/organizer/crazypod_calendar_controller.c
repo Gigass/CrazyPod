@@ -96,6 +96,34 @@ int crazypod_calendar_controller_upcoming_event_index(
     return -1;
 }
 
+int crazypod_calendar_controller_event_count_on_date(int date)
+{
+    int count = 0;
+    int i;
+
+    for(i = 0; i < crazypod_calendar_event_count(); ++i) {
+        const struct crazypod_calendar_event *event =
+            crazypod_calendar_event_get(i);
+        if(event != NULL && event->date == date)
+            ++count;
+    }
+    return count;
+}
+
+int crazypod_calendar_controller_upcoming_event_count(int today)
+{
+    int count = 0;
+    int i;
+
+    for(i = 0; i < crazypod_calendar_event_count(); ++i) {
+        const struct crazypod_calendar_event *event =
+            crazypod_calendar_event_get(i);
+        if(event != NULL && event->date >= today)
+            ++count;
+    }
+    return count;
+}
+
 void crazypod_calendar_controller_begin_editor(
     uint32_t id, int fallback_date)
 {

@@ -85,11 +85,12 @@ void crazypod_notes_preview_render(
     if(state->route == NOTES_ROUTE_SEARCH) {
         title = crazypod_notes_controller_query()[0] != '\0'
             ? crazypod_notes_controller_query() : CP_TR("Search Notes");
+        int matching = crazypod_notes_search_count(
+            crazypod_notes_controller_query());
+
         snprintf(search_detail, sizeof(search_detail),
                  CP_FMT("%d matching note%s"),
-                 crazypod_notes_search_count(crazypod_notes_controller_query()),
-                 crazypod_notes_search_count(crazypod_notes_controller_query()) == 1
-                    ? "" : "s");
+                 matching, matching == 1 ? "" : "s");
         detail = search_detail;
     }
     else if(note != NULL)

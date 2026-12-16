@@ -63,11 +63,18 @@ static int calendar_route_event_index(
 static int calendar_route_event_count(
     const struct route_state *state)
 {
-    int count = 0;
-
-    while(calendar_route_event_index(state, count) >= 0)
-        ++count;
-    return count;
+    /* Single-pass counts; probing index by index
+     * re-scanned the whole event store per match. */
+    if(state->route == CALENDAR_ROUTE_UPCOMING)
+        return crazypod_calendar_controller_upcoming_event_count(
+            calendar_today_date());
+    if(state->route == CALENDAR_ROUTE_TODAY)
+        return crazypod_calendar_controller_event_count_on_date(
+            calendar_today_date());
+    if(state->route == CALENDAR_ROUTE_DAY_EVENTS)
+        return crazypod_calendar_controller_event_count_on_date(
+            crazypod_calendar_controller_focus_date());
+    return 0;
 }
 
 static const char *miniapp_symbol(
