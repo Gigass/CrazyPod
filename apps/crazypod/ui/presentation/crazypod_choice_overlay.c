@@ -14,7 +14,6 @@
 
 #define CHOICE_ROWS 5
 #define CHOICE_ROWS_DARK 4
-#define COLOR_PANEL 0x1B1B22
 #define COLOR_LIGHT_INK 0x141418
 #define COLOR_LIGHT_MUTED 0x5F5F68
 #define COLOR_WHITE 0xFFFFFF
@@ -311,16 +310,13 @@ static void refresh(void)
             current ? LV_SYMBOL_OK :
             crazypod_choice_overlay_light ? "" :
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
-        lv_obj_set_style_bg_color(
-            view.rows[row],
-            lv_color_hex(crazypod_choice_overlay_light
-                             ? (selected ? 0xE4E4E8 : COLOR_PANEL)
-                             : (selected ? COLOR_WHITE : COLOR_PANEL)), 0);
+        /* Selection is the small accent bar only:
+         * no fill block in either theme. */
         lv_obj_set_style_bg_opa(
-            view.rows[row],
-            crazypod_choice_overlay_light
-                ? (selected ? LV_OPA_COVER : LV_OPA_TRANSP)
-                : (selected ? 32 : LV_OPA_TRANSP), 0);
+            view.rows[row], LV_OPA_TRANSP, 0);
+        lv_obj_set_style_shadow_width(view.rows[row], 0, 0);
+        lv_obj_set_style_shadow_opa(
+            view.rows[row], LV_OPA_TRANSP, 0);
         /* Destructive rows carry a red swatch; their hold
          * progress must fill red, not success green. */
         lv_obj_set_style_bg_color(
@@ -329,17 +325,19 @@ static void refresh(void)
                              ? COLOR_FAILURE : COLOR_SUCCESS), 0);
         lv_obj_set_style_border_width(view.rows[row], 0, 0);
         lv_obj_set_style_border_opa(view.rows[row], 0, 0);
-        if(crazypod_choice_overlay_light) {
-            if(view.bars[row] == NULL) {
-                view.bars[row] = crazypod_ui_widget_box(
-                    view.rows[row], 1, 6, 3,
-                    row_height() - 12, 2, 0x2A2A31, 200);
-            }
-            if(selected)
-                lv_obj_remove_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
-            else
-                lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
+        if(view.bars[row] == NULL) {
+            view.bars[row] = crazypod_ui_widget_box(
+                view.rows[row], 1, 6, 3,
+                row_height() - 12, 2,
+                crazypod_choice_overlay_light
+                    ? 0x2A2A31 : 0xFA233B,
+                crazypod_choice_overlay_light
+                    ? 200 : LV_OPA_COVER);
         }
+        if(selected)
+            lv_obj_remove_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_text_opa(
             view.labels[row],
             crazypod_choice_overlay_light

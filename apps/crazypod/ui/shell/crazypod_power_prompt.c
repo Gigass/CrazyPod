@@ -20,9 +20,7 @@
 #include "crazypod_power_prompt.h"
 
 #define COLOR_WHITE 0xFFFFFF
-#define COLOR_PANEL 0x1B1B22
 #define COLOR_INK 0x141418
-#define COLOR_LIGHT_SELECTED 0xE4E4E8
 #define POWER_HOLD_FEEDBACK_DELAY_MS 200
 
 struct power_prompt_state {
@@ -31,6 +29,7 @@ struct power_prompt_state {
     lv_obj_t *panel;
     lv_obj_t *hold_root;
     lv_obj_t *rows[3];
+    lv_obj_t *bars[3];
     lv_obj_t *markers[3];
     struct crazypod_hold_feedback hold_feedback;
     int selected;
@@ -121,24 +120,24 @@ static void refresh_prompt(void)
     for(index = 0; index < 3; ++index) {
         bool selected = index == prompt.selected;
 
-        lv_obj_set_style_bg_color(
-            prompt.rows[index],
-            lv_color_hex(prompt.light
-                ? COLOR_LIGHT_SELECTED
-                : (selected ? COLOR_WHITE : COLOR_PANEL)), 0);
+        /* Selection is the small accent bar only:
+         * no fill block, no border, no shadow. */
         lv_obj_set_style_bg_opa(
-            prompt.rows[index],
-            selected ? (prompt.light ? LV_OPA_COVER : 34)
-                     : LV_OPA_TRANSP, 0);
+            prompt.rows[index], LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
-            prompt.rows[index], selected ? 1 : 0, 0);
-        lv_obj_set_style_border_color(
-            prompt.rows[index],
-            lv_color_hex(prompt.light ? COLOR_INK : COLOR_WHITE),
-            0);
-        lv_obj_set_style_border_opa(
-            prompt.rows[index],
-            selected ? (prompt.light ? 140 : 72) : 0, 0);
+            prompt.rows[index], 0, 0);
+        lv_obj_set_style_shadow_width(
+            prompt.rows[index], 0, 0);
+        lv_obj_set_style_shadow_opa(
+            prompt.rows[index], LV_OPA_TRANSP, 0);
+        if(prompt.bars[index] != NULL) {
+            if(selected)
+                lv_obj_remove_flag(
+                    prompt.bars[index], LV_OBJ_FLAG_HIDDEN);
+            else
+                lv_obj_add_flag(
+                    prompt.bars[index], LV_OBJ_FLAG_HIDDEN);
+        }
         CP_LV_LABEL_SET_TEXT(
             prompt.markers[index],
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
@@ -335,6 +334,11 @@ void crazypod_power_prompt_show(void)
             prompt.panel, x, y,
             row_width, option_height, 9,
             ink, LV_OPA_TRANSP);
+        prompt.bars[index] = make_box(
+            prompt.rows[index], 1, 6, 3,
+            option_height - 12, 2,
+            prompt.light ? COLOR_INK : 0xFA233B,
+            prompt.light ? 200 : LV_OPA_COVER);
         symbol = make_label(
             prompt.rows[index], symbols[index],
             &lv_font_montserrat_12, ink, 220);

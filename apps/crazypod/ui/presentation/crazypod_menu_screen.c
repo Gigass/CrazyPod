@@ -46,30 +46,14 @@ static lv_obj_t *make_label(
         parent, text, font, color, opacity);
 }
 
-/* Same rule as the incremental refresh: dark selected
- * rows on a light user highlight need dark ink. */
+/* No selected fill, so selected text keeps the theme
+ * ink in both themes. */
 static uint32_t row_text_ink(
     const struct crazypod_menu_screen_context *context,
     bool selected)
 {
-    uint32_t colors[2] = {
-        context->primary_color, context->secondary_color
-    };
-    unsigned luminance = 0;
-    int i;
-
-    if(context->light_theme || !selected)
-        return context->text_color;
-    for(i = 0; i < (context->gradient_highlight ? 2 : 1); ++i) {
-        unsigned red = (colors[i] >> 16) & 0xff;
-        unsigned green = (colors[i] >> 8) & 0xff;
-        unsigned blue = colors[i] & 0xff;
-
-        luminance += (54 * red + 183 * green + 19 * blue) >> 8;
-    }
-    if(context->gradient_highlight)
-        luminance /= 2;
-    return luminance >= 118 ? 0x141418 : context->text_color;
+    (void)selected;
+    return context->text_color;
 }
 
 static void render_empty(
@@ -244,20 +228,20 @@ void crazypod_menu_screen_render(
 
         if(index >= count)
             break;
+        /* Selection is the small accent bar only, in
+         * every app and both themes: no fill block, no
+         * border, no shadow. */
         row_box = make_box(context->parent,
                            row_x, y,
                            row_width,
                            row_height, wide ? 12 : 8,
-                           selected ? context->primary_color : context->panel_color,
-                           selected ? (context->light_theme ? LV_OPA_COVER : 220)
-                                    : LV_OPA_TRANSP);
+                           context->panel_color,
+                           LV_OPA_TRANSP);
         {
             /* Every row carries its accent bar, bound for
              * the incremental refresh to toggle. Creating
-             * it only on the selected row left the red
-             * bar behind when the selection moved. Light
-             * selected rows also get the shallow fill
-             * (primary_color) instead of bar-only. */
+             * it only on the selected row left the bar
+             * behind when the selection moved. */
             lv_obj_t *row_bar = make_box(
                 row_box, context->light_theme ? 1 : 0,
                 context->light_theme ? 6 : 8, 3,
@@ -266,21 +250,11 @@ void crazypod_menu_screen_render(
                 context->light_theme ? 200 : LV_OPA_COVER);
 
             lv_obj_set_style_border_width(row_box, 0, 0);
+            lv_obj_set_style_shadow_width(row_box, 0, 0);
+            lv_obj_set_style_shadow_opa(row_box, LV_OPA_TRANSP, 0);
             if(!selected)
                 lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
             crazypod_menu_list_bind_bar(row, row_bar);
-        }
-        /* The unified block above already binds an
-         * accent bar on every row in both themes
-         * (hidden unless selected), so the selection
-         * can move through the incremental refresh
-         * without leaving a bar behind; only the
-         * dark gradient highlight remains here. */
-        if(selected && !context->light_theme &&
-           context->gradient_highlight) {
-            lv_obj_set_style_bg_grad_color(
-                row_box, lv_color_hex(context->secondary_color), 0);
-            lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
         }
 
         {

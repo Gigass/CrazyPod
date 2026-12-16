@@ -299,14 +299,11 @@ void crazypod_calendar_screen_render_day(
             break;
         selected = position == events->selected;
         if(selected) {
-            /* 0xF3F3F0 on white was barely visible; use a
-             * clearer fill plus the light-theme left bar. */
+            /* Selection is the small accent bar only:
+             * no fill block. */
             crazypod_ui_widget_box(
-                overlay, 10, y - 2, 250, 25, 7,
-                0xE9E9E4, LV_OPA_COVER);
-            crazypod_ui_widget_box(
-                overlay, 10, y - 2, 3, 25, 1,
-                0x141418, LV_OPA_COVER);
+                overlay, 11, y + 4, 3, 13, 2,
+                0x2A2A31, 200);
         }
         if(position == events->count) {
             label = crazypod_ui_widget_label(

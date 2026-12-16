@@ -159,28 +159,32 @@ void crazypod_search_screen_render(
         if(index >= count)
             break;
 
+        /* Selection is the small accent bar only:
+         * no fill block, no border, no shadow. */
         row_box = make_box(context->parent,
                            CRAZYPOD_MENU_ROW_X, y,
                            CRAZYPOD_MENU_ROW_WIDTH,
                            CRAZYPOD_MENU_ROW_HEIGHT, 8,
-                           selected ? context->primary_color : context->panel_color,
-                           selected ? 220 : LV_OPA_TRANSP);
-        if(selected) {
-            if(context->gradient_highlight) {
-                lv_obj_set_style_bg_grad_color(
-                    row_box, lv_color_hex(context->secondary_color), 0);
-                lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
-            }
-            lv_obj_set_style_border_width(row_box, 1, 0);
-            lv_obj_set_style_border_color(row_box,
-                                           lv_color_hex(COLOR_WHITE), 0);
-            lv_obj_set_style_border_opa(row_box, 90, 0);
+                           context->panel_color,
+                           LV_OPA_TRANSP);
+        lv_obj_set_style_border_width(row_box, 0, 0);
+        lv_obj_set_style_shadow_width(row_box, 0, 0);
+        lv_obj_set_style_shadow_opa(row_box, LV_OPA_TRANSP, 0);
+        {
+            lv_obj_t *row_bar = make_box(
+                row_box, 0, 8, 3,
+                CRAZYPOD_MENU_ROW_HEIGHT - 16, 2,
+                0xFA233B, LV_OPA_COVER);
+
+            if(!selected)
+                lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
+            crazypod_menu_list_bind_bar(row, row_bar);
         }
 
         title = context->item_title(state, index);
         label = make_label(row_box, title != NULL ? title : "",
                            context->metadata_font,
-                           selected ? ink : COLOR_WHITE,
+                           COLOR_WHITE,
                            selected ? 255 : 195);
         lv_obj_set_width(label, 104);
         crazypod_ui_widget_align_row_label(
@@ -190,7 +194,7 @@ void crazypod_search_screen_render(
         marker = make_label(row_box,
                             selected ? LV_SYMBOL_PLAY : "",
                             &lv_font_montserrat_8,
-                            selected ? ink : COLOR_WHITE,
+                            COLOR_WHITE,
                             selected ? 230 : 75);
         crazypod_ui_widget_align_row_label(
             marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);

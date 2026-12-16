@@ -182,32 +182,17 @@ static void row_state_store(
         state->marker, sizeof(state->marker), marker_text);
 }
 
-/* Selected dark rows sit on the user's highlight colors,
- * which can be white/cyan/amber: white text there is
- * unreadable, so pick dark ink on a light highlight.
- * Runs once per changed row, never per frame. */
+/* No selected fill, so selected text keeps the theme
+ * ink in both themes. */
 static uint32_t row_text_ink(
     bool selected, bool light, bool gradient,
     uint32_t primary_color, uint32_t secondary_color)
 {
-    uint32_t colors[2] = { primary_color, secondary_color };
-    unsigned luminance = 0;
-    int i;
-
-    if(light)
-        return 0x141418;
-    if(!selected)
-        return 0xFFFFFF;
-    for(i = 0; i < (gradient ? 2 : 1); ++i) {
-        unsigned red = (colors[i] >> 16) & 0xff;
-        unsigned green = (colors[i] >> 8) & 0xff;
-        unsigned blue = colors[i] & 0xff;
-
-        luminance += (54 * red + 183 * green + 19 * blue) >> 8;
-    }
-    if(gradient)
-        luminance /= 2;
-    return luminance >= 118 ? 0x141418 : 0xFFFFFF;
+    (void)selected;
+    (void)gradient;
+    (void)primary_color;
+    (void)secondary_color;
+    return light ? 0x141418 : 0xFFFFFF;
 }
 
 void crazypod_menu_list_refresh_row(
@@ -324,60 +309,28 @@ void crazypod_menu_list_refresh_row(
                          detail[0] != '\0' ? 4 : 8);
     }
     /* One selected style for full and incremental
-     * renders: light rows get the shallow selected
-     * fill, dark rows the highlight fill, both keep
-     * the accent bar bound to the row and toggled by
-     * selection, and neither draws a border. The old
-     * split (full: red bar only on the selected row,
-     * no border; incremental: border, bar untouched)
-     * left red bars behind and changed the look.
-     * Each group is re-applied only when its inputs
-     * moved, so a window shift does not re-set styles
-     * that are already correct. */
-    if(view.bars[row] != NULL &&
-       (full || previous.selected != selected)) {
+     * renders, in every app and both themes: the
+     * small accent bar only. No fill block, no
+     * border, no shadow. Apply the bar and the
+     * transparent background on every changed row,
+     * not gated on the cached previous state: the
+     * cache can disagree with the objects the full
+     * render just built, and a gated toggle then
+     * leaves the bar out of sync with the selection.
+     * Unchanged rows already returned above, so this
+     * still repaints only rows that actually moved. */
+    if(view.bars[row] != NULL) {
         if(selected)
             lv_obj_remove_flag(
                 view.bars[row], LV_OBJ_FLAG_HIDDEN);
         else
             lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
     }
-    if(light) {
-        if(full || previous.light != light ||
-           previous.selected != selected ||
-           previous.primary_color != primary_color) {
-            lv_obj_set_style_bg_color(
-                box, lv_color_hex(primary_color), 0);
-            lv_obj_set_style_bg_opa(
-                box, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-            lv_obj_set_style_bg_grad_dir(
-                box, LV_GRAD_DIR_NONE, 0);
-            lv_obj_set_style_border_width(box, 0, 0);
-        }
-    }
-    else if(full || previous.light != light ||
-            previous.selected != selected ||
-            previous.panel_color != panel_color ||
-            previous.primary_color != primary_color ||
-            previous.secondary_color != secondary_color ||
-            previous.gradient != gradient) {
-        lv_obj_set_style_bg_color(
-            box,
-            lv_color_hex(selected ? primary_color : panel_color), 0);
-        lv_obj_set_style_bg_opa(
-            box, selected ? 220 : LV_OPA_TRANSP, 0);
-        /* Match the full render: no border in either
-         * state. A 1px border here made the selected row
-         * gain an outline the full render never draws. */
-        lv_obj_set_style_border_width(box, 0, 0);
-        if(selected && gradient) {
-            lv_obj_set_style_bg_grad_color(
-                box, lv_color_hex(secondary_color), 0);
-            lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_HOR, 0);
-        }
-        else
-            lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
-    }
+    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
+    lv_obj_set_style_border_width(box, 0, 0);
+    lv_obj_set_style_shadow_width(box, 0, 0);
+    lv_obj_set_style_shadow_opa(box, LV_OPA_TRANSP, 0);
 
     if(view.circles[row] != NULL) {
         const lv_image_dsc_t *asset =
