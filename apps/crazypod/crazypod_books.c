@@ -1932,7 +1932,7 @@ int crazypod_book_progress_percent(int index,
          * a chapter instead of only jumping at chapter
          * boundaries. The retained per-book table makes
          * this the same value in the reader, library,
-         * Continue, bookmark and preview; a book not
+         * Continue and bookmark; a book not
          * read recently uses the source-size estimate
          * until reopened. */
         struct book_weight_slot *slot;

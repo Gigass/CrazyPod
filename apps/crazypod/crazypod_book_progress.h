@@ -11,7 +11,7 @@
  * (Chapter-local progress is a different number; see
  * crazypod_book_chapter_permille below. Every percent
  * the UI shows -- reader toolbar, library, Continue,
- * bookmark, preview -- is this whole-book value from
+ * bookmark -- is this whole-book value from
  * crazypod_book_progress_percent, so they cannot
  * disagree with each other at a given moment.)
  *
