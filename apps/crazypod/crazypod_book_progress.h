@@ -82,7 +82,16 @@ static inline unsigned crazypod_book_progress_permille(
         estimate = CRAZYPOD_BOOK_PROGRESS_DEFAULT_CHAPTER;
     if(estimate == 0)
         estimate = 1;
-    for(i = 0; i < chapters; ++i) {
+    if(known_count == 0) {
+        /* Every chapter weighs the estimate (the
+         * library rows of books that are not open take
+         * this path on every render): closed form
+         * instead of a per-chapter loop, same result. */
+        total = (uint64_t)chapters * estimate;
+        before = (uint64_t)chapter * estimate;
+        current = estimate;
+    }
+    for(i = 0; known_count > 0 && i < chapters; ++i) {
         uint32_t weight = estimate;
 
         if(weights != NULL && weight_count >= 0 &&

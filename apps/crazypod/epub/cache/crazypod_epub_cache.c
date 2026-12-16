@@ -22,8 +22,20 @@
  * re-probe once and chapters without a .img9 sidecar
  * re-extract once. */
 #define EPUB_CACHE_VERSION 9u
+/* Book metadata record version 10 stores only the
+ * chapters the book has: header, chapter_count
+ * records, checksum. Version 9 always stored all 384
+ * chapter slots, so every prepare read, checksummed
+ * and (on a cache miss) wrote 39,140 bytes even for a
+ * 20-chapter book that needs 2,740. Load still accepts
+ * version 9 (verifying its full checksum once); the
+ * next save rewrites it as version 10. The info record
+ * stays at version 9 so probing caches are not
+ * invalidated by this change. This is a rebuildable
+ * cache only; reading progress is untouched. */
+#define EPUB_BOOK_CACHE_VERSION 10u
 
-struct epub_cache_disk {
+struct epub_cache_header_disk {
     uint32_t magic;
     uint32_t version;
     uint32_t source_size;
@@ -34,9 +46,6 @@ struct epub_cache_disk {
     char title[96];
     char author[96];
     char cover_path[MAX_PATH];
-    struct crazypod_epub_cache_chapter
-        chapters[CRAZYPOD_EPUB_CHAPTER_MAX];
-    uint32_t checksum;
 };
 
 struct epub_info_disk {
@@ -51,8 +60,15 @@ struct epub_info_disk {
     uint32_t checksum;
 };
 
-static struct epub_cache_disk cache_disk;
-static struct epub_info_disk info_disk;
+/* One record buffer for both record kinds, streamed
+ * in pieces: the old whole-record statics held the
+ * full 384-chapter table twice over (~39 KiB here
+ * plus the caller's copy). Load/save copy fields out
+ * before returning, so the two never coexist. */
+static union {
+    struct epub_cache_header_disk header;
+    struct epub_info_disk info;
+} record_disk;
 
 static uint32_t hash_bytes(uint32_t hash, const void *data, size_t size)
 {
@@ -64,13 +80,6 @@ static uint32_t hash_bytes(uint32_t hash, const void *data, size_t size)
         hash *= 16777619u;
     }
     return hash;
-}
-
-static uint32_t cache_checksum(const struct epub_cache_disk *cache)
-{
-    return hash_bytes(
-        2166136261u, cache,
-        offsetof(struct epub_cache_disk, checksum));
 }
 
 static uint32_t info_checksum(const struct epub_info_disk *info)
@@ -108,12 +117,19 @@ static bool write_exact(int fd, const void *buffer, size_t size)
     return true;
 }
 
-static bool save_record(
-    const char *path, const void *record, size_t record_size)
+struct record_segment {
+    const void *data;
+    size_t size;
+};
+
+static bool save_record_segments(
+    const char *path, const struct record_segment *segments,
+    int segment_count)
 {
     char temporary[MAX_PATH];
     int fd;
     bool success;
+    int i;
 
     if(snprintf(temporary, sizeof(temporary), "%s.tmp", path) >=
        (int)sizeof(temporary))
@@ -131,13 +147,24 @@ static bool save_record(
      * the mechanical disk stalled book opening for
      * seconds. A torn record fails its checksum and
      * the package is re-parsed. */
-    success = write_exact(fd, record, record_size);
+    success = true;
+    for(i = 0; success && i < segment_count; ++i)
+        success = write_exact(
+            fd, segments[i].data, segments[i].size);
     close(fd);
     if(!success || rename(temporary, path) < 0) {
         remove(temporary);
         return false;
     }
     return true;
+}
+
+static bool save_record(
+    const char *path, const void *record, size_t record_size)
+{
+    struct record_segment segment = { record, record_size };
+
+    return save_record_segments(path, &segment, 1);
 }
 
 uint32_t crazypod_epub_cache_path_hash(const char *path)
@@ -191,61 +218,117 @@ void crazypod_epub_cache_paths(
 bool crazypod_epub_cache_load_book(
     const char *source_path, uint32_t source_size,
     uint32_t source_mtime, const char *text_path,
-    const char *metadata_path, struct crazypod_epub_cache_book *book)
+    const char *metadata_path, struct crazypod_epub_cache_book *book,
+    struct crazypod_epub_cache_chapter *chapters)
 {
-    int fd = open(metadata_path, O_RDONLY);
+    struct epub_cache_header_disk *header = &record_disk.header;
+    uint32_t checksum;
+    uint32_t hash;
+    size_t chapter_bytes;
+    int fd;
     bool valid;
 
     (void)text_path;
-
+    fd = open(metadata_path, O_RDONLY);
     if(fd < 0)
         return false;
-    valid = read_exact(fd, &cache_disk, sizeof(cache_disk)) &&
-        cache_disk.magic == EPUB_CACHE_MAGIC &&
-        cache_disk.version == EPUB_CACHE_VERSION &&
-        cache_disk.source_size == source_size &&
-        cache_disk.source_mtime == source_mtime &&
-        strcmp(cache_disk.source_path, source_path) == 0 &&
-        cache_disk.chapter_count <= CRAZYPOD_EPUB_CHAPTER_MAX &&
-        cache_disk.checksum == cache_checksum(&cache_disk);
-    close(fd);
-    if(!valid)
+    valid = read_exact(fd, header, sizeof(*header)) &&
+        header->magic == EPUB_CACHE_MAGIC &&
+        (header->version == EPUB_CACHE_VERSION ||
+         header->version == EPUB_BOOK_CACHE_VERSION) &&
+        header->source_size == source_size &&
+        header->source_mtime == source_mtime &&
+        memchr(header->source_path, '\0',
+               sizeof(header->source_path)) != NULL &&
+        strcmp(header->source_path, source_path) == 0 &&
+        header->chapter_count <= CRAZYPOD_EPUB_CHAPTER_MAX;
+    if(!valid) {
+        close(fd);
         return false;
-
+    }
+    /* Publish the header fields before the version 9
+     * tail check below reuses the record buffer as
+     * scratch. The caller only uses book/chapters when
+     * this returns true. */
     memset(book, 0, sizeof(*book));
-    book->text_size = cache_disk.text_size;
-    book->chapter_count = cache_disk.chapter_count;
-    snprintf(book->title, sizeof(book->title), "%s", cache_disk.title);
-    snprintf(book->author, sizeof(book->author), "%s", cache_disk.author);
+    book->text_size = header->text_size;
+    book->chapter_count = header->chapter_count;
+    snprintf(book->title, sizeof(book->title), "%s", header->title);
+    snprintf(book->author, sizeof(book->author), "%s",
+             header->author);
     snprintf(book->cover_path, sizeof(book->cover_path),
-             "%s", cache_disk.cover_path);
-    memcpy(book->chapters, cache_disk.chapters, sizeof(book->chapters));
-    return true;
+             "%s", header->cover_path);
+    hash = hash_bytes(2166136261u, header, sizeof(*header));
+    chapter_bytes = (size_t)book->chapter_count *
+        sizeof(*chapters);
+    valid = read_exact(fd, chapters, chapter_bytes);
+    if(valid)
+        hash = hash_bytes(hash, chapters, chapter_bytes);
+    if(valid && header->version == EPUB_CACHE_VERSION) {
+        /* Version 9 stored every chapter slot; verify
+         * the unused tail in chunks so the old checksum
+         * still guards the whole record, once, before
+         * the next save rewrites it shorter. */
+        size_t remaining = (CRAZYPOD_EPUB_CHAPTER_MAX -
+            book->chapter_count) * sizeof(*chapters);
+
+        while(valid && remaining > 0) {
+            size_t chunk = remaining < sizeof(record_disk)
+                ? remaining : sizeof(record_disk);
+
+            valid = read_exact(fd, &record_disk, chunk);
+            if(valid) {
+                hash = hash_bytes(hash, &record_disk, chunk);
+                remaining -= chunk;
+            }
+        }
+    }
+    valid = valid &&
+        read_exact(fd, &checksum, sizeof(checksum)) &&
+        checksum == hash;
+    close(fd);
+    return valid;
 }
 
 bool crazypod_epub_cache_save_book(
     const char *source_path, uint32_t source_size,
     uint32_t source_mtime, const char *metadata_path,
-    const struct crazypod_epub_cache_book *book)
+    const struct crazypod_epub_cache_book *book,
+    const struct crazypod_epub_cache_chapter *chapters)
 {
+    struct epub_cache_header_disk *header = &record_disk.header;
+    struct record_segment segments[3];
+    uint32_t checksum;
+    size_t chapter_bytes;
+
     if(book->chapter_count > CRAZYPOD_EPUB_CHAPTER_MAX)
         return false;
-    memset(&cache_disk, 0, sizeof(cache_disk));
-    cache_disk.magic = EPUB_CACHE_MAGIC;
-    cache_disk.version = EPUB_CACHE_VERSION;
-    cache_disk.source_size = source_size;
-    cache_disk.source_mtime = source_mtime;
-    snprintf(cache_disk.source_path, sizeof(cache_disk.source_path),
+    memset(header, 0, sizeof(*header));
+    header->magic = EPUB_CACHE_MAGIC;
+    header->version = EPUB_BOOK_CACHE_VERSION;
+    header->source_size = source_size;
+    header->source_mtime = source_mtime;
+    snprintf(header->source_path, sizeof(header->source_path),
              "%s", source_path);
-    cache_disk.text_size = book->text_size;
-    cache_disk.chapter_count = book->chapter_count;
-    snprintf(cache_disk.title, sizeof(cache_disk.title), "%s", book->title);
-    snprintf(cache_disk.author, sizeof(cache_disk.author), "%s", book->author);
-    snprintf(cache_disk.cover_path, sizeof(cache_disk.cover_path),
+    header->text_size = book->text_size;
+    header->chapter_count = book->chapter_count;
+    snprintf(header->title, sizeof(header->title), "%s", book->title);
+    snprintf(header->author, sizeof(header->author), "%s",
+             book->author);
+    snprintf(header->cover_path, sizeof(header->cover_path),
              "%s", book->cover_path);
-    memcpy(cache_disk.chapters, book->chapters, sizeof(cache_disk.chapters));
-    cache_disk.checksum = cache_checksum(&cache_disk);
-    return save_record(metadata_path, &cache_disk, sizeof(cache_disk));
+    chapter_bytes = (size_t)book->chapter_count *
+        sizeof(*chapters);
+    checksum = hash_bytes(
+        hash_bytes(2166136261u, header, sizeof(*header)),
+        chapters, chapter_bytes);
+    segments[0].data = header;
+    segments[0].size = sizeof(*header);
+    segments[1].data = chapters;
+    segments[1].size = chapter_bytes;
+    segments[2].data = &checksum;
+    segments[2].size = sizeof(checksum);
+    return save_record_segments(metadata_path, segments, 3);
 }
 
 bool crazypod_epub_cache_load_info(
@@ -258,13 +341,13 @@ bool crazypod_epub_cache_load_info(
 
     if(fd < 0)
         return false;
-    valid = read_exact(fd, &info_disk, sizeof(info_disk)) &&
-        info_disk.magic == EPUB_INFO_MAGIC &&
-        info_disk.version == EPUB_CACHE_VERSION &&
-        info_disk.source_size == source_size &&
-        info_disk.source_mtime == source_mtime &&
-        strcmp(info_disk.source_path, source_path) == 0 &&
-        info_disk.checksum == info_checksum(&info_disk);
+    valid = read_exact(fd, &record_disk.info, sizeof(record_disk.info)) &&
+        record_disk.info.magic == EPUB_INFO_MAGIC &&
+        record_disk.info.version == EPUB_CACHE_VERSION &&
+        record_disk.info.source_size == source_size &&
+        record_disk.info.source_mtime == source_mtime &&
+        strcmp(record_disk.info.source_path, source_path) == 0 &&
+        record_disk.info.checksum == info_checksum(&record_disk.info);
     /* No file_exists(cover_path) stat on the probe-hit
      * path: it ran per book while scrolling. A missing
      * cover file degrades to the placeholder (or the
@@ -272,10 +355,10 @@ bool crazypod_epub_cache_load_info(
     close(fd);
     if(!valid)
         return false;
-    snprintf(info->title, sizeof(info->title), "%s", info_disk.title);
-    snprintf(info->author, sizeof(info->author), "%s", info_disk.author);
+    snprintf(info->title, sizeof(info->title), "%s", record_disk.info.title);
+    snprintf(info->author, sizeof(info->author), "%s", record_disk.info.author);
     snprintf(info->cover_path, sizeof(info->cover_path),
-             "%s", info_disk.cover_path);
+             "%s", record_disk.info.cover_path);
     return true;
 }
 
@@ -284,19 +367,21 @@ bool crazypod_epub_cache_save_info(
     uint32_t source_mtime, const char *info_path,
     const struct crazypod_epub_cache_info *info)
 {
-    memset(&info_disk, 0, sizeof(info_disk));
-    info_disk.magic = EPUB_INFO_MAGIC;
-    info_disk.version = EPUB_CACHE_VERSION;
-    info_disk.source_size = source_size;
-    info_disk.source_mtime = source_mtime;
-    snprintf(info_disk.source_path, sizeof(info_disk.source_path),
+    memset(&record_disk.info, 0, sizeof(record_disk.info));
+    record_disk.info.magic = EPUB_INFO_MAGIC;
+    record_disk.info.version = EPUB_CACHE_VERSION;
+    record_disk.info.source_size = source_size;
+    record_disk.info.source_mtime = source_mtime;
+    snprintf(record_disk.info.source_path, sizeof(record_disk.info.source_path),
              "%s", source_path);
-    snprintf(info_disk.title, sizeof(info_disk.title), "%s", info->title);
-    snprintf(info_disk.author, sizeof(info_disk.author), "%s", info->author);
-    snprintf(info_disk.cover_path, sizeof(info_disk.cover_path),
+    snprintf(record_disk.info.title,
+             sizeof(record_disk.info.title), "%s", info->title);
+    snprintf(record_disk.info.author,
+             sizeof(record_disk.info.author), "%s", info->author);
+    snprintf(record_disk.info.cover_path, sizeof(record_disk.info.cover_path),
              "%s", info->cover_path);
-    info_disk.checksum = info_checksum(&info_disk);
-    return save_record(info_path, &info_disk, sizeof(info_disk));
+    record_disk.info.checksum = info_checksum(&record_disk.info);
+    return save_record(info_path, &record_disk.info, sizeof(record_disk.info));
 }
 
 void crazypod_epub_cache_remove(const char *source_path)

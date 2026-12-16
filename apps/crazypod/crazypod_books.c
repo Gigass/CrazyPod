@@ -855,6 +855,7 @@ static void add_book(const char *path, const struct dirinfo *info,
     book->content_size =
         format == CRAZYPOD_BOOK_EPUB ? 0 : book->size;
     book->mtime = info->mtime > 0 ? (uint32_t)info->mtime : 0;
+    hash = path_hash(path);
     if(format == CRAZYPOD_BOOK_EPUB) {
         int i;
 
@@ -865,7 +866,7 @@ static void add_book(const char *path, const struct dirinfo *info,
          * still match the book that was prepared before.
          */
         for(i = 0; i < scan_snapshot_count; ++i) {
-            if(scan_snapshot_hash[i] == path_hash(path) &&
+            if(scan_snapshot_hash[i] == hash &&
                scan_snapshot_size[i] == book->size &&
                scan_snapshot_mtime[i] == book->mtime) {
                 book->content_size = scan_snapshot_content[i];
@@ -884,7 +885,6 @@ static void add_book(const char *path, const struct dirinfo *info,
             }
         }
     }
-    hash = path_hash(path);
     saved = saved_progress(hash);
     if(saved != NULL) {
         book->progress = format == CRAZYPOD_BOOK_EPUB ||
@@ -1125,6 +1125,52 @@ static bool load_state_file(
     return valid;
 }
 
+/* Backup/temp candidates only win when strictly newer
+ * than the record already loaded, and next_sequence
+ * sits in the first 20 bytes: peek at the header and
+ * read the full 1,312-byte record (plus its checksum
+ * pass) only for a candidate that can actually win.
+ * The normal boot -- valid main, older backup, no
+ * temp -- used to read and checksum all three. A
+ * candidate whose header is torn or not newer cannot
+ * be the newest valid record, exactly as the full
+ * read concluded before. */
+static bool load_state_candidate(
+    const char *path, const struct books_state_disk *loaded,
+    bool have_state, struct books_state_disk *candidate)
+{
+    uint32_t header[5];
+    int fd;
+    bool valid;
+
+    if(!have_state)
+        return load_state_file(path, candidate);
+    fd = open(path, O_RDONLY);
+    if(fd < 0)
+        return false;
+    if(!read_exact(fd, header, sizeof(header)) ||
+       header[0] != BOOKS_MAGIC ||
+       (header[1] != BOOKS_VERSION &&
+        header[1] != BOOKS_VERSION_LEGACY) ||
+       header[2] != sizeof(*candidate) ||
+       header[3] > BOOKS_MAX ||
+       header[4] <= loaded->next_sequence ||
+       lseek(fd, 0, SEEK_SET) < 0) {
+        close(fd);
+        return false;
+    }
+    valid = read_exact(fd, candidate, sizeof(*candidate)) &&
+        candidate->magic == BOOKS_MAGIC &&
+        (candidate->version == BOOKS_VERSION ||
+         candidate->version == BOOKS_VERSION_LEGACY) &&
+        candidate->size == sizeof(*candidate) &&
+        candidate->count <= BOOKS_MAX &&
+        candidate->checksum == state_checksum(candidate) &&
+        candidate->next_sequence > loaded->next_sequence;
+    close(fd);
+    return valid;
+}
+
 void crazypod_books_init(void)
 {
     static struct books_state_disk loaded;
@@ -1154,16 +1200,14 @@ void crazypod_books_init(void)
      * the backup instead of losing every record. */
     if(load_state_file(BOOKS_STATE_PATH, &loaded))
         have_state = true;
-    if(load_state_file(BOOKS_STATE_BACKUP, &candidate) &&
-       (!have_state ||
-        candidate.next_sequence > loaded.next_sequence)) {
+    if(load_state_candidate(BOOKS_STATE_BACKUP, &loaded,
+                            have_state, &candidate)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
     }
-    if(load_state_file(BOOKS_STATE_TEMP, &candidate) &&
-       (!have_state ||
-        candidate.next_sequence > loaded.next_sequence)) {
+    if(load_state_candidate(BOOKS_STATE_TEMP, &loaded,
+                            have_state, &candidate)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
