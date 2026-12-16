@@ -58,8 +58,16 @@ static uint32_t image_key(int book_index, uint32_t offset)
 
     if(book == NULL)
         return 0;
-    return path_hash(book->path) ^
-        (offset * 16777619u) ^ book->size;
+    {
+        uint32_t key = path_hash(book->path) ^
+            (offset * 16777619u) ^ book->size ^
+            (book->mtime * 16777619u);
+
+        /* Zero is the empty-slot sentinel in slot_for;
+         * a key that XORs to it would make this
+         * illustration unloadable forever. */
+        return key != 0 ? key : 0x9e3779b9u;
+    }
 }
 
 static struct book_image_slot *slot_for(uint32_t key)

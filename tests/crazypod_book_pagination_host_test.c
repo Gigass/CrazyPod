@@ -31,6 +31,7 @@
 static char chapter_text[8192];
 static size_t chapter_text_size;
 static int open_offset;
+static bool fail_rename;
 
 int books_test_open(const char *path, int flags, ...)
 {
@@ -93,7 +94,7 @@ int books_test_rename(const char *from, const char *to)
 {
     (void)from;
     (void)to;
-    return 0;
+    return fail_rename ? -1 : 0;
 }
 
 int books_test_remove(const char *path)
@@ -150,6 +151,8 @@ unsigned char *iso_decode_ex(
 
 static struct crazypod_epub_image test_images[8];
 static int test_image_count;
+static int test_chapter_count = 1;
+static int test_missing_chapter = -1;
 
 void crazypod_epub_set_progress_callback(
     crazypod_epub_progress_callback callback, void *context)
@@ -177,7 +180,8 @@ bool crazypod_epub_prepare(
     (void)path; (void)size; (void)mtime;
     (void)text_path; (void)text_path_size;
     if(text_size != NULL)
-        *text_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
+        *text_size = (uint32_t)test_chapter_count *
+            CRAZYPOD_EPUB_CHAPTER_STRIDE;
     return true;
 }
 
@@ -185,7 +189,8 @@ bool crazypod_epub_ensure_chapter(
     int chapter, char *text_path, size_t text_path_size,
     uint32_t *text_size)
 {
-    if(chapter != 0)
+    if(chapter < 0 || chapter >= test_chapter_count ||
+       chapter == test_missing_chapter)
         return false;
     snprintf(text_path, text_path_size, "/cache/ch000.txt");
     if(text_size != NULL)
@@ -231,18 +236,20 @@ bool crazypod_epub_background_pending(void)
 
 int crazypod_epub_chapter_count(void)
 {
-    return 1;
+    return test_chapter_count;
 }
 
 bool crazypod_epub_chapter_get(int index, char *title,
                                size_t title_size,
                                uint32_t *offset)
 {
-    (void)index;
     (void)title;
     (void)title_size;
+    if(index < 0 || index >= test_chapter_count)
+        return false;
     if(offset != NULL)
-        *offset = 0;
+        *offset = (uint32_t)index *
+            CRAZYPOD_EPUB_CHAPTER_STRIDE;
     return true;
 }
 
@@ -624,6 +631,137 @@ int main(void)
     assert(strstr(page.text, "caption") != NULL);
     printf("hidden images: skipped, caption kept, "
            "pages=%d round-trip ok\n", pages);
+
+    /* Missing middle chapter: reading skips to the
+     * next chapter instead of getting stuck on a page
+     * that can never load. */
+    chapter_reset();
+    add_lines(3, "survivor");
+    test_chapter_count = 3;
+    test_missing_chapter = 1;
+    books[0].content_size =
+        3 * CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    assert(read_page(CRAZYPOD_EPUB_CHAPTER_STRIDE, &page));
+    assert(strstr(page.text, "survivor") != NULL);
+    assert(page.next >=
+           2 * CRAZYPOD_EPUB_CHAPTER_STRIDE);
+    test_chapter_count = 1;
+    test_missing_chapter = -1;
+    books[0].content_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    printf("missing chapter: skipped to next chapter\n");
+
+    /* Plain-text encoding edges. The fake file doubles
+     * as the TXT book; the identity GBK decoder stub
+     * keeps source/UTF-8 byte counts aligned. */
+    snprintf(books[0].path, sizeof(books[0].path),
+             "/cache/ch000.txt");
+    books[0].format = CRAZYPOD_BOOK_TXT;
+
+    /* Truncated UTF-8 at EOF must not strand the
+     * reader on an empty page that never advances. */
+    chapter_reset();
+    chapter_add("hello");
+    chapter_text[chapter_text_size++] = '\xc3';
+    chapter_text[chapter_text_size] = '\0';
+    books[0].content_size = (uint32_t)chapter_text_size;
+    book_text_encodings[0] = BOOK_TEXT_ENCODING_UNKNOWN;
+    book_utf8_bom[0] = false;
+    assert(read_page(0, &page));
+    assert(page.next == books[0].content_size);
+    assert(strstr(page.text, "hello") != NULL);
+    assert(strstr(page.text, "\xef\xbf\xbd") != NULL);
+
+    /* GBK book with an invalid byte pair after the
+     * detection sample: the page containing it must
+     * load and advance, not fail forever. */
+    chapter_reset();
+    for(i = 0; i < 2500; ++i)
+        chapter_add("\xd6\xd0");
+    {
+        uint32_t invalid_offset =
+            chapter_add("\xd6 ");
+        chapter_add("after the bad byte\n");
+        books[0].content_size =
+            (uint32_t)chapter_text_size;
+        book_text_encodings[0] =
+            BOOK_TEXT_ENCODING_UNKNOWN;
+        book_utf8_bom[0] = false;
+        close_page_fd();
+        assert(read_page(0, &page));
+        assert(book_text_encodings[0] ==
+               BOOK_TEXT_ENCODING_GBK);
+        assert(read_page(invalid_offset, &page));
+        assert(page.next > invalid_offset);
+    }
+
+    /* GBK book ending in a lone lead byte. */
+    chapter_reset();
+    for(i = 0; i < 2500; ++i)
+        chapter_add("\xd6\xd0");
+    chapter_text[chapter_text_size++] = '\xd6';
+    chapter_text[chapter_text_size] = '\0';
+    books[0].content_size = (uint32_t)chapter_text_size;
+    book_text_encodings[0] = BOOK_TEXT_ENCODING_UNKNOWN;
+    book_utf8_bom[0] = false;
+    close_page_fd();
+    assert(read_page(0, &page));
+    assert(read_page(books[0].content_size - 1, &page));
+    assert(page.next == books[0].content_size);
+    printf("txt encoding: bad GBK and truncated "
+           "UTF-8 advance\n");
+
+    /* Restore the EPUB book for the state tests. */
+    snprintf(books[0].path, sizeof(books[0].path),
+             "/Books/Test.epub");
+    books[0].format = CRAZYPOD_BOOK_EPUB;
+    books[0].content_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    close_page_fd();
+
+    /* Progress table full of records for books no
+     * longer in the catalog: opening a new book must
+     * evict the stalest record instead of never
+     * saving its progress/bookmark/favorite. */
+    memset(&persisted, 0, sizeof(persisted));
+    persisted.font_size = 1;
+    persisted.count = BOOKS_MAX;
+    for(i = 0; i < BOOKS_MAX; ++i) {
+        persisted.entries[i].path_hash =
+            1000u + (uint32_t)i;
+        persisted.entries[i].bookmark =
+            CRAZYPOD_BOOKMARK_NONE;
+        persisted.entries[i].recent_sequence =
+            (uint32_t)(i + 1);
+    }
+    books[0].progress = 0;
+    assert(crazypod_book_set_progress(0, 10));
+    assert(persisted.count == BOOKS_MAX);
+    assert(persisted.entries[0].path_hash ==
+           path_hash(books[0].path));
+    assert(persisted.entries[0].progress == 10);
+    memset(&persisted, 0, sizeof(persisted));
+    persisted.font_size = 1;
+    printf("progress table: stale record evicted\n");
+
+    /* A failed state save rolls the in-memory change
+     * back: the UI reports failure, so bookmark,
+     * favorite, font size and theme must not silently
+     * change anyway (and persist on the next save). */
+    books[0].bookmark = CRAZYPOD_BOOKMARK_NONE;
+    books[0].favorite = false;
+    persisted.theme = 0;
+    fail_rename = true;
+    assert(!crazypod_book_toggle_bookmark(0, 10));
+    assert(books[0].bookmark == CRAZYPOD_BOOKMARK_NONE);
+    assert(!crazypod_book_toggle_favorite(0));
+    assert(!books[0].favorite);
+    assert(!crazypod_books_set_font_size(2));
+    assert(crazypod_books_font_size() == 1);
+    assert(!crazypod_books_set_theme(2));
+    assert(crazypod_books_theme() == 0);
+    fail_rename = false;
+    memset(&persisted, 0, sizeof(persisted));
+    persisted.font_size = 1;
+    printf("state save failure: changes rolled back\n");
 
     printf("book pagination image tests passed\n");
     return 0;

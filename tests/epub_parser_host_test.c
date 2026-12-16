@@ -205,6 +205,10 @@ static bool test_html_content(const char *root)
         { "<p></p><ul><li></li><li>Only</li></ul>"
           "<p>Tail</p>",
           "\xe2\x80\xa2 Only\n" FW FW "Tail" },
+        { "<p>before<!-- hidden > comment -->after</p>",
+          FW FW "beforeafter" },
+        { "<p><img src=\"a.jpg\" alt=\"a > b\"/></p>",
+          FW FW "[\xe5\x9b\xbe\xef\xbc\x9a" "a > b]" },
         { "<p>see <img alt=\"  a   b  \"/> here</p>"
           "<dl><dt>Term</dt><dd>Def</dd></dl>",
           FW FW "see [\xe5\x9b\xbe\xef\xbc\x9a" "a b]"
@@ -427,6 +431,121 @@ static bool test_directory_book(const char *root, const char *book)
         crazypod_epub_directory_is_book(book);
 }
 
+/* Navigation titles: the first TOC entry for a
+ * chapter file is its title; later subsection entries
+ * for the same file must not overwrite it. Attribute
+ * values may contain '>' without ending the tag. */
+static bool test_navigation_titles(const char *root)
+{
+    char navigation_path[MAX_PATH];
+
+    if(snprintf(navigation_path, sizeof(navigation_path),
+                "%s/OEBPS/toc.ncx", root) >=
+           (int)sizeof(navigation_path) ||
+       snprintf(chapter_paths[0], sizeof(chapter_paths[0]),
+                "%s/OEBPS/chapter1.xhtml", root) >=
+           (int)sizeof(chapter_paths[0]))
+        return false;
+    epub_chapter_count = 1;
+    memset(epub_chapters, 0, sizeof(epub_chapters));
+    memset(chapter_title_from_navigation, 0,
+           sizeof(chapter_title_from_navigation));
+    snprintf(epub_chapters[0].title,
+             sizeof(epub_chapters[0].title), "fallback");
+    navigation_chapter_hint = 0;
+    snprintf(epub_xml, sizeof(epub_xml), "%s",
+        "<ncx><navMap>"
+        "<navPoint><navLabel><text>First</text></navLabel>"
+        "<content src=\"chapter1.xhtml\"/></navPoint>"
+        "<navPoint><navLabel><text>Subsection</text>"
+        "</navLabel>"
+        "<content src=\"chapter1.xhtml#part2\"/>"
+        "</navPoint></navMap></ncx>");
+    apply_navigation(root, navigation_path, false);
+    if(strcmp(epub_chapters[0].title, "First") != 0)
+        return false;
+    if(snprintf(chapter_paths[0], sizeof(chapter_paths[0]),
+                "%s/OEBPS/chapter>1.xhtml", root) >=
+           (int)sizeof(chapter_paths[0]))
+        return false;
+    snprintf(epub_chapters[0].title,
+             sizeof(epub_chapters[0].title), "fallback");
+    chapter_title_from_navigation[0] = false;
+    navigation_chapter_hint = 0;
+    snprintf(epub_xml, sizeof(epub_xml), "%s",
+        "<ncx><navMap>"
+        "<navPoint><navLabel><text>Angle</text></navLabel>"
+        "<content src=\"chapter>1.xhtml\"/></navPoint>"
+        "</navMap></ncx>");
+    apply_navigation(root, navigation_path, false);
+    epub_chapter_count = 0;
+    return strcmp(epub_chapters[0].title, "Angle") == 0;
+}
+
+/* A chapter whose extracted text exceeds the virtual
+ * offset stride must report a capped size, so page
+ * offsets never alias into the next chapter. */
+static bool test_big_chapter(const char *root)
+{
+    char source_path[MAX_PATH];
+    char text_path[MAX_PATH];
+    uint32_t chapter_size = 0;
+    int fd;
+    int i;
+    bool ok;
+
+    if(snprintf(source_path, sizeof(source_path),
+                "%s/.big-chapter.xhtml", root) >=
+           (int)sizeof(source_path) ||
+       snprintf(prepared_chapter_dir,
+                sizeof(prepared_chapter_dir),
+                "%s/.big-chapters", root) >=
+           (int)sizeof(prepared_chapter_dir) ||
+       snprintf(prepared_path, sizeof(prepared_path),
+                "%s", root) >= (int)sizeof(prepared_path) ||
+       snprintf(chapter_paths[0], sizeof(chapter_paths[0]),
+                "%s", source_path) >=
+           (int)sizeof(chapter_paths[0]))
+        return false;
+    mkdir(prepared_chapter_dir);
+    fd = open(source_path, O_WRONLY | O_CREAT | O_TRUNC,
+              0666);
+    if(fd < 0 || !write_exact(fd, "<p>", 3))
+        return false;
+    for(i = 0; i < 600; ++i) {
+        static char block[8192];
+
+        memset(block, 'a', sizeof(block));
+        if(!write_exact(fd, block, sizeof(block))) {
+            close(fd);
+            return false;
+        }
+    }
+    if(!write_exact(fd, "</p>", 4)) {
+        close(fd);
+        return false;
+    }
+    close(fd);
+    epub_chapter_count = 1;
+    chapter_extracted[0] = false;
+    chapter_text_sizes[0] = 0;
+    prepared_is_directory = true;
+    prepared_valid = true;
+    ok = crazypod_epub_ensure_chapter(
+             0, text_path, sizeof(text_path),
+             &chapter_size) &&
+         chapter_size <= CRAZYPOD_EPUB_CHAPTER_STRIDE &&
+         chapter_size > CRAZYPOD_EPUB_CHAPTER_STRIDE - 1024;
+    prepared_valid = false;
+    epub_chapter_count = 0;
+    chapter_extracted[0] = false;
+    remove(source_path);
+    return ok;
+}
+
+static bool write_test_file(
+    const char *path, const void *data, size_t size);
+
 /* Background extraction must stay inside the anchored
  * window (current chapter + 1), not scan a 301-chapter
  * book end to end competing with page turns. */
@@ -473,6 +592,61 @@ static bool test_background_window(const char *root)
     }
     if(slices != 2 || background_cursor != 202)
         return false;
+    /* A chapter that fails background extraction is
+     * skipped for this pass but not marked extracted:
+     * once its file appears, the priority path must
+     * really extract it instead of serving a size-0
+     * cache entry forever. */
+    {
+        char missing_path[MAX_PATH];
+        char second_path[MAX_PATH];
+        char text_path[MAX_PATH];
+        uint32_t chapter_size = 0;
+
+        if(snprintf(missing_path, sizeof(missing_path),
+                    "%s/.missing-chapter.xhtml", root) >=
+               (int)sizeof(missing_path) ||
+           snprintf(second_path, sizeof(second_path),
+                    "%s/.second-chapter.xhtml", root) >=
+               (int)sizeof(second_path) ||
+           snprintf(prepared_path, sizeof(prepared_path),
+                    "%s", root) >=
+               (int)sizeof(prepared_path) ||
+           snprintf(chapter_paths[0],
+                    sizeof(chapter_paths[0]), "%s",
+                    missing_path) >=
+               (int)sizeof(chapter_paths[0]) ||
+           snprintf(chapter_paths[1],
+                    sizeof(chapter_paths[1]), "%s",
+                    second_path) >=
+               (int)sizeof(chapter_paths[1]))
+            return false;
+        remove(missing_path);
+        if(!write_test_file(second_path, "<p>Second</p>",
+                            13))
+            return false;
+        epub_chapter_count = 2;
+        memset(chapter_extracted, 0,
+               sizeof(chapter_extracted));
+        memset(chapter_text_sizes, 0,
+               sizeof(chapter_text_sizes));
+        prepared_is_directory = true;
+        prepared_valid = true;
+        background_cursor = 0;
+        background_anchor = 0;
+        (void)crazypod_epub_background_step();
+        if(chapter_extracted[0])
+            return false;
+        if(!write_test_file(missing_path, "<p>First</p>",
+                            12) ||
+           !crazypod_epub_ensure_chapter(
+               0, text_path, sizeof(text_path),
+               &chapter_size) ||
+           chapter_size == 0 || !file_exists(text_path))
+            return false;
+        remove(missing_path);
+        remove(second_path);
+    }
     prepared_valid = false;
     epub_chapter_count = 0;
     background_cursor = 0;
@@ -718,6 +892,14 @@ int main(int argc, char **argv)
     }
     if(!test_image_classification(argv[1])) {
         fprintf(stderr, "image classification failed\n");
+        return 1;
+    }
+    if(!test_navigation_titles(argv[1])) {
+        fprintf(stderr, "navigation titles failed\n");
+        return 1;
+    }
+    if(!test_big_chapter(argv[1])) {
+        fprintf(stderr, "big chapter cap failed\n");
         return 1;
     }
     if(!test_background_window(argv[1])) {

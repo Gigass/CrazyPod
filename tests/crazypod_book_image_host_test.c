@@ -380,6 +380,25 @@ static void test_cache(void)
         assert(descriptor->header.w == 200);
         assert(descriptor->header.h == 80);
     }
+    /* A key that XORs to zero must not make the
+     * illustration unloadable forever. */
+    {
+        uint32_t hash = 2166136261u;
+        const char *path = test_book.path;
+
+        while(*path != '\0') {
+            hash ^= (unsigned char)*path++;
+            hash *= 16777619u;
+        }
+        test_book.size = hash ^ (400u * 16777619u) ^
+            (test_book.mtime * 16777619u);
+        retain[0] = 400;
+        crazypod_book_image_retain(0, retain, 1);
+        assert(crazypod_book_image_needs_load(0, 400));
+        image = page_image(4);
+        assert(crazypod_book_image_load(0, &image));
+        assert(crazypod_book_image_get(0, 400) != NULL);
+    }
     printf("image cache: 2 slots current+next, "
            "previous evicted, jpeg_calls=%d\n",
            jpeg_calls);

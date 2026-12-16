@@ -302,7 +302,7 @@ bool crazypod_epub_background_pending(void)
 
 int crazypod_epub_chapter_count(void)
 {
-    return 0;
+    return 1;
 }
 
 bool crazypod_epub_chapter_get(
@@ -500,6 +500,19 @@ int main(void)
     crazypod_books_init();
     assert(crazypod_books_count() == 2);
     assert(crazypod_book_get(0)->progress == 126);
+
+    /* Crash mid-rotation of a bookmark save: main is
+     * gone, backup holds the previous record and temp
+     * the newest. The temp record must win even though
+     * no page turn bumped the recent sequence. */
+    assert(crazypod_book_toggle_bookmark(0, 42));
+    library_temporary = library;
+    library.exists = false;
+    crazypod_books_init();
+    assert(crazypod_books_count() == 2);
+    assert(crazypod_book_get(0)->progress == 126);
+    assert(crazypod_book_get(0)->bookmark == 42);
+    printf("state rotation: bookmark temp record wins\n");
 
     /* A failed probe is cached, not retried per render. */
     probe_call_count = 0;

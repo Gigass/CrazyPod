@@ -1000,6 +1000,9 @@ bool crazypod_epub_html_append_text_ex(
     int attrs_length = 0;
     char tag_last = '\0';
     bool in_tag = false;
+    char tag_quote = '\0';
+    int comment_dashes = 0;
+    bool in_comment = false;
     bool tag_name_done = false;
     bool capture_attrs = false;
     bool in_entity = false;
@@ -1028,7 +1031,46 @@ bool crazypod_epub_html_append_text_ex(
         while(i < count) {
             char value = input[i];
 
+            if(in_comment) {
+                /* <!-- ... -->: consume through the
+                 * closing dashes; a '>' inside the
+                 * comment does not end it, and comment
+                 * text never reaches the page. */
+                if(value == '-')
+                    ++comment_dashes;
+                else if(value == '>' &&
+                        comment_dashes >= 2) {
+                    in_comment = false;
+                    comment_dashes = 0;
+                }
+                else
+                    comment_dashes = 0;
+                ++i;
+                continue;
+            }
             if(in_tag) {
+                if(tag_quote != '\0') {
+                    /* '>' inside a quoted attribute
+                     * value (alt="a > b") is data, not
+                     * the end of the tag. */
+                    if(value == tag_quote)
+                        tag_quote = '\0';
+                    if(capture_attrs &&
+                       attrs_length <
+                           (int)sizeof(attrs) - 1)
+                        attrs[attrs_length++] = value;
+                    ++i;
+                    continue;
+                }
+                if(value == '"' || value == '\'') {
+                    tag_quote = value;
+                    if(capture_attrs &&
+                       attrs_length <
+                           (int)sizeof(attrs) - 1)
+                        attrs[attrs_length++] = value;
+                    ++i;
+                    continue;
+                }
                 if(value == '>') {
                     tag[tag_length] = '\0';
                     attrs[attrs_length] = '\0';
@@ -1042,6 +1084,7 @@ bool crazypod_epub_html_append_text_ex(
                         return false;
                     }
                     in_tag = false;
+                    tag_quote = '\0';
                     tag_length = 0;
                     attrs_length = 0;
                     tag_name_done = false;
@@ -1072,6 +1115,13 @@ bool crazypod_epub_html_append_text_ex(
                                     (char)(value - 'A' + 'a');
                             else
                                 tag[tag_length++] = value;
+                            if(tag_length == 3 &&
+                               memcmp(tag, "!--", 3) == 0) {
+                                in_tag = false;
+                                in_comment = true;
+                                comment_dashes = 0;
+                                tag_length = 0;
+                            }
                         }
                     }
                     else if(capture_attrs &&
@@ -1088,6 +1138,7 @@ bool crazypod_epub_html_append_text_ex(
                  * falling through with in_entity set. */
                 if(!in_entity) {
                     in_tag = true;
+                    tag_quote = '\0';
                     tag_length = 0;
                     attrs_length = 0;
                     tag_name_done = false;

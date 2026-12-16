@@ -12,6 +12,11 @@ bool crazypod_epub_ascii_equal(
     const char *left, const char *right);
 const char *crazypod_epub_find_start_tag(
     const char *cursor, const char *local_name);
+/* End of the tag starting at cursor: the first '>'
+ * outside a quoted attribute value, so a value like
+ * alt="a > b" or href="chapter>1.xhtml" does not
+ * truncate the tag. NULL when unterminated. */
+const char *crazypod_epub_find_tag_end(const char *cursor);
 bool crazypod_epub_token_contains(
     const char *tokens, const char *wanted);
 bool crazypod_epub_resolve_href(
