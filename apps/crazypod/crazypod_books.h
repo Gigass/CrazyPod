@@ -130,12 +130,14 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
                                   uint32_t *starts,
                                   int capacity, int *count);
 bool crazypod_book_set_progress(int index, uint32_t offset);
-/* Display percent (0..100) for a stored offset. The one
- * calculation behind the library, Continue, bookmark,
- * preview and reader-toolbar percents, so they always
- * agree. EPUB offsets are weighted by extracted chapter
- * sizes (see crazypod_book_progress.h); plain text is
- * offset over file size. */
+/* Whole-book display percent (0..100) for a stored
+ * offset. The one calculation behind the library,
+ * Continue, bookmark, preview and reader-toolbar
+ * percents, so they always agree. EPUB offsets are
+ * weighted by extracted chapter sizes plus illustration
+ * blocks (see crazypod_book_progress.h); plain text is
+ * offset over file size. Rounded to nearest; 0 only
+ * before starting, 100 only at the end. */
 int crazypod_book_progress_percent(int index,
                                    uint32_t offset);
 bool crazypod_books_progress_dirty(void);
