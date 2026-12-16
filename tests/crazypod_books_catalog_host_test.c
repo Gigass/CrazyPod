@@ -225,8 +225,7 @@ void crazypod_epub_set_progress_callback(
 bool crazypod_epub_probe(
     const char *path, uint32_t size, uint32_t mtime,
     char *title, size_t title_size,
-    char *author, size_t author_size,
-    char *cover, size_t cover_size)
+    char *author, size_t author_size)
 {
     (void)size;
     (void)mtime;
@@ -235,7 +234,6 @@ bool crazypod_epub_probe(
         return false;
     snprintf(title, title_size, "Probed Novel");
     snprintf(author, author_size, "Probed Author");
-    snprintf(cover, cover_size, "/cache/novel.cover.jpg");
     return true;
 }
 
@@ -302,14 +300,6 @@ bool crazypod_epub_background_pending(void)
     return false;
 }
 
-void crazypod_epub_text_path(
-    const char *path, char *text_path, size_t text_path_size)
-{
-    (void)path;
-    if(text_path_size > 0)
-        text_path[0] = '\0';
-}
-
 int crazypod_epub_chapter_count(void)
 {
     return 0;
@@ -327,15 +317,12 @@ bool crazypod_epub_chapter_get(
 
 void crazypod_epub_book_info(
     char *title, size_t title_size,
-    char *author, size_t author_size,
-    char *cover, size_t cover_size)
+    char *author, size_t author_size)
 {
     if(title_size > 0)
         snprintf(title, title_size, "Cached Novel");
     if(author_size > 0)
         snprintf(author, author_size, "Author");
-    if(cover_size > 0)
-        cover[0] = '\0';
 }
 
 void crazypod_epub_remove_cache(const char *path)
@@ -407,7 +394,7 @@ int main(void)
     /* A deferred probe only marks the catalog dirty:
      * no whole-file rewrite per probe while scrolling.
      * The coalesced flush (without fsync) persists
-     * title/author/cover, so the next cold boot renders
+     * title/author, so the next cold boot renders
      * the row with zero probes. */
     probe_call_count = 0;
     fsync_call_count = 0;
@@ -432,8 +419,6 @@ int main(void)
     assert(book != NULL && book->details_loaded);
     assert(strcmp(book->title, "Probed Novel") == 0);
     assert(strcmp(book->author, "Probed Author") == 0);
-    assert(strcmp(book->cover_path,
-                  "/cache/novel.cover.jpg") == 0);
     assert(crazypod_book_probe(0));
     assert(probe_call_count == 1);
     printf("catalog details: cold-boot probes=0\n");

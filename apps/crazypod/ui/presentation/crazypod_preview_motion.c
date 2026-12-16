@@ -239,10 +239,6 @@ static void menu_preview_profile_arc_offset(
             ((index & 1) != 0 ? -4 : 4) / 1024;
         *y = -arc * (exiting ? 2 : 5) / 1024;
         break;
-    case CRAZYPOD_PREVIEW_PROFILE_BOOKS:
-        *x = arc * spread / 1024;
-        *y = -arc * (exiting ? 3 : 7) / 1024;
-        break;
     default:
         *y = -arc * 2 / 1024;
         break;

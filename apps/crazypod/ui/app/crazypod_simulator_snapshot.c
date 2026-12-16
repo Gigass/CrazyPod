@@ -180,14 +180,6 @@ static int notes_home_deleted_index(void)
     return notes_home_note_start() + crazypod_notes_count(false) + 1;
 }
 
-static bool books_has_continue(void)
-{
-    int index = crazypod_books_recent_index();
-    const struct crazypod_book *book = crazypod_book_get(index);
-
-    return book != NULL && book->progress > 0;
-}
-
 static void open_photos_route(
     const struct crazypod_simulator_snapshot_host *host,
     enum crazypod_route route)
@@ -1457,12 +1449,12 @@ bool crazypod_simulator_snapshot_prepare(
         host->open_app(CRAZYPOD_APP_BOOKS);
     else if(strcmp(screen, "books-library") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);
-        select_bounded(host, (books_has_continue() ? 1 : 0) + 1);
+        select_bounded(host, (crazypod_books_has_continue() ? 1 : 0) + 1);
         host->activate_selected();
     }
     else if(strcmp(screen, "books-reading") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);
-        select_bounded(host, (books_has_continue() ? 1 : 0) + 4);
+        select_bounded(host, (crazypod_books_has_continue() ? 1 : 0) + 4);
     }
     else if(strcmp(screen, "book-reader") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);

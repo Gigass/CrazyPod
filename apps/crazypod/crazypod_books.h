@@ -63,7 +63,6 @@ struct crazypod_book {
     char path[MAX_PATH];
     char title[96];
     char author[96];
-    char cover_path[MAX_PATH];
     enum crazypod_book_format format;
     uint32_t size;
     uint32_t content_size;
@@ -86,6 +85,9 @@ int crazypod_books_count(void);
 const struct crazypod_book *crazypod_book_get(int index);
 int crazypod_book_index(const struct crazypod_book *book);
 int crazypod_books_recent_index(void);
+/* True when the most recent book has a saved position
+ * to continue from (the Books menu Continue row). */
+bool crazypod_books_has_continue(void);
 int crazypod_books_recent_count(void);
 int crazypod_books_recent_at(int position);
 int crazypod_books_favorite_count(void);
@@ -138,7 +140,7 @@ int crazypod_book_progress_percent(int index,
                                    uint32_t offset);
 bool crazypod_books_progress_dirty(void);
 bool crazypod_books_flush_progress(void);
-/* Catalog (probed title/author/cover) persistence is
+/* Catalog (probed title/author) persistence is
  * debounced: probes only mark it dirty instead of
  * rewriting the whole file per book. The background
  * service flushes it when idle, and leaving the books

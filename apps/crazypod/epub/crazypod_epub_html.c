@@ -1237,14 +1237,4 @@ bool crazypod_epub_html_append_text_ex(
     return true;
 }
 
-
-bool crazypod_epub_html_append_text(
-    const char *path, int output_fd, bool separator_before,
-    uint32_t *written)
-{
-    return crazypod_epub_html_append_text_ex(
-        path, output_fd, separator_before, written,
-        NULL, NULL);
-}
-
 #endif

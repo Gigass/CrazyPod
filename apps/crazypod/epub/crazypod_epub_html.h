@@ -24,9 +24,6 @@ typedef void (*crazypod_epub_html_image_callback)(
     void *context);
 /* Appends the chapter's plain text; *written (if given)
  * receives the bytes actually written, even on failure. */
-bool crazypod_epub_html_append_text(
-    const char *path, int output_fd, bool separator_before,
-    uint32_t *written);
 bool crazypod_epub_html_append_text_ex(
     const char *path, int output_fd, bool separator_before,
     uint32_t *written,

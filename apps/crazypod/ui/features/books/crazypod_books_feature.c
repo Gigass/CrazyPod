@@ -12,20 +12,10 @@
 #include "crazypod_book_session.h"
 #include "crazypod_book_reader_input.h"
 #include "crazypod_books_actions.h"
-#include "crazypod_books_confirmation.h"
-#include "crazypod_books_cover_service.h"
-#include "crazypod_books_preview.h"
+#include "crazypod_books_catalog_service.h"
 #include "crazypod_books_screen.h"
 #include "crazypod_books_workflow.h"
 #include "crazypod_books_feature.h"
-
-static bool has_continue(void)
-{
-    int index = crazypod_books_recent_index();
-    const struct crazypod_book *book = crazypod_book_get(index);
-
-    return book != NULL && book->progress > 0;
-}
 
 static const uint32_t page_colors[] = {
     0xE8D5A4, 0xF8F8F4, 0xDDEFE3, 0x17181D
@@ -87,7 +77,7 @@ int crazypod_books_feature_item_count(
 {
     switch(state->route) {
     case BOOKS_ROUTE_MENU:
-        return has_continue() ? 6 : 5;
+        return crazypod_books_has_continue() ? 6 : 5;
     case BOOKS_ROUTE_RECENTS:
         return crazypod_books_recent_count();
     case BOOKS_ROUTE_LIBRARY:
@@ -168,8 +158,6 @@ static int book_index(
 
 static char books_detail_buffer[112];
 
-static char books_detail_buffer[112];
-
 bool crazypod_books_feature_item_detail(
     const struct route_state *state, int index,
     const char **detail)
@@ -178,7 +166,7 @@ bool crazypod_books_feature_item_detail(
 
     switch(state->route) {
     case BOOKS_ROUTE_MENU: {
-        bool can_continue = has_continue();
+        bool can_continue = crazypod_books_has_continue();
 
         *detail = NULL;
         if(can_continue && index == 0) {
@@ -274,7 +262,7 @@ bool crazypod_books_feature_item_title(
         static const char *const titles[] = {
             CP_TR("Recents"), CP_TR("Books"), CP_TR("Favorites"), CP_TR("Stats"), CP_TR("Reading")
         };
-        bool can_continue = has_continue();
+        bool can_continue = crazypod_books_has_continue();
         int logical;
 
         if(can_continue && index == 0)
@@ -380,9 +368,9 @@ enum crazypod_menu_icon crazypod_books_feature_item_icon(
         return CRAZYPOD_MENU_ICON_NONE;
     switch(state->route) {
     case BOOKS_ROUTE_MENU:
-        if(has_continue() && index == 0)
+        if(crazypod_books_has_continue() && index == 0)
             return CRAZYPOD_MENU_ICON_READING;
-        logical = index - (has_continue() ? 1 : 0);
+        logical = index - (crazypod_books_has_continue() ? 1 : 0);
         return logical >= 0 &&
             logical < (int)(sizeof(root_icons) / sizeof(root_icons[0]))
                 ? root_icons[logical] : CRAZYPOD_MENU_ICON_NONE;
@@ -631,21 +619,15 @@ static bool reader_image_service(long now, bool *rerender)
 
 bool crazypod_books_feature_service_background(long now)
 {
-    enum crazypod_books_cover_service_result cover;
     bool probe_settling = false;
 
     if(crazypod_books_workflow_opening_pending()) {
         crazypod_books_workflow_service_opening();
         return false;
     }
-    /* Priority: visible cover, probe, catalog flush,
-     * illustration decode, next-page prefetch, chapter
-     * extraction; one disk slice/tick. */
-    cover = crazypod_books_cover_service_visible(now);
-    if(cover == CRAZYPOD_COVER_SERVICE_RERENDER)
-        return true;
-    if(cover != CRAZYPOD_COVER_SERVICE_IDLE)
-        return false;
+    /* Priority: probe, catalog flush, illustration
+     * decode, next-page prefetch, chapter extraction;
+     * one disk slice/tick. */
     if(probe_pending_index >= 0) {
         const struct crazypod_book *book =
             crazypod_book_get(probe_pending_index);
@@ -663,8 +645,8 @@ bool crazypod_books_feature_service_background(long now)
             if(TIME_BEFORE(now, probe_due_tick))
                 probe_settling = true;
             else {
-                /* Re-render with the probed title, author
-                 * and cover; lower priorities wait a tick. */
+                /* Re-render with the probed title and
+                 * author; lower priorities wait a tick. */
                 (void)crazypod_book_probe(
                     probe_pending_index);
                 probe_pending_index = -1;
@@ -675,7 +657,7 @@ bool crazypod_books_feature_service_background(long now)
     }
     if(probe_settling)
         return false;
-    if(crazypod_books_cover_service_catalog(now))
+    if(crazypod_books_catalog_service_flush(now))
         return false;
     {
         bool rerender = false;
@@ -703,7 +685,7 @@ bool crazypod_books_feature_background_pending(void)
 {
     return crazypod_books_workflow_opening_pending() ||
         probe_pending_index >= 0 ||
-        crazypod_books_cover_service_pending() ||
+        crazypod_books_catalog_service_pending() ||
         crazypod_books_background_pending() ||
         reader_image_pending() ||
         crazypod_book_session_prefetch_pending();
@@ -717,12 +699,12 @@ int crazypod_books_feature_background_wait_ticks(
     if(crazypod_books_workflow_opening_pending())
         return opening_wait_ticks;
     wait = crazypod_books_workflow_background_wait_ticks(now);
-    if(crazypod_books_cover_service_pending()) {
-        int cover_wait =
-            crazypod_books_cover_service_wait_ticks(now);
+    if(crazypod_books_catalog_service_pending()) {
+        int catalog_wait =
+            crazypod_books_catalog_service_wait_ticks(now);
 
-        if(cover_wait < wait)
-            wait = cover_wait;
+        if(catalog_wait < wait)
+            wait = catalog_wait;
     }
     if(reader_image_needs_load(
            crazypod_book_session_image())) {
@@ -754,7 +736,7 @@ void crazypod_books_feature_note_input(long now)
     image_input_tick = now;
     image_input_seen = true;
     crazypod_books_workflow_note_input(now);
-    crazypod_books_cover_service_note_input(now);
+    crazypod_books_catalog_service_note_input(now);
 }
 
 void crazypod_books_feature_flush_progress(void)
@@ -847,14 +829,6 @@ bool crazypod_books_feature_handle_input(
     return true;
 }
 
-void crazypod_books_feature_render_preview(
-    lv_obj_t *parent, const struct route_state *state,
-    const lv_font_t *metadata_font)
-{
-    crazypod_books_preview_render(
-        parent, state, metadata_font);
-}
-
 void crazypod_books_feature_configure_runtime(
     const struct crazypod_books_runtime_host *host)
 {
@@ -905,7 +879,13 @@ struct crazypod_books_confirmation_result
 crazypod_books_feature_confirm(
     const struct route_state *state)
 {
-    return crazypod_books_confirmation_execute(state);
+    struct crazypod_books_confirmation_result result = { 0 };
+
+    if(state->route != BOOKS_ROUTE_DELETE_CONFIRM)
+        return result;
+    result.handled = true;
+    result.deleted = crazypod_book_delete(state->group);
+    return result;
 }
 
 #endif

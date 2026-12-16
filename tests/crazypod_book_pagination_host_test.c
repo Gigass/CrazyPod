@@ -161,13 +161,11 @@ void crazypod_epub_set_progress_callback(
 bool crazypod_epub_probe(
     const char *path, uint32_t size, uint32_t mtime,
     char *title, size_t title_size,
-    char *author, size_t author_size,
-    char *cover, size_t cover_size)
+    char *author, size_t author_size)
 {
     (void)path; (void)size; (void)mtime;
     (void)title; (void)title_size;
     (void)author; (void)author_size;
-    (void)cover; (void)cover_size;
     return false;
 }
 
@@ -231,14 +229,6 @@ bool crazypod_epub_background_pending(void)
     return false;
 }
 
-void crazypod_epub_text_path(const char *path,
-                             char *text_path,
-                             size_t text_path_size)
-{
-    (void)path;
-    snprintf(text_path, text_path_size, "/cache/ch000.txt");
-}
-
 int crazypod_epub_chapter_count(void)
 {
     return 1;
@@ -258,13 +248,10 @@ bool crazypod_epub_chapter_get(int index, char *title,
 
 void crazypod_epub_book_info(char *title, size_t title_size,
                              char *author,
-                             size_t author_size,
-                             char *cover_path,
-                             size_t cover_path_size)
+                             size_t author_size)
 {
     (void)title; (void)title_size;
     (void)author; (void)author_size;
-    (void)cover_path; (void)cover_path_size;
 }
 
 void crazypod_epub_remove_cache(const char *path)

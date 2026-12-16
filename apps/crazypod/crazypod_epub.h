@@ -19,8 +19,7 @@ bool crazypod_epub_probe(const char *epub_path,
                          uint32_t source_size,
                          uint32_t source_mtime,
                          char *title, size_t title_size,
-                         char *author, size_t author_size,
-                         char *cover_path, size_t cover_path_size);
+                         char *author, size_t author_size);
 bool crazypod_epub_prepare(const char *epub_path,
                            uint32_t source_size,
                            uint32_t source_mtime,
@@ -51,15 +50,11 @@ void crazypod_epub_background_anchor(uint32_t offset);
  * inside the anchored window. True while more remain. */
 bool crazypod_epub_background_step(void);
 bool crazypod_epub_background_pending(void);
-void crazypod_epub_text_path(const char *epub_path,
-                             char *text_path,
-                             size_t text_path_size);
 int crazypod_epub_chapter_count(void);
 bool crazypod_epub_chapter_get(int index, char *title,
                                size_t title_size, uint32_t *offset);
 void crazypod_epub_book_info(char *title, size_t title_size,
-                             char *author, size_t author_size,
-                             char *cover_path, size_t cover_path_size);
+                             char *author, size_t author_size);
 void crazypod_epub_remove_cache(const char *epub_path);
 /* One embedded illustration in an extracted chapter.
  * `offset` is the placeholder's byte offset inside the

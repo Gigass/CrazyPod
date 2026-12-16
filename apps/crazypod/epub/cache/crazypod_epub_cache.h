@@ -26,7 +26,6 @@ struct crazypod_epub_cache_book {
     uint32_t chapter_count;
     char title[96];
     char author[96];
-    char cover_path[MAX_PATH];
     struct crazypod_epub_cache_chapter
         chapters[CRAZYPOD_EPUB_CHAPTER_MAX];
 };
@@ -34,7 +33,6 @@ struct crazypod_epub_cache_book {
 struct crazypod_epub_cache_info {
     char title[96];
     char author[96];
-    char cover_path[MAX_PATH];
 };
 
 struct crazypod_epub_cache_paths {

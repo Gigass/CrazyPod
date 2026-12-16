@@ -10,7 +10,6 @@ enum crazypod_preview_motion_profile {
     CRAZYPOD_PREVIEW_PROFILE_MUSIC,
     CRAZYPOD_PREVIEW_PROFILE_PHOTOS,
     CRAZYPOD_PREVIEW_PROFILE_NOTES,
-    CRAZYPOD_PREVIEW_PROFILE_BOOKS,
 };
 
 struct crazypod_preview_motion_host {

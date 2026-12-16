@@ -108,8 +108,8 @@ static bool html_extract(const char *root, const char *source,
     close(input);
     result = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(result < 0 ||
-       !crazypod_epub_html_append_text(input_path, result,
-                                      false, NULL)) {
+       !crazypod_epub_html_append_text_ex(
+           input_path, result, false, NULL, NULL, NULL)) {
         if(result >= 0)
             close(result);
         remove(input_path);
@@ -351,7 +351,6 @@ static bool test_directory_book(const char *root, const char *book)
 {
     char title[96];
     char author[96];
-    char cover[MAX_PATH];
     char text_path[MAX_PATH];
     char chapter[MAX_PATH];
     char plain[MAX_PATH];
@@ -377,9 +376,8 @@ static bool test_directory_book(const char *root, const char *book)
         return false;
     if(!crazypod_epub_probe(
            book, 0, 0, title, sizeof(title),
-           author, sizeof(author), cover, sizeof(cover)) ||
-       title[0] == '\0' ||
-       (cover[0] != '\0' && !file_exists(cover)))
+           author, sizeof(author)) ||
+       title[0] == '\0')
         return false;
     if(!crazypod_epub_prepare(
            book, 0, 0, text_path, sizeof(text_path),
@@ -701,56 +699,6 @@ static bool test_image_classification(const char *root)
     epub_chapter_count = 0;
     chapter_images_chapter = -1;
 
-    /* PNG covers are not persisted (the cover decoder
-     * cannot read them); a stale persisted copy and its
-     * thumbnail are removed. JPEG covers still copy. */
-    {
-        char destination[MAX_PATH];
-        char stale[MAX_PATH];
-
-        crazypod_epub_cache_ensure_directory();
-        if(snprintf(path, sizeof(path),
-                    "%s/images/cover.png", directory) >=
-               (int)sizeof(path) ||
-           !write_test_file(path, "png", 3))
-            return false;
-        snprintf(stale, sizeof(stale),
-                 EPUB_CACHE_DIRECTORY
-                 "/%08lx.cover.png", 0x1234ul);
-        if(!write_test_file(stale, "old", 3))
-            return false;
-        snprintf(stale, sizeof(stale),
-                 EPUB_CACHE_DIRECTORY
-                 "/%08lx.cover.png.thumb", 0x1234ul);
-        if(!write_test_file(stale, "old", 3))
-            return false;
-        if(crazypod_epub_cover_persist(
-               0x1234u, book_root, path,
-               destination, sizeof(destination)) ||
-           destination[0] != '\0')
-            return false;
-        snprintf(stale, sizeof(stale),
-                 EPUB_CACHE_DIRECTORY
-                 "/%08lx.cover.png", 0x1234ul);
-        if(file_exists(stale))
-            return false;
-        snprintf(stale, sizeof(stale),
-                 EPUB_CACHE_DIRECTORY
-                 "/%08lx.cover.png.thumb", 0x1234ul);
-        if(file_exists(stale))
-            return false;
-        if(snprintf(path, sizeof(path),
-                    "%s/images/cover.jpg", directory) >=
-               (int)sizeof(path) ||
-           !write_test_file(path, "jpg", 3) ||
-           !crazypod_epub_cover_persist(
-               0x1234u, book_root, path,
-               destination, sizeof(destination)) ||
-           !file_exists(destination))
-            return false;
-        printf("png_cover_persist=skipped"
-               " jpg_cover_persist=ok\n");
-    }
     return true;
 }
 
@@ -832,7 +780,6 @@ int main(int argc, char **argv)
 
     printf("title=%s\n", epub_title);
     printf("author=%s\n", epub_author);
-    printf("cover=%s\n", epub_cover_source);
     printf("chapters=%d\n", epub_chapter_count);
     printf("text_bytes=%lld\n", (long long)output_size);
     for(i = 0; i < epub_chapter_count && i < 5; ++i)
@@ -842,9 +789,7 @@ int main(int argc, char **argv)
         struct stat source;
         char probe_title[96];
         char probe_author[96];
-        char probe_cover[MAX_PATH];
         char cached_text[MAX_PATH];
-        char resolved_text[MAX_PATH];
         uint32_t cached_text_size = 0;
         int saw_stage = 0;
 
@@ -853,17 +798,13 @@ int main(int argc, char **argv)
                argv[2], (uint32_t)source.st_size,
                (uint32_t)source.st_mtime,
                probe_title, sizeof(probe_title),
-               probe_author, sizeof(probe_author),
-               probe_cover, sizeof(probe_cover)) ||
-           probe_title[0] == '\0' ||
-           (probe_cover[0] != '\0' &&
-            !file_exists(probe_cover))) {
+               probe_author, sizeof(probe_author)) ||
+           probe_title[0] == '\0') {
             fprintf(stderr, "selective metadata probe failed\n");
             return 1;
         }
         printf("probe_title=%s\n", probe_title);
         printf("probe_author=%s\n", probe_author);
-        printf("probe_cover=%s\n", probe_cover);
         crazypod_epub_set_progress_callback(
             test_progress_callback, &saw_stage);
         if(!crazypod_epub_prepare(
@@ -884,12 +825,6 @@ int main(int argc, char **argv)
         }
         while(crazypod_epub_background_step())
             ;
-        crazypod_epub_text_path(
-            argv[2], resolved_text, sizeof(resolved_text));
-        if(strcmp(cached_text, resolved_text) != 0) {
-            fprintf(stderr, "cached text path mismatch\n");
-            return 1;
-        }
         progress_calls = 0;
         progress_last = 0;
         saw_stage = 0;

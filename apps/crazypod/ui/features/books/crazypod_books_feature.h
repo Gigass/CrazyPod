@@ -63,11 +63,11 @@ void crazypod_books_feature_flush_progress(void);
 void crazypod_books_feature_note_input(long now);
 /* Queue a deferred metadata probe (render-safe). */
 void crazypod_books_feature_request_probe(int index);
-/* Background slice (main loop): visible cover, deferred
- * probe, catalog idle flush, illustration decode or one
- * chapter extraction, in that priority order. True when
- * the caller should re-render (a probe or a visible
- * cover just landed). */
+/* Background slice (main loop): deferred probe,
+ * catalog idle flush, illustration decode or one
+ * chapter extraction, in that priority order. True
+ * when the caller should re-render (a probe just
+ * landed). */
 bool crazypod_books_feature_service_background(long now);
 bool crazypod_books_feature_opening_pending(void);
 bool crazypod_books_feature_background_pending(void);
@@ -83,9 +83,6 @@ bool crazypod_books_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,
     const struct crazypod_feature_input_context *context);
-void crazypod_books_feature_render_preview(
-    lv_obj_t *parent, const struct route_state *state,
-    const lv_font_t *metadata_font);
 void crazypod_books_feature_configure_runtime(
     const struct crazypod_books_runtime_host *host);
 void crazypod_books_feature_ensure_metadata(void);

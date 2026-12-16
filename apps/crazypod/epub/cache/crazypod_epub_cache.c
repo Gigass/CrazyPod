@@ -15,8 +15,7 @@
 #define EPUB_INFO_MAGIC 0x43504549u
 /* Version 9: the image sidecar (chNNN.img9) gains a
  * hidden flag for illustrations the reader cannot
- * show, and PNG covers are no longer persisted (the
- * cover decoder cannot read them). Chapter text is
+ * show. Chapter text is
  * byte-identical to version 8 and reading progress
  * keeps its format and offsets; metadata/info records
  * re-probe once and chapters without a .img9 sidecar
@@ -33,6 +32,9 @@ struct epub_cache_disk {
     uint32_t chapter_count;
     char title[96];
     char author[96];
+    /* Unused since covers stopped being displayed;
+     * kept so v9 records keep their size and checksum
+     * layout. Written empty, ignored on load. */
     char cover_path[MAX_PATH];
     struct crazypod_epub_cache_chapter
         chapters[CRAZYPOD_EPUB_CHAPTER_MAX];
@@ -47,6 +49,9 @@ struct epub_info_disk {
     char source_path[MAX_PATH];
     char title[96];
     char author[96];
+    /* Unused since covers stopped being displayed;
+     * kept so v9 records keep their size and checksum
+     * layout. Written empty, ignored on load. */
     char cover_path[MAX_PATH];
     uint32_t checksum;
 };
@@ -217,8 +222,6 @@ bool crazypod_epub_cache_load_book(
     book->chapter_count = cache_disk.chapter_count;
     snprintf(book->title, sizeof(book->title), "%s", cache_disk.title);
     snprintf(book->author, sizeof(book->author), "%s", cache_disk.author);
-    snprintf(book->cover_path, sizeof(book->cover_path),
-             "%s", cache_disk.cover_path);
     memcpy(book->chapters, cache_disk.chapters, sizeof(book->chapters));
     return true;
 }
@@ -241,8 +244,6 @@ bool crazypod_epub_cache_save_book(
     cache_disk.chapter_count = book->chapter_count;
     snprintf(cache_disk.title, sizeof(cache_disk.title), "%s", book->title);
     snprintf(cache_disk.author, sizeof(cache_disk.author), "%s", book->author);
-    snprintf(cache_disk.cover_path, sizeof(cache_disk.cover_path),
-             "%s", book->cover_path);
     memcpy(cache_disk.chapters, book->chapters, sizeof(cache_disk.chapters));
     cache_disk.checksum = cache_checksum(&cache_disk);
     return save_record(metadata_path, &cache_disk, sizeof(cache_disk));
@@ -265,17 +266,11 @@ bool crazypod_epub_cache_load_info(
         info_disk.source_mtime == source_mtime &&
         strcmp(info_disk.source_path, source_path) == 0 &&
         info_disk.checksum == info_checksum(&info_disk);
-    /* No file_exists(cover_path) stat on the probe-hit
-     * path: it ran per book while scrolling. A missing
-     * cover file degrades to the placeholder (or the
-     * thumbnail cache beside it still hits). */
     close(fd);
     if(!valid)
         return false;
     snprintf(info->title, sizeof(info->title), "%s", info_disk.title);
     snprintf(info->author, sizeof(info->author), "%s", info_disk.author);
-    snprintf(info->cover_path, sizeof(info->cover_path),
-             "%s", info_disk.cover_path);
     return true;
 }
 
@@ -293,8 +288,6 @@ bool crazypod_epub_cache_save_info(
              "%s", source_path);
     snprintf(info_disk.title, sizeof(info_disk.title), "%s", info->title);
     snprintf(info_disk.author, sizeof(info_disk.author), "%s", info->author);
-    snprintf(info_disk.cover_path, sizeof(info_disk.cover_path),
-             "%s", info->cover_path);
     info_disk.checksum = info_checksum(&info_disk);
     return save_record(info_path, &info_disk, sizeof(info_disk));
 }
