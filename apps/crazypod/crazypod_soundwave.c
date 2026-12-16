@@ -89,6 +89,21 @@ static int area_height(const lv_area_t *area)
     return (int)lv_area_get_height(area);
 }
 
+/* During DRAW_MAIN the layer clip is the invalid area
+ * being repainted. A progress-marker move or a popup
+ * sliding over the wave invalidates only a slice of the
+ * surface, yet every bar still created a draw task that
+ * LVGL then clipped away. Skip primitives that fall
+ * entirely outside the clip. */
+static bool outside_clip(
+    const lv_layer_t *layer, int x1, int y1, int x2, int y2)
+{
+    return x2 < layer->_clip_area.x1 ||
+           x1 > layer->_clip_area.x2 ||
+           y2 < layer->_clip_area.y1 ||
+           y1 > layer->_clip_area.y2;
+}
+
 static void draw_rect(lv_layer_t *layer, int x, int y,
                       int width, int height, int radius,
                       uint32_t color, lv_opa_t opacity)
@@ -97,6 +112,8 @@ static void draw_rect(lv_layer_t *layer, int x, int y,
     lv_area_t rectangle_area;
 
     if(width <= 0 || height <= 0 || opacity <= LV_OPA_MIN)
+        return;
+    if(outside_clip(layer, x, y, x + width - 1, y + height - 1))
         return;
     lv_draw_rect_dsc_init(&rectangle);
     rectangle.base.layer = layer;
@@ -125,8 +142,16 @@ static void draw_line_segment(lv_layer_t *layer,
                               lv_opa_t opacity, bool rounded)
 {
     lv_draw_line_dsc_t line;
+    int margin = width / 2 + 1;
 
     if(opacity <= LV_OPA_MIN)
+        return;
+    if(outside_clip(
+           layer,
+           (x1 < x2 ? x1 : x2) - margin,
+           (y1 < y2 ? y1 : y2) - margin,
+           (x1 > x2 ? x1 : x2) + margin,
+           (y1 > y2 ? y1 : y2) + margin))
         return;
     lv_draw_line_dsc_init(&line);
     line.base.layer = layer;

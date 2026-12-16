@@ -161,8 +161,7 @@ void crazypod_search_screen_render(
         title = context->item_title(state, index);
         label = make_label(row_box, title != NULL ? title : "",
                            context->metadata_font,
-                           selected ? highlight_ink(context)
-                                    : COLOR_WHITE,
+                           selected ? ink : COLOR_WHITE,
                            selected ? 255 : 195);
         lv_obj_set_width(label, 104);
         crazypod_ui_widget_align_row_label(
@@ -172,8 +171,7 @@ void crazypod_search_screen_render(
         marker = make_label(row_box,
                             selected ? LV_SYMBOL_PLAY : "",
                             &lv_font_montserrat_8,
-                            selected ? highlight_ink(context)
-                                     : COLOR_WHITE,
+                            selected ? ink : COLOR_WHITE,
                             selected ? 230 : 75);
         crazypod_ui_widget_align_row_label(
             marker, 128, CRAZYPOD_UI_ROW_LABEL_MARKER);

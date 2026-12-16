@@ -87,7 +87,8 @@ static lv_obj_t *make_label(
 
 static void hide_label(lv_obj_t *label)
 {
-    if(label != NULL)
+    if(label != NULL &&
+       !lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN))
         lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -95,9 +96,13 @@ static void set_context_label_text(lv_obj_t *label, const char *text)
 {
     if(label == NULL)
         return;
-    CP_LV_LABEL_SET_TEXT(label, text != NULL ? text : "");
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_line_space(label, 0, 0);
+    /* Long mode and line space are set once at creation;
+     * re-setting them (and identical text) on every lyric
+     * line only invalidates the label again. */
+    if(text == NULL)
+        text = "";
+    if(strcmp(lv_label_get_text(label), text) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
 }
 
 static int set_current_label_text(lv_obj_t *label, const char *text)
@@ -107,10 +112,10 @@ static int set_current_label_text(lv_obj_t *label, const char *text)
 
     if(label == NULL)
         return 0;
-    CP_LV_LABEL_SET_TEXT(label, text != NULL ? text : "");
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_line_space(
-        label, CRAZYPOD_NOW_LYRICS_CURRENT_LINE_SPACE, 0);
+    if(text == NULL)
+        text = "";
+    if(strcmp(lv_label_get_text(label), text) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
     font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
     lv_text_get_size(
         &size, lv_label_get_text(label), font, 0,
@@ -126,9 +131,16 @@ static void show_wrapped_label(
 {
     if(label == NULL)
         return;
-    lv_obj_set_pos(label, 0, y);
-    lv_obj_set_size(label, CRAZYPOD_NOW_LYRICS_WIDTH, height);
-    lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    /* Consecutive lines usually keep the same height
+     * class, so geometry is already correct; pos/size
+     * setters invalidate old and new rects regardless. */
+    if(lv_obj_get_x(label) != 0 || lv_obj_get_y(label) != y)
+        lv_obj_set_pos(label, 0, y);
+    if(lv_obj_get_width(label) != CRAZYPOD_NOW_LYRICS_WIDTH ||
+       lv_obj_get_height(label) != height)
+        lv_obj_set_size(label, CRAZYPOD_NOW_LYRICS_WIDTH, height);
+    if(lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void layout_lyrics(
@@ -353,7 +365,8 @@ void crazypod_now_screen_render(
             CRAZYPOD_NOW_COVER_X, CRAZYPOD_NOW_COVER_Y,
             CRAZYPOD_NOW_LYRICS_COVER_SIZE,
             lyrics_artwork, false);
-        make_box(context->parent, 134, 55, 1, 106, 0,
+        make_box(context->parent, 134, 55, 1,
+                 CRAZYPOD_NOW_LYRICS_COVER_SIZE, 0,
                  content_color, 38);
         if(lyrics_available) {
             if(cover_caption != NULL) {
@@ -438,6 +451,19 @@ void crazypod_now_screen_render(
                 view->lyrics_viewport, "",
                 context->lyrics_context_font,
                 content_color, 195);
+            lv_label_set_long_mode(
+                view->lyrics_previous, LV_LABEL_LONG_MODE_CLIP);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_previous, 0, 0);
+            lv_label_set_long_mode(
+                view->lyrics_current, LV_LABEL_LONG_MODE_WRAP);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_current,
+                CRAZYPOD_NOW_LYRICS_CURRENT_LINE_SPACE, 0);
+            lv_label_set_long_mode(
+                view->lyrics_next, LV_LABEL_LONG_MODE_CLIP);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_next, 0, 0);
             hide_label(view->lyrics_previous);
             hide_label(view->lyrics_current);
             hide_label(view->lyrics_next);
@@ -484,7 +510,7 @@ void crazypod_now_screen_render(
             lv_obj_set_pos(album, 144, 119);
 
             crazypod_ui_widget_icon(
-                context->parent, 190, 143,
+                context->parent, 202, 143,
                 CRAZYPOD_UI_ICON_HEART,
                 favorite ? COLOR_FAVORITE : content_color,
                 favorite ? LV_OPA_COVER : 165);
@@ -497,7 +523,7 @@ void crazypod_now_screen_render(
             else
                 mode_icon = CRAZYPOD_UI_ICON_PLAY;
             crazypod_ui_widget_icon(
-                context->parent, 215, 143, mode_icon,
+                context->parent, 227, 143, mode_icon,
                 crazypod_queue_repeat() != REPEAT_OFF ||
                 crazypod_queue_shuffle() ? COLOR_CYAN : content_color,
                 220);
@@ -527,13 +553,13 @@ void crazypod_now_screen_render(
     view->elapsed = make_label(context->parent, "0:00",
                              &lv_font_montserrat_10,
                              content_color, 215);
-    lv_obj_set_pos(view->elapsed, 30, 218);
+    lv_obj_set_pos(view->elapsed, 16, 218);
     view->remaining = make_label(context->parent, "-0:00",
                                &lv_font_montserrat_10,
                                content_color, 215);
     lv_obj_set_width(view->remaining, 60);
     lv_obj_set_style_text_align(view->remaining, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(view->remaining, 230, 218);
+    lv_obj_set_pos(view->remaining, 244, 218);
 }
 
 void crazypod_now_screen_reset(void)
