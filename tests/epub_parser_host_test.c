@@ -876,6 +876,90 @@ static bool test_image_classification(const char *root)
     return true;
 }
 
+
+/* Metadata record: version 10 stores only the book's
+ * chapters (header + count records + checksum), and a
+ * version 9 record with all 384 slots still loads --
+ * with its unused tail checksum-verified -- so books
+ * cached by the previous build do not re-parse. */
+static bool test_cache_record(void)
+{
+    static struct crazypod_epub_cache_chapter chapters[2];
+    static struct crazypod_epub_cache_chapter loaded_chapters[2];
+    static unsigned char record[65536];
+    struct crazypod_epub_cache_paths paths;
+    struct crazypod_epub_cache_book book;
+    struct crazypod_epub_cache_book loaded;
+    struct stat info;
+    size_t header_size = 16 + MAX_PATH + 8 + 96 + 96 + MAX_PATH;
+    size_t chapter_size = sizeof(chapters[0]);
+    size_t v10_size = header_size + 2 * chapter_size + 4;
+    size_t v9_size = header_size +
+        CRAZYPOD_EPUB_CHAPTER_MAX * chapter_size + 4;
+    uint32_t hash = 2166136261u;
+    size_t i;
+    int fd;
+
+    memset(&book, 0, sizeof(book));
+    memset(chapters, 0, sizeof(chapters));
+    book.text_size = 2 * CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    book.chapter_count = 2;
+    snprintf(book.title, sizeof(book.title), "%s", "Cache Test");
+    chapters[0].offset = 0;
+    snprintf(chapters[0].title, sizeof(chapters[0].title),
+             "%s", "One");
+    chapters[1].offset = CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    snprintf(chapters[1].title, sizeof(chapters[1].title),
+             "%s", "Two");
+    crazypod_epub_cache_ensure_directory();
+    crazypod_epub_cache_paths("/Books/cache-test.epub", &paths);
+    if(!crazypod_epub_cache_save_book(
+           "/Books/cache-test.epub", 123, 456, paths.metadata,
+           &book, chapters) ||
+       stat(paths.metadata, &info) != 0 ||
+       (size_t)info.st_size != v10_size ||
+       !crazypod_epub_cache_load_book(
+           "/Books/cache-test.epub", 123, 456, paths.text,
+           paths.metadata, &loaded, loaded_chapters) ||
+       loaded.chapter_count != 2 ||
+       strcmp(loaded.title, "Cache Test") != 0 ||
+       strcmp(loaded_chapters[1].title, "Two") != 0)
+        return false;
+    /* Rewrite the same record in version 9 layout. */
+    fd = open(paths.metadata, O_RDONLY);
+    if(fd < 0 || read(fd, record, v10_size) != (ssize_t)v10_size)
+        return false;
+    close(fd);
+    memset(record + header_size + 2 * chapter_size, 0,
+           v9_size - header_size - 2 * chapter_size);
+    record[4] = 9;
+    record[5] = record[6] = record[7] = 0;
+    for(i = 0; i < v9_size - 4; ++i) {
+        hash ^= record[i];
+        hash *= 16777619u;
+    }
+    memcpy(record + v9_size - 4, &hash, 4);
+    fd = open(paths.metadata, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0 || !write_exact(fd, record, v9_size))
+        return false;
+    close(fd);
+    memset(loaded_chapters, 0, sizeof(loaded_chapters));
+    if(!crazypod_epub_cache_load_book(
+           "/Books/cache-test.epub", 123, 456, paths.text,
+           paths.metadata, &loaded, loaded_chapters) ||
+       strcmp(loaded_chapters[0].title, "One") != 0)
+        return false;
+    /* A corrupted unused tail still fails the checksum. */
+    record[header_size + 300] ^= 1;
+    fd = open(paths.metadata, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0 || !write_exact(fd, record, v9_size))
+        return false;
+    close(fd);
+    return !crazypod_epub_cache_load_book(
+        "/Books/cache-test.epub", 123, 456, paths.text,
+        paths.metadata, &loaded, loaded_chapters);
+}
+
 int main(int argc, char **argv)
 {
     char opf_path[MAX_PATH];
@@ -900,6 +984,10 @@ int main(int argc, char **argv)
     }
     if(!test_big_chapter(argv[1])) {
         fprintf(stderr, "big chapter cap failed\n");
+        return 1;
+    }
+    if(!test_cache_record()) {
+        fprintf(stderr, "cache record failed\n");
         return 1;
     }
     if(!test_background_window(argv[1])) {
@@ -931,7 +1019,7 @@ int main(int argc, char **argv)
         return 1;
     }
     prepared_is_directory = true;
-    if(!parse_spine(argv[1], opf_path)) {
+    if(!parse_spine(argv[1], opf_path, false)) {
         fprintf(stderr, "package/spine parse failed\n");
         return 1;
     }
