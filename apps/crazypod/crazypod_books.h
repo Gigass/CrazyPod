@@ -78,6 +78,12 @@ typedef void (*crazypod_book_progress_callback)(
     int percent, const char *stage, void *context);
 
 void crazypod_books_init(void);
+/* The persisted catalog is not read during platform
+ * init; reading progress is. Entering Books calls this
+ * first: true when the catalog was loaded (or already
+ * was), false when the caller must fall back to the
+ * scanning loading page. */
+bool crazypod_books_ensure_catalog(void);
 void crazypod_books_scan(void);
 bool crazypod_books_scan_needed(void);
 void crazypod_books_invalidate_scan(void);

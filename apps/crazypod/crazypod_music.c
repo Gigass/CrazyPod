@@ -106,6 +106,11 @@ static struct mutex catalog_mutex;
  * write can happen outside catalog_mutex without losing a toggle
  * to a concurrent rescan. */
 static struct mutex favorites_save_mutex;
+/* Serializes the deferred boot catalog load: the idle
+ * slice, an entry-point ensure and the playback command
+ * thread can all race to be the one that loads it. */
+static struct mutex catalog_load_mutex;
+static bool catalog_load_pending;
 /* Wakes a scan/validation worker parked in
  * wait_for_scan_resume() when scanning resumes or aborts,
  * instead of polling the flags four times a second. */
@@ -1384,6 +1389,7 @@ void crazypod_music_init(void)
 {
     mutex_init(&catalog_mutex);
     mutex_init(&favorites_save_mutex);
+    mutex_init(&catalog_load_mutex);
     if(!scan_resume_semaphore_ready) {
         semaphore_init(&scan_resume_semaphore, 1, 0);
         scan_resume_semaphore_ready = true;
@@ -1411,19 +1417,76 @@ void crazypod_music_init(void)
            sizeof(catalog_fingerprint));
     memset(&scan_fingerprint, 0,
            sizeof(scan_fingerprint));
-    catalog_ready = music_cache_load();
-    /* The cache is atomically committed and checksum protected, so a clean
-     * boot can publish it immediately. USB remounts still request a source
-     * fingerprint validation through require_catalog_validation(). */
+    /* Do not read the persisted catalog here: it is the
+     * largest single file on the boot path (one fixed-size
+     * record per track, plus grouping sorts and the
+     * favorites file) and the desktop does not need it.
+     * It loads in the first idle slice after the desktop
+     * frame, or synchronously from
+     * crazypod_music_ensure_catalog_loaded() when the user
+     * enters a music surface first. Until then every
+     * catalog reader already reports an empty library
+     * through catalog_ready, exactly as it does while a
+     * scan is unpublished. */
+    catalog_ready = false;
+    catalog_load_pending = true;
     catalog_validation =
-        crazypod_music_catalog_validation_after_boot(catalog_ready);
-    if(catalog_ready) {
-        build_groups();
-        load_favorites();
-    }
+        crazypod_music_catalog_validation_after_boot(false);
     search_cache_generation = (unsigned)-1;
     search_cache_query[0] = '\0';
     search_result_count = 0;
+}
+
+bool crazypod_music_catalog_load_pending(void)
+{
+    bool pending;
+
+    mutex_lock(&catalog_load_mutex);
+    pending = catalog_load_pending;
+    mutex_unlock(&catalog_load_mutex);
+    return pending;
+}
+
+bool crazypod_music_ensure_catalog_loaded(void)
+{
+    bool ready;
+
+    mutex_lock(&catalog_load_mutex);
+    if(catalog_load_pending) {
+        bool loaded;
+
+        catalog_load_pending = false;
+        loaded = music_cache_load();
+        if(loaded) {
+            /* Grouping and favorites read the raw track
+             * table, so publish catalog_ready only after
+             * both, as the scan publish path does. */
+            build_groups();
+            load_favorites();
+        }
+        mutex_lock(&catalog_mutex);
+        /* A scan or invalidation that started while the
+         * load was in flight owns the catalog now; do
+         * not resurrect the pre-scan snapshot over it. */
+        if(!scanning && !validating) {
+            catalog_ready = loaded;
+            /* The cache is atomically committed and
+             * checksum protected, so a clean boot can
+             * trust it. USB remounts still request a
+             * source fingerprint validation through
+             * require_catalog_validation(), which also
+             * cancels a still-pending load. */
+            catalog_validation =
+                crazypod_music_catalog_validation_after_boot(
+                    loaded);
+        }
+        mutex_unlock(&catalog_mutex);
+    }
+    mutex_unlock(&catalog_load_mutex);
+    mutex_lock(&catalog_mutex);
+    ready = catalog_ready;
+    mutex_unlock(&catalog_mutex);
+    return ready;
 }
 
 void crazypod_music_scan(void)
@@ -1611,6 +1674,10 @@ bool crazypod_music_scan_async(void)
 {
     unsigned int id;
 
+    /* A scan supersedes the deferred cache load. */
+    mutex_lock(&catalog_load_mutex);
+    catalog_load_pending = false;
+    mutex_unlock(&catalog_load_mutex);
     mutex_lock(&catalog_mutex);
     if(scanning || validating) {
         mutex_unlock(&catalog_mutex);
@@ -1667,6 +1734,13 @@ bool crazypod_music_validate_catalog_async(void)
 
 void crazypod_music_require_catalog_validation(void)
 {
+    /* The host may have changed the media: a boot load
+     * that has not run yet must not publish the pre-USB
+     * cache as current. The rescan scheduled on USB
+     * disconnect rebuilds it. */
+    mutex_lock(&catalog_load_mutex);
+    catalog_load_pending = false;
+    mutex_unlock(&catalog_load_mutex);
     mutex_lock(&catalog_mutex);
     catalog_validation =
         crazypod_music_catalog_validation_after_mount(catalog_ready);
@@ -1744,6 +1818,9 @@ crazypod_music_scan_failure_reason(void)
 
 void crazypod_music_invalidate_catalog(void)
 {
+    mutex_lock(&catalog_load_mutex);
+    catalog_load_pending = false;
+    mutex_unlock(&catalog_load_mutex);
     mutex_lock(&catalog_mutex);
     ++catalog_epoch;
     catalog_ready = false;

@@ -89,7 +89,16 @@ void crazypod_runtime_services_configure(
 void crazypod_runtime_services_start(void)
 {
     screen_off_idle = false;
-    crazypod_miniapps_feature_rescan();
+    /* Request, do not run, the package scan: this runs
+     * between the boot screen and the desktop frame, and
+     * the scan walks three directories, loads the package
+     * index and CRC-verifies (then extracts) every changed
+     * .cpk. The tick services it one package per idle
+     * slice after the desktop is visible; entering the
+     * package or theme list completes it synchronously.
+     * The installed registry is already loaded, so the
+     * lists are correct for installed packages meanwhile. */
+    crazypod_miniapps_feature_request_rescan();
     crazypod_miniapp_alarm_initialize();
     crazypod_now_playing_theme_prepare();
     crazypod_now_capsule_refresh_material();
@@ -116,6 +125,8 @@ static int runtime_wait_ticks(long now)
     int status;
     int wait;
 
+    if(crazypod_music_catalog_load_pending())
+        return 1;
     if(crazypod_miniapps_feature_rescan_pending())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
     if(crazypod_lock_screen_is_locked()) {
@@ -264,7 +275,33 @@ void crazypod_runtime_services_tick(
 
     crazypod_miniapp_alarm_tick(
         crazypod_miniapp_host_epoch_seconds());
-    crazypod_miniapps_feature_service_rescan();
+    /* Deferred boot work, one slice per tick after the
+     * desktop frame: the persisted music catalog first
+     * (the capsule and lock screen read it), then one
+     * package of the mini-app scan. Entry points complete
+     * either synchronously, so this only warms them. */
+    if(crazypod_music_catalog_load_pending())
+        (void)crazypod_music_ensure_catalog_loaded();
+    else if(!crazypod_desktop_motion_active() &&
+            !crazypod_scene_transition_active()) {
+        /* A changed package's CRC/extract step is the
+         * heavy slice; keep it out of desktop scrolling
+         * and scene transitions. It resumes when idle,
+         * and list entry still completes it at once. */
+        bool rescan_pending =
+            crazypod_miniapps_feature_rescan_pending();
+
+        crazypod_miniapps_feature_service_rescan();
+        if(rescan_pending &&
+           !crazypod_miniapps_feature_rescan_pending()) {
+            crazypod_now_playing_theme_catalog_changed();
+            if(routed && !locked &&
+               (state->route == UTILITIES_ROUTE_MENU ||
+                state->route == DIY_ROUTE_NOW_PLAYING_THEMES) &&
+               render_route != NULL)
+                render_route(false);
+        }
+    }
 
     crazypod_music_set_scan_suspended(locked);
     crazypod_artwork_set_lock_suspended(

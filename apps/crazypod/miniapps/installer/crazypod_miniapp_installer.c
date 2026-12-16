@@ -418,9 +418,14 @@ int crazypod_miniapps_init(void)
     if(installer.initialized)
         return CRAZYPOD_MINIAPP_OK;
 
-    /* Keep init limited to publication recovery and the installed catalog.
-     * The UI performs the package scan explicitly after the boot screen is
-     * visible and before the desktop becomes interactive. */
+    /* Keep init limited to publication recovery and the
+     * installed catalog, which the desktop and the
+     * now-playing theme selection read. The package scan
+     * (directory walks, package-index load, and CRC
+     * verification plus extraction for any changed .cpk)
+     * is requested by the UI and stepped one package per
+     * idle tick after the desktop frame; entering the
+     * package list completes it synchronously. */
     crazypod_miniapp_stage_recover_all();
     result = crazypod_miniapp_registry_rebuild();
     installer.initialized = true;

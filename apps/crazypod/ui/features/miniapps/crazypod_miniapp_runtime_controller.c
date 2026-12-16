@@ -44,6 +44,14 @@ void crazypod_miniapp_runtime_service_rescan(void)
 {
     int result;
 
+    /* Installing a package while one is open fails with
+     * BUSY and the package would be skipped (and dropped
+     * from the package index) instead of deferred. Pause
+     * the stepped scan until the app closes; the boot
+     * scan now runs after the desktop frame, so this
+     * window exists on every boot, not just after USB. */
+    if(crazypod_miniapps_is_open())
+        return;
     if(runtime.rescan_requested && !crazypod_miniapps_rescan_active()) {
         result = crazypod_miniapps_rescan_begin();
         if(result == CRAZYPOD_MINIAPP_OK)
@@ -57,6 +65,14 @@ void crazypod_miniapp_runtime_service_rescan(void)
         return;
     if(!crazypod_miniapps_rescan_step())
         runtime.last_error = crazypod_miniapps_rescan_result();
+}
+
+void crazypod_miniapp_runtime_finish_rescan(void)
+{
+    if(crazypod_miniapps_is_open())
+        return;
+    while(crazypod_miniapp_runtime_rescan_pending())
+        crazypod_miniapp_runtime_service_rescan();
 }
 
 bool crazypod_miniapp_runtime_rescan_pending(void)

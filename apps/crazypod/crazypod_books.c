@@ -101,6 +101,11 @@ static bool book_utf8_bom[BOOKS_MAX];
 static int book_count;
 static bool books_scan_loaded;
 static bool books_scan_dirty;
+/* Boot defers the catalog file read until Books is
+ * first entered; scan_needed stays true until then so
+ * no caller mistakes the empty table for an empty
+ * library. */
+static bool books_catalog_load_pending;
 static int active_epub_index = -1;
 static bool progress_dirty;
 static bool catalog_dirty;
@@ -1456,10 +1461,20 @@ void crazypod_books_init(void)
     }
     if(migrate_legacy || repair_state)
         (void)state_save();
+    books_catalog_load_pending = true;
+}
+
+bool crazypod_books_ensure_catalog(void)
+{
+    if(!books_catalog_load_pending)
+        return books_scan_loaded && !books_scan_dirty;
+    books_catalog_load_pending = false;
     if(books_catalog_load()) {
         books_scan_loaded = true;
         books_scan_dirty = false;
+        return true;
     }
+    return false;
 }
 
 void crazypod_books_scan(void)
@@ -1497,6 +1512,7 @@ void crazypod_books_scan(void)
     reset_book_catalog();
     scan_directory(BOOKS_DIRECTORY, 0);
     scan_snapshot_count = 0;
+    books_catalog_load_pending = false;
     books_scan_loaded = true;
     books_scan_dirty = false;
     (void)books_catalog_save();
@@ -1519,6 +1535,7 @@ void crazypod_books_invalidate_scan(void)
     reset_chapter_weights(-1);
     crazypod_epub_forget_cached_state();
     books_state_directory_ready = false;
+    books_catalog_load_pending = false;
     books_scan_dirty = true;
     remove(BOOKS_CATALOG_TEMP);
     remove(BOOKS_CATALOG_PATH);

@@ -38,7 +38,6 @@
 #define CRAZYPOD_DIRECTORY "/.crazypod"
 #define CRAZYPOD_CACHE_DIRECTORY CRAZYPOD_DIRECTORY "/cache"
 #define CRAZYPOD_COVER_CACHE_DIRECTORY CRAZYPOD_CACHE_DIRECTORY "/CV10"
-#define CRAZYPOD_COVER_CACHE_SHARDS 16
 #define CRAZYPOD_ARTWORK_READY_PATH CRAZYPOD_CACHE_DIRECTORY "/artwork.ready"
 #define CRAZYPOD_ARTWORK_READY_TMP CRAZYPOD_CACHE_DIRECTORY "/artwork.rtmp"
 #define CRAZYPOD_ARTWORK_VALIDATE_PATH \
@@ -1662,7 +1661,6 @@ static void artwork_thread(void)
 void crazypod_artwork_init(void)
 {
     int i;
-    char shard_directory[MAX_PATH];
 
     memset(artwork_slots, 0, sizeof(artwork_slots));
     for(i = 0; i < CRAZYPOD_ARTWORK_SLOTS; ++i) {
@@ -1712,19 +1710,20 @@ void crazypod_artwork_init(void)
     mkdir(CRAZYPOD_DIRECTORY);
     mkdir(CRAZYPOD_CACHE_DIRECTORY);
     mkdir(CRAZYPOD_COVER_CACHE_DIRECTORY);
-    for(i = 0; i < CRAZYPOD_COVER_CACHE_SHARDS; ++i) {
-        snprintf(shard_directory, sizeof(shard_directory), "%s/%X",
-                 CRAZYPOD_COVER_CACHE_DIRECTORY, i);
-        mkdir(shard_directory);
-    }
+    /* The sixteen shard directories are not created
+     * here: each mkdir is a FAT directory walk on the
+     * boot path, and artwork_cache_store already creates
+     * the one shard it writes to. A load from a shard
+     * that does not exist yet is an ordinary cache miss. */
     artwork_validation_required =
         file_exists(CRAZYPOD_ARTWORK_VALIDATE_PATH) ||
         !file_exists(CRAZYPOD_ARTWORK_READY_PATH);
     if(artwork_media_cache_invalid()) {
         artwork_require_validation();
-        /* Complete an interrupted USB invalidation before the photo/video
-         * catalogs are loaded later in startup. Music has already refused
-         * its cache because the marker was present. */
+        /* Complete an interrupted USB invalidation before
+         * the deferred music/photo/video catalog loads run
+         * after the desktop frame or on first entry, so
+         * none of them can resurrect a pre-USB catalog. */
         remove(CRAZYPOD_MUSIC_CATALOG_TMP);
         remove(CRAZYPOD_MUSIC_CATALOG_PATH);
         remove(CRAZYPOD_PHOTO_CATALOG_TMP);
