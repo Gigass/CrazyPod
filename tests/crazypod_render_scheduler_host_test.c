@@ -11,6 +11,8 @@ static bool matching = true;
 static int refreshes;
 static int selection;
 static int previews;
+static int renders;
+static bool refresh_ok = true;
 static struct route_state route;
 static bool crazypod_menu_list_matches(enum crazypod_route id)
 { (void)id; return matching; }
@@ -27,9 +29,10 @@ static void crazypod_menu_preview_render(const struct route_state *s, bool anima
 
 static bool route_available(void) { return available; }
 static struct route_state *current_route(void) { return &route; }
-static void render_route(bool transition) { (void)transition; }
-static void refresh_rows(const struct route_state *s)
-{ ++refreshes; selection = s->selected; }
+static void render_route(bool transition)
+{ (void)transition; ++renders; }
+static bool refresh_rows(const struct route_state *s)
+{ ++refreshes; selection = s->selected; return refresh_ok; }
 
 int main(void)
 {
@@ -67,5 +70,13 @@ int main(void)
     matching = false;
     crazypod_render_scheduler_refresh_rows();
     assert(refreshes == 1);
+    /* Structural change: incremental refresh declines
+     * and the scheduler must fall back to full render. */
+    matching = true;
+    refresh_ok = false;
+    crazypod_render_scheduler_schedule_rows();
+    crazypod_render_scheduler_refresh_rows();
+    assert(refreshes == 2);
+    assert(renders == 1);
     return 0;
 }

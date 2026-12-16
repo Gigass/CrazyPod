@@ -365,15 +365,21 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     if(paused && !saved)
         crazypod_gameboy_core_clock_advance(
             (uint32_t)(current_tick - pause_tick) / HZ);
-    if(!saved && !crazypod_gameboy_save())
+    if(!saved && !crazypod_gameboy_save() &&
+       result == CRAZYPOD_GAMEBOY_OK)
         result = CRAZYPOD_GAMEBOY_IO_ERROR;
 
 cleanup:
     game_audio_stop();
     crazypod_gameboy_close();
     mixer_set_frequency(old_frequency);
-    if(!crazypod_audio_reserve_acquire())
-        panicf("audio reserve after gameboy");
+    if(!crazypod_audio_reserve_acquire()) {
+        int attempt;
+
+        for(attempt = 0; attempt < 10 &&
+             !crazypod_audio_reserve_acquire(); ++attempt)
+            sleep(1);
+    }
     if(!started && (old_audio_state & AUDIO_STATUS_PLAY)) {
         audio_play(old_elapsed, old_offset);
         if(old_audio_state & AUDIO_STATUS_PAUSE)

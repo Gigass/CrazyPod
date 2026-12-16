@@ -100,29 +100,30 @@ static bool push_route_state(
     return true;
 }
 
-void crazypod_route_actions_push_selected(
+bool crazypod_route_actions_push_selected(
     enum crazypod_route route, int group, int selected)
 {
     if(route == SETTINGS_ROUTE_MAIN_MENU_ACTIONS) {
         crazypod_choice_coordinator_show(
             CRAZYPOD_CHOICE_MAIN_MENU_ITEM_ACTIONS,
             group, selected);
-        return;
+        return true;
     }
     if(route == DIY_ROUTE_NOW_PLAYING_THEMES) {
         crazypod_choice_coordinator_show(
             CRAZYPOD_CHOICE_NOW_PLAYING_THEME,
             0, selected);
-        return;
+        return true;
     }
     if(crazypod_choice_coordinator_route_should_overlay(route)) {
         crazypod_choice_coordinator_show_route(
             route, group, selected);
-        return;
+        return true;
     }
     if(!push_route_state(route, group, selected))
-        return;
+        return false;
     transaction_render(true);
+    return true;
 }
 
 void crazypod_route_actions_push(
@@ -666,6 +667,28 @@ static bool activate_customize(struct route_state *state)
         state, &actions);
 }
 
+/* Catalogs shrink under a preserved selection
+ * (unfavorite, delete, rescan): clamp at every entry
+ * point so activation never acts out of range and a
+ * row is always selected. */
+static void clamp_selected(struct route_state *state)
+{
+    int count;
+
+    if(state == NULL || host.item_count == NULL)
+        return;
+    count = host.item_count(state);
+    if(count <= 0) {
+        if(state->selected < 0)
+            state->selected = 0;
+        return;
+    }
+    if(state->selected < 0)
+        state->selected = 0;
+    if(state->selected >= count)
+        state->selected = count - 1;
+}
+
 void crazypod_route_actions_activate(long now)
 {
     struct route_state *state = current_route();
@@ -673,6 +696,7 @@ void crazypod_route_actions_activate(long now)
 
     if(state == NULL)
         return;
+    clamp_selected(state);
     if(state->route == SETTINGS_ROUTE_MAIN_MENU &&
        crazypod_settings_feature_main_menu_reordering()) {
         enum crazypod_app_id id =
@@ -726,6 +750,7 @@ void crazypod_route_actions_activate_overlay_state(
     if(source == NULL)
         return;
     state = *source;
+    clamp_selected(&state);
     overlay_dispatch = true;
     overlay_changed = false;
     overlay_transition = false;
@@ -775,6 +800,7 @@ bool crazypod_route_actions_move(int direction, long now)
 
     if(state == NULL)
         return false;
+    clamp_selected(state);
     if(state->route == SETTINGS_ROUTE_MAIN_MENU &&
        crazypod_settings_feature_main_menu_reordering()) {
         int step = direction < 0 ? -1 : 1;

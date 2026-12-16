@@ -50,6 +50,10 @@ static void chip(
 
 static int bar_y(int gain)
 {
+    if(gain < -GAIN_MAX)
+        gain = -GAIN_MAX;
+    if(gain > GAIN_MAX)
+        gain = GAIN_MAX;
     return 124 - gain * 38 / GAIN_MAX;
 }
 
@@ -140,6 +144,11 @@ void crazypod_eq_studio_screen_render(
 
     for(index = 0; index < EQ_NUM_BANDS; ++index) {
         int gain = model->bands[index].gain;
+
+        if(gain < -GAIN_MAX)
+            gain = -GAIN_MAX;
+        if(gain > GAIN_MAX)
+            gain = GAIN_MAX;
         int absolute = gain < 0 ? -gain : gain;
         int height = absolute * 38 / GAIN_MAX;
         int x = 29 + index * 27;
@@ -172,9 +181,12 @@ void crazypod_eq_studio_screen_render(
             parent, fixed_labels[index], &lv_font_montserrat_8,
             index == model->band ? WHITE : MUTED,
             index == model->band ? 245 : 205);
-        lv_obj_set_width(label, 28);
+        /* Step is 27 px; a 28 px label overlapped its
+         * neighbours. Keep 1 px clearance and ellipsize. */
+        lv_obj_set_width(label, 26);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(label, x - 14, 159);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(label, x - 13, 159);
     }
 
     crazypod_ui_widget_box(

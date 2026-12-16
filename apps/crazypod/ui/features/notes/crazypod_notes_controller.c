@@ -195,7 +195,19 @@ void crazypod_notes_controller_discard(void)
 
 uint32_t crazypod_notes_controller_commit(void)
 {
-    uint32_t id = crazypod_note_save(
+    const char *title = editor.title;
+    const char *body = editor.body;
+    uint32_t id;
+
+    while(*title == ' ' || *title == '\t' || *title == '\n')
+        ++title;
+    while(*body == ' ' || *body == '\t' || *body == '\n')
+        ++body;
+    if(*title == '\0' && *body == '\0') {
+        crazypod_notes_controller_discard();
+        return 0;
+    }
+    id = crazypod_note_save(
         editor.source_id, editor.title, editor.body);
 
     if(id == 0) {

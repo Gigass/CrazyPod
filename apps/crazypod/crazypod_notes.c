@@ -789,7 +789,27 @@ uint32_t crazypod_note_duplicate(uint32_t id)
     if(source == NULL ||
        !crazypod_note_read_body(id, body_work, sizeof(body_work)))
         return 0;
-    snprintf(title, sizeof(title), CP_FMT("%.89s Copy"), source->title);
+    {
+        char base[90];
+        size_t used = 0;
+
+        while(source->title[used] != '\0' && used < 89) {
+            unsigned char lead =
+                (unsigned char)source->title[used];
+            size_t bytes = lead < 0x80 ? 1 :
+                (lead & 0xe0) == 0xc0 ? 2 :
+                (lead & 0xf0) == 0xe0 ? 3 :
+                (lead & 0xf8) == 0xf0 ? 4 : 1;
+
+            if(used + bytes > 89)
+                break;
+            memcpy(base + used, source->title + used, bytes);
+            used += bytes;
+        }
+        base[used] = '\0';
+        snprintf(title, sizeof(title),
+                 CP_FMT("%.89s Copy"), base);
+    }
     duplicate = crazypod_note_save(0, title, body_work);
     if(duplicate != 0 && source->pinned)
         crazypod_note_set_pinned(duplicate, true);

@@ -9,6 +9,7 @@ static struct {
     bool render_pending;
     bool rescan_requested;
     int last_error;
+    int last_error_index;
     long last_service_tick;
 } runtime;
 
@@ -66,6 +67,13 @@ bool crazypod_miniapp_runtime_rescan_pending(void)
 void crazypod_miniapp_runtime_note_error(int error)
 {
     runtime.last_error = error;
+    if(error == CRAZYPOD_MINIAPP_OK)
+        runtime.last_error_index = -1;
+}
+
+int crazypod_miniapp_runtime_last_error_index(void)
+{
+    return runtime.last_error_index;
 }
 
 int crazypod_miniapp_runtime_last_error(void)
@@ -156,7 +164,6 @@ crazypod_miniapp_runtime_service(
         }
     }
 
-    (void)crazypod_miniapps_take_ui_refresh();
     return false;
 }
 
@@ -171,6 +178,8 @@ bool crazypod_miniapp_runtime_activate(
     if(!action.handled)
         return false;
     crazypod_miniapp_runtime_note_error(action.error);
+    runtime.last_error_index =
+        action.opened ? -1 : action.selected;
     if(action.opened)
         host->push(MINIAPP_ROUTE_VIEW, action.selected);
     else if(state->route == UTILITIES_ROUTE_MENU)

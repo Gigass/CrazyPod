@@ -1,6 +1,7 @@
 #ifndef CRAZYPOD_MUSIC_FEATURE_H
 #define CRAZYPOD_MUSIC_FEATURE_H
 
+#include <stdbool.h>
 #include "lvgl.h"
 
 #include "../../../crazypod_music.h"
@@ -19,7 +20,7 @@ struct crazypod_music_library_host {
 struct crazypod_music_activation_host {
     void (*render)(bool transition);
     void (*push)(enum crazypod_route route, int group);
-    void (*push_selected)(
+    bool (*push_selected)(
         enum crazypod_route route, int group, int selected);
     int (*initial_album_index)(void);
     void (*request_now_playing)(void);
@@ -61,6 +62,8 @@ bool crazypod_music_feature_activate(
 bool crazypod_music_feature_copy_route_track(
     const struct route_state *state, int index,
     struct crazypod_track *track);
+bool crazypod_music_feature_item_is_current(
+    const struct route_state *state, int index);
 void crazypod_music_feature_render_album_flow(
     lv_obj_t *parent, const struct route_state *state,
     const lv_font_t *metadata_font);

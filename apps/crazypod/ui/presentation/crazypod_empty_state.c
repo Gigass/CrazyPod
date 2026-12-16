@@ -14,6 +14,15 @@ void crazypod_empty_state_render(
     lv_obj_t *parent, const char *symbol,
     const char *title, const char *message)
 {
+    crazypod_empty_state_render_area(
+        parent, 0, LCD_WIDTH, symbol, title, message);
+}
+
+void crazypod_empty_state_render_area(
+    lv_obj_t *parent, int area_x, int area_width,
+    const char *symbol, const char *title,
+    const char *message)
+{
     bool has_symbol = symbol != NULL && symbol[0] != '\0';
     lv_obj_t *root;
     lv_obj_t *panel;
@@ -32,9 +41,17 @@ void crazypod_empty_state_render(
         message, &lv_font_montserrat_8);
     if(content_width > measured_width)
         measured_width = content_width;
+    if(area_width <= 0 || area_width > LCD_WIDTH)
+        area_width = LCD_WIDTH;
+    if(area_x < 0)
+        area_x = 0;
+    if(area_x + area_width > LCD_WIDTH)
+        area_x = LCD_WIDTH - area_width;
     geometry = crazypod_popup_centered_geometry(
         crazypod_popup_clamp_width(
-            measured_width, 18, 168, LCD_WIDTH - 32),
+            measured_width, 18,
+            area_width - 16 < 168 ? area_width - 16 : 168,
+            area_width - 16),
         1);
     content_width = geometry.width - 28;
     message_height = crazypod_popup_wrapped_text_height(
@@ -50,6 +67,7 @@ void crazypod_empty_state_render(
             crazypod_ui_widget_resolve_font(
                 title, &lv_font_montserrat_12)) +
         8 + message_height + 16);
+    geometry.x = area_x + (area_width - geometry.width) / 2;
     root = crazypod_ui_widget_box(
         parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);

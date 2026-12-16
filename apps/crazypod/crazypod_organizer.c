@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "dir.h"
 #include "file.h"
@@ -302,18 +303,98 @@ static int read_unfolded_line(int fd, char *line, size_t size,
 static const char *property_value(const char *line, const char *name)
 {
     const char *colon;
+    const char *dot;
     size_t length = strlen(name);
-    if(strncmp(line, name, length) != 0)
-        return NULL;
+    size_t i;
+
+    /* Grouped properties (item1.TEL) and lowercase
+     * names are common in exported vCards. */
+    dot = strchr(line, '.');
+    colon = strchr(line, ':');
+    if(dot != NULL && (colon == NULL || dot < colon) &&
+       strchr(line, ';') == NULL)
+        line = dot + 1;
+    for(i = 0; i < length; ++i) {
+        char left = line[i];
+        char right = name[i];
+
+        if(left >= 'a' && left <= 'z')
+            left = (char)(left - 'a' + 'A');
+        if(right >= 'a' && right <= 'z')
+            right = (char)(right - 'a' + 'A');
+        if(left != right)
+            return NULL;
+    }
     if(line[length] != ':' && line[length] != ';')
         return NULL;
     colon = strchr(line + length, ':');
     return colon != NULL ? colon + 1 : NULL;
 }
 
+static bool property_is_quoted_printable(const char *line)
+{
+    const char *colon = strchr(line, ':');
+    const char *cursor;
+
+    if(colon == NULL)
+        return false;
+    for(cursor = line; cursor < colon; ++cursor) {
+        if((cursor[0] == 'Q' || cursor[0] == 'q') &&
+           strncasecmp(cursor, "QUOTED-PRINTABLE", 16) == 0)
+            return true;
+    }
+    return false;
+}
+
+static int hex_value(char value)
+{
+    if(value >= '0' && value <= '9')
+        return value - '0';
+    if(value >= 'a' && value <= 'f')
+        return value - 'a' + 10;
+    if(value >= 'A' && value <= 'F')
+        return value - 'A' + 10;
+    return -1;
+}
+
 static void copy_text(char *destination, size_t size, const char *source)
 {
-    snprintf(destination, size, "%s", source != NULL ? source : "");
+    size_t used = 0;
+
+    if(size == 0)
+        return;
+    if(source == NULL)
+        source = "";
+    while(source[used] != '\0') {
+        unsigned char lead = (unsigned char)source[used];
+        size_t bytes = lead < 0x80 ? 1 :
+            (lead & 0xe0) == 0xc0 ? 2 :
+            (lead & 0xf0) == 0xe0 ? 3 :
+            (lead & 0xf8) == 0xf0 ? 4 : 1;
+
+        if(used + bytes >= size)
+            break;
+        memcpy(destination + used, source + used, bytes);
+        used += bytes;
+    }
+    destination[used] = '\0';
+}
+
+static bool valid_time_text(const char *time)
+{
+    int hour;
+    int minute;
+
+    if(time == NULL || strlen(time) != 5 || time[2] != ':')
+        return false;
+    if(time[0] < '0' || time[0] > '9' ||
+       time[1] < '0' || time[1] > '9' ||
+       time[3] < '0' || time[3] > '9' ||
+       time[4] < '0' || time[4] > '9')
+        return false;
+    hour = (time[0] - '0') * 10 + time[1] - '0';
+    minute = (time[3] - '0') * 10 + time[4] - '0';
+    return hour <= 23 && minute <= 59;
 }
 
 static void copy_unescaped_text(char *destination, size_t size,
@@ -332,7 +413,41 @@ static void copy_unescaped_text(char *destination, size_t size,
         }
         destination[output++] = value;
     }
+    while(output > 0 &&
+          ((unsigned char)destination[output] & 0xc0) == 0x80)
+        --output;
     destination[output] = '\0';
+}
+
+static void copy_property_text(
+    char *destination, size_t size, const char *line,
+    const char *value)
+{
+    char decoded[ORGANIZER_LINE_SIZE];
+    size_t output = 0;
+
+    if(value == NULL) {
+        if(size > 0)
+            destination[0] = '\0';
+        return;
+    }
+    if(!property_is_quoted_printable(line)) {
+        copy_unescaped_text(destination, size, value);
+        return;
+    }
+    while(*value != '\0' && output + 1 < sizeof(decoded)) {
+        if(value[0] == '=' &&
+            hex_value(value[1]) >= 0 &&
+            hex_value(value[2]) >= 0) {
+            decoded[output++] = (char)(
+                hex_value(value[1]) * 16 + hex_value(value[2]));
+            value += 3;
+        }
+        else
+            decoded[output++] = *value++;
+    }
+    decoded[output] = '\0';
+    copy_unescaped_text(destination, size, decoded);
 }
 
 static bool valid_date(int date)
@@ -415,7 +530,9 @@ static void load_local_events(void)
         memset(event, 0, sizeof(*event));
         event->id = stored->id;
         event->date = stored->date;
-        copy_text(event->time, sizeof(event->time), stored->time);
+        copy_text(event->time, sizeof(event->time),
+                  valid_time_text(stored->time)
+                      ? stored->time : "");
         copy_text(event->summary, sizeof(event->summary),
                   stored->summary[0] != '\0'
                       ? stored->summary : CP_TR("Calendar Event"));
@@ -498,13 +615,44 @@ static void parse_vcard(const char *path)
         }
         else if(active &&
                 (value = property_value(line, "FN")) != NULL)
-            copy_unescaped_text(current.name, sizeof(current.name), value);
+            copy_property_text(
+                current.name, sizeof(current.name), line, value);
+        else if(active && current.name[0] == '\0' &&
+                (value = property_value(line, "N")) != NULL) {
+            /* N is Family;Given;... when FN is absent. */
+            char structured[128];
+            char *separator;
+
+            copy_property_text(
+                structured, sizeof(structured), line, value);
+            separator = strchr(structured, ';');
+            if(separator != NULL && separator[1] != '\0') {
+                char given[64];
+                char *end;
+
+                copy_text(given, sizeof(given), separator + 1);
+                end = strchr(given, ';');
+                if(end != NULL)
+                    *end = '\0';
+                *separator = '\0';
+                snprintf(current.name, sizeof(current.name),
+                         "%s %s", given, structured);
+            }
+            else
+                copy_text(current.name, sizeof(current.name),
+                          structured);
+        }
         else if(active && current.phone[0] == '\0' &&
-                (value = property_value(line, "TEL")) != NULL)
-            copy_unescaped_text(current.phone, sizeof(current.phone), value);
+                (value = property_value(line, "TEL")) != NULL) {
+            if(strncasecmp(value, "tel:", 4) == 0)
+                value += 4;
+            copy_property_text(
+                current.phone, sizeof(current.phone), line, value);
+        }
         else if(active && current.email[0] == '\0' &&
                 (value = property_value(line, "EMAIL")) != NULL)
-            copy_unescaped_text(current.email, sizeof(current.email), value);
+            copy_property_text(
+                current.email, sizeof(current.email), line, value);
     }
     close(fd);
 }
@@ -514,16 +662,28 @@ static int parse_date(const char *value, char *time, size_t time_size)
     int year;
     int month;
     int day;
-    if(value == NULL || strlen(value) < 8)
+    int i;
+
+    if(value == NULL || strlen(value) < 8 || time_size == 0)
         return 0;
+    for(i = 0; i < 8; ++i) {
+        if(value[i] < '0' || value[i] > '9')
+            return 0;
+    }
     year = (value[0] - '0') * 1000 + (value[1] - '0') * 100 +
            (value[2] - '0') * 10 + value[3] - '0';
     month = (value[4] - '0') * 10 + value[5] - '0';
     day = (value[6] - '0') * 10 + value[7] - '0';
     time[0] = '\0';
     if(strlen(value) >= 13 && value[8] == 'T') {
-        snprintf(time, time_size, "%c%c:%c%c",
+        char candidate[6];
+
+        snprintf(candidate, sizeof(candidate), "%c%c:%c%c",
                  value[9], value[10], value[11], value[12]);
+        /* Invalid imported times become all-day instead
+         * of displaying/sorting as 25:99. */
+        if(valid_time_text(candidate))
+            copy_text(time, time_size, candidate);
     }
     return year * 10000 + month * 100 + day;
 }
@@ -571,8 +731,8 @@ static void parse_ics(const char *path)
                                       sizeof(current.time));
         else if(active &&
                 (value = property_value(line, "SUMMARY")) != NULL)
-            copy_unescaped_text(current.summary,
-                                sizeof(current.summary), value);
+            copy_property_text(current.summary,
+                               sizeof(current.summary), line, value);
     }
     close(fd);
 }

@@ -556,7 +556,7 @@ void crazypod_now_capsule_update(
     }
     crazypod_now_capsule_update_artwork(track);
     if(length_ms > 0) {
-        width = 171 * elapsed_ms / length_ms;
+        width = (int)(171u * (uint64_t)elapsed_ms / length_ms);
         if(width < 6)
             width = 6;
         if(width > 171)

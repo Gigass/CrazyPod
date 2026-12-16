@@ -15,7 +15,7 @@ struct crazypod_customize_activation_host {
     void (*render)(bool transition);
     void (*operation_failed)(void);
     void (*push)(enum crazypod_route route, int group);
-    void (*push_selected)(
+    bool (*push_selected)(
         enum crazypod_route route, int group, int selected);
     void (*pop)(void);
     void (*appearance_changed)(void);

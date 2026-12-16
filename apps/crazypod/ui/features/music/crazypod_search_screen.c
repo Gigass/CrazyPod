@@ -5,6 +5,7 @@
 #ifdef IPOD_6G
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -115,9 +116,26 @@ void crazypod_search_screen_render(
                        context->query[0] != '\0' ? ink : COLOR_WHITE,
                        context->query[0] != '\0' ? 235 : 155);
     lv_obj_set_pos(label, 10, 12);
-    label = make_label(query_box,
+    {
+        /* Show the tail of a long query (the part just
+         * typed) instead of dots truncating it away. */
+        static char query_tail[64];
+        const char *query = context->query;
+        size_t length = strlen(query);
+
+        if(length > 12) {
+            size_t start = length - 12;
+
+            while(query[start] != '\0' &&
+                  ((unsigned char)query[start] & 0xc0) == 0x80)
+                ++start;
+            snprintf(query_tail, sizeof(query_tail),
+                     "...%s", query + start);
+            query = query_tail;
+        }
+        label = make_label(query_box,
                        context->query[0] != '\0'
-                           ? context->query : CP_TR("Start typing"),
+                           ? query : CP_TR("Start typing"),
                        context->metadata_font,
                        context->query[0] != '\0' ? ink : COLOR_WHITE,
                        context->query[0] != '\0' ? 255 : 180);
@@ -125,6 +143,7 @@ void crazypod_search_screen_render(
     lv_obj_set_width(label, 92);
     lv_obj_set_height(label, 23);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    }
 
     start = crazypod_ui_menu_window_start(
         count, state->selected, CRAZYPOD_VISIBLE_ROWS);

@@ -71,7 +71,8 @@ int crazypod_notes_feature_item_count(
         int lines = crazypod_ui_text_note_line_count(
             crazypod_notes_controller_reader_body());
 
-        return lines > 9 ? lines - 8 : 1;
+        return lines > CRAZYPOD_NOTE_WINDOW_LINES
+            ? lines - CRAZYPOD_NOTE_WINDOW_LINES + 1 : 1;
     }
     case NOTES_ROUTE_ACTIONS:
         return 4;

@@ -268,7 +268,7 @@ void crazypod_usb_prompt_show(unsigned request)
     geometry = crazypod_popup_centered_geometry(
         crazypod_popup_clamp_width(
             content_width, 0, 236, LCD_WIDTH - 32),
-        options_y + option_height + 11);
+        options_y + option_height + 27);
     if(prompt.light) {
         int offset = (LCD_HEIGHT - 32 - geometry.height) / 2;
 
@@ -353,6 +353,18 @@ void crazypod_usb_prompt_show(unsigned request)
             group_x + symbol_column_width + text_gap +
                 label_width + text_gap,
             CRAZYPOD_UI_ROW_LABEL_MARKER);
+    }
+    {
+        lv_obj_t *hint = make_label(
+            prompt.panel,
+            CP_TR("No choice in 5s: Charge"),
+            &lv_font_montserrat_8, ink, 150);
+
+        lv_obj_set_width(hint, geometry.width - 2 * option_inset);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(
+            hint, option_inset, options_y + option_height + 6);
     }
     refresh_prompt();
     if(prompt.callbacks.animate_panel != NULL)

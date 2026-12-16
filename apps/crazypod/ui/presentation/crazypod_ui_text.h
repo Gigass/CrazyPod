@@ -3,7 +3,13 @@
 
 #include <stddef.h>
 
+/* Reader paper is 126 px tall at a 17 px line height:
+ * seven whole lines are visible. */
+#define CRAZYPOD_NOTE_WINDOW_LINES 7
+
 int crazypod_ui_text_character_size(const char *text);
+void crazypod_ui_text_copy_truncated(
+    char *destination, size_t size, const char *source);
 int crazypod_ui_text_note_line_count(const char *body);
 void crazypod_ui_text_note_window(const char *body, int first_line,
                                   char *output, size_t size);

@@ -27,7 +27,7 @@ struct crazypod_books_runtime_host {
     void (*present)(void);
     void (*finish_transition)(void);
     void (*render_route)(bool transition);
-    void (*push_reader)(int book_index);
+    bool (*push_reader)(int book_index);
     long (*now)(void);
 };
 
@@ -47,6 +47,8 @@ bool crazypod_books_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
 enum crazypod_menu_icon crazypod_books_feature_item_icon(
+    const struct route_state *state, int index);
+bool crazypod_books_feature_item_is_current(
     const struct route_state *state, int index);
 bool crazypod_books_feature_activate(
     const struct route_state *state,
@@ -87,7 +89,7 @@ void crazypod_books_feature_configure_runtime(
     const struct crazypod_books_runtime_host *host);
 void crazypod_books_feature_ensure_metadata(void);
 void crazypod_books_feature_invalidate_metadata(void);
-void crazypod_books_feature_apply_font_size(int value);
+bool crazypod_books_feature_apply_font_size(int value);
 void crazypod_books_feature_begin_reader(
     int index, uint32_t offset);
 void crazypod_books_feature_turn_page(int direction);

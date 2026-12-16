@@ -283,10 +283,21 @@ static void draw_video_controls(
     crazypod_video_engine_redraw();
 }
 
+static const char *video_transient_message;
+static long video_transient_until;
+
 static void reveal_video_controls(
     const struct crazypod_video_catalog_entry *video,
     bool paused, const char *message, long *hide_tick)
 {
+    if(message != NULL) {
+        /* The periodic control redraw runs every 250 ms
+         * and used to replace the message with NULL, so
+         * RESUMED / seek / volume hints only flashed.
+         * Keep each message for 1.5 s. */
+        video_transient_message = message;
+        video_transient_until = current_tick + HZ * 3 / 2;
+    }
     draw_video_controls(video, paused, message);
     *hide_tick = current_tick + CRAZYPOD_VIDEO_CONTROLS_TIMEOUT;
 }
@@ -685,6 +696,13 @@ enum crazypod_video_result crazypod_video_play(int index)
             const char *message =
                 clock_stalled ? CP_TR("CLOCK STALLED") : NULL;
 
+            if(video_transient_message != NULL) {
+                if(TIME_BEFORE(
+                       current_tick, video_transient_until))
+                    message = video_transient_message;
+                else
+                    video_transient_message = NULL;
+            }
             if(screenshot_message != NULL) {
                 if(TIME_BEFORE(
                        current_tick,
@@ -749,6 +767,22 @@ enum crazypod_video_result crazypod_video_play(int index)
         }
         if(base == BUTTON_MENU && (button & BUTTON_REL)) {
             break;
+        }
+        if(base == BUTTON_SELECT && (button & BUTTON_REL)) {
+            /* SELECT used to do nothing at all. Toggle the
+             * control layer so it also serves as the way to
+             * bring controls back. */
+            if(controls_visible && !paused) {
+                hide_video_controls();
+                controls_visible = false;
+            }
+            else {
+                reveal_video_controls(
+                    video, paused, NULL, &controls_hide_tick);
+                controls_visible = true;
+                last_draw_tick = current_tick;
+            }
+            continue;
         }
         if(base == BUTTON_PLAY && (button & BUTTON_REL)) {
             if(paused) {
@@ -845,8 +879,15 @@ cleanup:
     else
         crazypod_video_engine_close();
     video_engine_release_audio_buffer();
-    if(!crazypod_audio_reserve_acquire())
-        panicf("audio reserve after video");
+    if(!crazypod_audio_reserve_acquire()) {
+        int attempt;
+
+        /* Degrade instead of panicking: retry briefly,
+         * then return to the UI without the reserve. */
+        for(attempt = 0; attempt < 10 &&
+             !crazypod_audio_reserve_acquire(); ++attempt)
+            sleep(1);
+    }
     if(!engine_started && resume_audio) {
         audio_play(resume_elapsed, resume_offset);
         if(resume_paused)

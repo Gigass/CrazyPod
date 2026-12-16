@@ -52,7 +52,7 @@ bool crazypod_appearance_valid(const struct crazypod_appearance *value);
 bool crazypod_appearance_set(const struct crazypod_appearance *value);
 bool crazypod_appearance_set_value(enum crazypod_appearance_field field,
                                    int value);
-void crazypod_appearance_set_icon_theme(int theme);
+bool crazypod_appearance_set_icon_theme(int theme);
 bool crazypod_appearance_set_wallpaper(
     enum crazypod_appearance_field field, const char *path);
 bool crazypod_appearance_take_lock_inheritance_migration(void);

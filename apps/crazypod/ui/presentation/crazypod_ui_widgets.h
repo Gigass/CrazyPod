@@ -46,6 +46,7 @@ void crazypod_ui_widget_icon_set(lv_obj_t *obj,
 void crazypod_ui_widget_icon_set_color(lv_obj_t *obj, uint32_t color);
 void crazypod_ui_widget_set_light_mode(bool light);
 void crazypod_ui_widget_light_layer_push(lv_obj_t *obj);
+void crazypod_ui_widget_light_layer_remove(lv_obj_t *obj);
 void crazypod_ui_widget_light_layer_clear(void);
 bool crazypod_ui_widget_light_mode(void);
 

@@ -16,7 +16,7 @@ struct crazypod_books_workflow_host {
     void (*present)(void);
     void (*finish_transition)(void);
     void (*render_route)(bool transition);
-    void (*push_reader)(int book_index);
+    bool (*push_reader)(int book_index);
     long (*now)(void);
 };
 
@@ -25,7 +25,7 @@ void crazypod_books_workflow_configure(
 void crazypod_books_workflow_reset_view(void);
 void crazypod_books_workflow_invalidate_metadata(void);
 void crazypod_books_workflow_ensure_metadata(void);
-void crazypod_books_workflow_apply_font_size(int value);
+bool crazypod_books_workflow_apply_font_size(int value);
 bool crazypod_books_workflow_prepare_book(int index);
 void crazypod_books_workflow_begin_reader(
     int index, uint32_t offset);

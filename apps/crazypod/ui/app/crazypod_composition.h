@@ -25,7 +25,7 @@ struct crazypod_composition_host {
     void (*boost)(int ticks);
     void (*set_boost)(bool enabled);
     void (*close_product)(void);
-    void (*refresh_menu_rows)(
+    bool (*refresh_menu_rows)(
         const struct route_state *state);
     void (*begin_music_scan)(void);
     void (*show_lock)(bool turn_display_off);

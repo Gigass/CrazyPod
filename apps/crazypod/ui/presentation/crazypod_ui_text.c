@@ -3,8 +3,35 @@
 
 #include "crazypod_ui_text.h"
 
-#define CRAZYPOD_NOTE_WRAP_COLUMNS 34
-#define CRAZYPOD_NOTE_WINDOW_LINES 9
+/* 282 px label: a CJK glyph is ~14 px, ASCII ~7 px,
+ * so one visual line holds about 40 half-width units. */
+#define CRAZYPOD_NOTE_WRAP_UNITS 40
+
+static int note_character_units(const char *text)
+{
+    return (unsigned char)text[0] < 0x80 ? 1 : 2;
+}
+
+void crazypod_ui_text_copy_truncated(
+    char *destination, size_t size, const char *source)
+{
+    size_t used = 0;
+
+    if(destination == NULL || size == 0)
+        return;
+    destination[0] = '\0';
+    if(source == NULL)
+        return;
+    while(source[used] != '\0') {
+        int bytes = crazypod_ui_text_character_size(source + used);
+
+        if(used + (size_t)bytes >= size)
+            break;
+        used += (size_t)bytes;
+    }
+    memcpy(destination, source, used);
+    destination[used] = '\0';
+}
 
 int crazypod_ui_text_character_size(const char *text)
 {
@@ -30,20 +57,21 @@ int crazypod_ui_text_note_line_count(const char *body)
     int lines = 1;
 
     while(cursor != NULL && *cursor != '\0') {
-        int bytes;
+        int units;
+
         if(*cursor == '\n') {
             ++lines;
             column = 0;
             ++cursor;
             continue;
         }
-        bytes = crazypod_ui_text_character_size(cursor);
-        cursor += bytes;
-        ++column;
-        if(column >= CRAZYPOD_NOTE_WRAP_COLUMNS) {
+        units = note_character_units(cursor);
+        if(column + units > CRAZYPOD_NOTE_WRAP_UNITS) {
             ++lines;
             column = 0;
         }
+        column += units;
+        cursor += crazypod_ui_text_character_size(cursor);
     }
     return lines;
 }
@@ -56,29 +84,44 @@ void crazypod_ui_text_note_window(const char *body, int first_line,
     int line = 0;
     int column = 0;
 
-    if(size == 0)
+    if(output == NULL || size == 0)
         return;
+    output[0] = '\0';
+    if(first_line < 0)
+        first_line = 0;
     while(cursor != NULL && *cursor != '\0' &&
           line < first_line + CRAZYPOD_NOTE_WINDOW_LINES) {
         int bytes;
+        int units;
         bool newline = *cursor == '\n';
 
-        if(newline)
-            bytes = 1;
-        else
-            bytes = crazypod_ui_text_character_size(cursor);
-        if(line >= first_line) {
+        bytes = newline ? 1 :
+            crazypod_ui_text_character_size(cursor);
+        units = newline ? 0 : note_character_units(cursor);
+        if(!newline &&
+           column + units > CRAZYPOD_NOTE_WRAP_UNITS) {
+            if(line >= first_line && used + 1 < size)
+                output[used++] = '\n';
+            ++line;
+            column = 0;
+            if(line >= first_line + CRAZYPOD_NOTE_WINDOW_LINES)
+                break;
+        }
+        if(line >= first_line &&
+           !(newline &&
+             line >= first_line + CRAZYPOD_NOTE_WINDOW_LINES - 1)) {
             int i;
+
             for(i = 0; i < bytes && used + 1 < size; ++i)
                 output[used++] = cursor[i];
         }
         cursor += bytes;
-        if(newline || ++column >= CRAZYPOD_NOTE_WRAP_COLUMNS) {
-            if(!newline && line >= first_line && used + 1 < size)
-                output[used++] = '\n';
+        if(newline) {
             ++line;
             column = 0;
         }
+        else
+            column += units;
     }
     output[used] = '\0';
 }
@@ -93,10 +136,17 @@ const char *crazypod_ui_text_with_cursor(const char *text, size_t cursor,
     length = strlen(text);
     if(cursor > length)
         cursor = length;
-    if(length + 2 > size)
+    if(length + 2 > size) {
         length = size - 2;
+        while(length > 0 &&
+              ((unsigned char)text[length] & 0xc0) == 0x80)
+            --length;
+    }
     if(cursor > length)
         cursor = length;
+    while(cursor > 0 && cursor < length &&
+          ((unsigned char)text[cursor] & 0xc0) == 0x80)
+        --cursor;
     memcpy(output, text, cursor);
     output[cursor] = '|';
     memcpy(output + cursor + 1, text + cursor, length - cursor);
@@ -113,9 +163,16 @@ void crazypod_ui_text_append(char *buffer, size_t size, const char *text)
     if(used >= size - 1 || text == NULL)
         return;
     available = size - used - 1;
-    while(copied < available && text[copied] != '\0') {
-        buffer[used + copied] = text[copied];
-        ++copied;
+    while(text[copied] != '\0') {
+        int bytes = crazypod_ui_text_character_size(text + copied);
+        int i;
+
+        if(copied + (size_t)bytes > available)
+            break;
+        for(i = 0; i < bytes; ++i)
+            buffer[used + copied + (size_t)i] =
+                text[copied + (size_t)i];
+        copied += (size_t)bytes;
     }
     buffer[used + copied] = '\0';
 }
@@ -143,8 +200,12 @@ void crazypod_ui_text_insert(char *buffer, size_t size,
         return;
     if(*cursor > length)
         *cursor = length;
-    if(insert_length > size - length - 1)
+    if(insert_length > size - length - 1) {
         insert_length = size - length - 1;
+        while(insert_length > 0 &&
+              ((unsigned char)text[insert_length] & 0xc0) == 0x80)
+            --insert_length;
+    }
     memmove(buffer + *cursor + insert_length,
             buffer + *cursor, length - *cursor + 1);
     memcpy(buffer + *cursor, text, insert_length);

@@ -96,7 +96,7 @@ static void set_context_label_text(lv_obj_t *label, const char *text)
     if(label == NULL)
         return;
     CP_LV_LABEL_SET_TEXT(label, text != NULL ? text : "");
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_line_space(label, 0, 0);
 }
 
@@ -346,8 +346,15 @@ void crazypod_now_screen_render(
 
         if(context->lyrics_mode && track != NULL)
             lyrics_available = crazypod_lyrics_load(track->path);
-        if(lyrics_available)
-            crazypod_lyrics_window(0, &previous, &current, &next);
+        if(lyrics_available) {
+            const struct mp3entry *id3 = audio_current_track();
+            uint32_t elapsed = id3 != NULL && id3->elapsed > 0
+                ? (uint32_t)id3->elapsed : 0;
+
+            /* First frame at the real position, not 0. */
+            crazypod_lyrics_window(
+                elapsed, &previous, &current, &next);
+        }
         context->render_artwork(
             context->parent, track,
             CRAZYPOD_NOW_COVER_X, CRAZYPOD_NOW_COVER_Y,
@@ -534,6 +541,14 @@ void crazypod_now_screen_render(
     lv_obj_set_width(view->remaining, 60);
     lv_obj_set_style_text_align(view->remaining, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(view->remaining, 230, 218);
+    {
+        const struct mp3entry *id3 = audio_current_track();
+
+        if(id3 != NULL && id3->length > 0)
+            crazypod_now_screen_update_playback(
+                id3->elapsed > 0 ? (uint32_t)id3->elapsed : 0,
+                (uint32_t)id3->length);
+    }
 }
 
 void crazypod_now_screen_reset(void)
@@ -612,7 +627,7 @@ void crazypod_now_screen_update_playback(
                 previous, current, next, current_changed);
     }
     if(length_ms > 0 && now_view.progress_marker != NULL) {
-        int x = 281 * elapsed_ms / length_ms;
+        int x = (int)(281u * (uint64_t)elapsed_ms / length_ms);
         char elapsed[16];
         char remaining[16];
         uint32_t left =

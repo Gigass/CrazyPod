@@ -90,7 +90,19 @@ void crazypod_calendar_screen_render_grid(
     lv_obj_t *panel;
     lv_obj_t *label;
     char text[48];
-    int first = crazypod_ui_calendar_weekday(
+    struct crazypod_calendar_screen_date safe = *date;
+    int first;
+
+    if(safe.month < 0 || safe.month > 11)
+        safe.month = 0;
+    if(safe.day < 1)
+        safe.day = 1;
+    if(safe.day > crazypod_ui_calendar_days_in_month(
+           safe.year, safe.month))
+        safe.day = crazypod_ui_calendar_days_in_month(
+            safe.year, safe.month);
+    date = &safe;
+    first = crazypod_ui_calendar_weekday(
         date->year, date->month, 1);
     int count = crazypod_ui_calendar_days_in_month(
         date->year, date->month);
@@ -127,6 +139,8 @@ void crazypod_calendar_screen_render_grid(
     label = crazypod_ui_widget_label(
         panel, text, &lv_font_montserrat_16,
         0x0E0E0E, LV_OPA_COVER);
+    lv_obj_set_width(label, 190);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(label, 14, 22);
     snprintf(text, sizeof(text), "%s %d",
              crazypod_l10n_text(compact_weekdays[

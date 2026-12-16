@@ -143837,7 +143837,10 @@ lv_font_t lv_font_source_han_sans_sc_16_cjk = {
 #endif
     .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
-    .fallback = NULL,
+    /* The subset lacks ASCII symbols (! " # $ ' * = < @
+     * \ ^ ` { | } ~); fall back so they render instead
+     * of vanishing in books and notes. */
+    .fallback = &lv_font_montserrat_16,
 #endif
     .user_data = NULL,
 };

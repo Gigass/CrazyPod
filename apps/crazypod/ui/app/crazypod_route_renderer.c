@@ -379,6 +379,16 @@ void crazypod_route_renderer_render(
             ? 0x0E0E0E : COLOR_WHITE;
     lv_obj_t *content = crazypod_shell_product_content();
 
+    if(host.item_count != NULL) {
+        int count = host.item_count(state);
+        struct route_state *mutable_state =
+            (struct route_state *)state;
+
+        if(count > 0 && mutable_state->selected >= count)
+            mutable_state->selected = count - 1;
+        if(mutable_state->selected < 0)
+            mutable_state->selected = 0;
+    }
     if(crazypod_miniapps_feature_surface_attached(content) &&
        (state->route == MINIAPP_ROUTE_VIEW ||
         (state->route == MUSIC_ROUTE_NOW_PLAYING &&

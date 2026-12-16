@@ -20,6 +20,7 @@ static bool metadata_ready;
 static lv_obj_t *progress_fill;
 static lv_obj_t *progress_label;
 static lv_obj_t *percent_label;
+static int progress_floor;
 enum opening_stage {
     OPENING_IDLE = 0,
     OPENING_METADATA,
@@ -56,6 +57,8 @@ static void render_loading(
 {
     int theme = crazypod_books_theme();
     uint32_t page_color = workflow_host.page_colors[theme];
+
+    progress_floor = 0;
     uint32_t ink_color = workflow_host.ink_colors[theme];
     lv_obj_t *label;
     lv_obj_t *track;
@@ -151,6 +154,11 @@ static void update_progress(
         percent = 0;
     if(percent > 100)
         percent = 100;
+    /* Stages report on different scales (prepare maps
+     * to 92, first pages start at 72); never go back. */
+    if(percent < progress_floor)
+        percent = progress_floor;
+    progress_floor = percent;
     width = percent * 240 / 100;
     if(width < 2)
         width = 2;
@@ -182,7 +190,7 @@ void crazypod_books_workflow_ensure_metadata(void)
     update_progress(100, CP_TR("Library ready"), NULL);
 }
 
-void crazypod_books_workflow_apply_font_size(int value)
+bool crazypod_books_workflow_apply_font_size(int value)
 {
     const struct crazypod_book *book =
         crazypod_book_get(crazypod_book_session_index());
@@ -191,7 +199,7 @@ void crazypod_books_workflow_apply_font_size(int value)
 
     if(value == crazypod_books_font_size()) {
         workflow_host.render_route(false);
-        return;
+        return true;
     }
     if(needs_reflow) {
         render_loading(
@@ -199,7 +207,10 @@ void crazypod_books_workflow_apply_font_size(int value)
             CP_TR("Keeping your current reading position"));
         update_progress(20, CP_TR("Applying text size"), NULL);
     }
-    crazypod_books_set_font_size(value);
+    if(!crazypod_books_set_font_size(value)) {
+        workflow_host.render_route(false);
+        return false;
+    }
     if(needs_reflow) {
         bool loaded;
         int index = crazypod_book_session_index();
@@ -211,8 +222,11 @@ void crazypod_books_workflow_apply_font_size(int value)
         update_progress(
             100, loaded ? CP_TR("Text ready")
                         : CP_TR("Could not reload page"), NULL);
+        workflow_host.render_route(false);
+        return loaded;
     }
     workflow_host.render_route(false);
+    return true;
 }
 
 bool crazypod_books_workflow_prepare_book(int index)
@@ -349,8 +363,6 @@ static void opening_finish(void)
                 ? CP_TR("This EPUB is damaged, encrypted, or unsupported.")
                 : CP_TR("Unable to open this book."));
     }
-    else
-        crazypod_book_set_progress(opening_index, offset);
     update_progress(
         100, loaded ? CP_TR("Opening reader")
                     : CP_TR("Showing book error"), NULL);
@@ -358,7 +370,10 @@ static void opening_finish(void)
         workflow_host.now != NULL ? workflow_host.now() : 0;
     opening_log("push-reader", opening_index);
     opening_log("reader-render-begin", opening_index);
-    workflow_host.push_reader(opening_index);
+    if(loaded && workflow_host.push_reader(opening_index))
+        crazypod_book_set_progress(opening_index, offset);
+    else if(!loaded)
+        (void)workflow_host.push_reader(opening_index);
     /* The reader first frame must reach the panel now,
      * not queue behind a refused synchronized submit or
      * a scene-transition overlay waiting on the present
@@ -495,10 +510,9 @@ void crazypod_books_workflow_begin_reader(
                 book->format == CRAZYPOD_BOOK_EPUB
                     ? CP_TR("This EPUB is damaged, encrypted, or unsupported.")
                     : CP_TR("Unable to open this book."));
-        else
-            crazypod_book_set_progress(index, offset);
         opening_log("reader-render-begin", index);
-        workflow_host.push_reader(index);
+        if(workflow_host.push_reader(index) && loaded)
+            crazypod_book_set_progress(index, offset);
         workflow_host.present();
         opening_log("reader-presented", index);
         opening_log("first-frame-done", index);

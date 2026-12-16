@@ -268,10 +268,21 @@ static int range_choice_value(int index, int minimum, int maximum, int step)
 
     if(step <= 0)
         step = 1;
+    if(index < 0)
+        index = 0;
     value = minimum + index * step;
+    if(value < minimum)
+        value = minimum;
     if(value > maximum)
         value = maximum;
     return value;
+}
+
+static int clamp_index(int index, int count)
+{
+    if(index < 0 || count <= 0)
+        return 0;
+    return index >= count ? count - 1 : index;
 }
 
 static int setting_sound_step(int setting)
@@ -500,9 +511,11 @@ static int settings_choice_value(int item, int index)
 #if CONFIG_CHARGING
     case SETTINGS_ITEM_BACKLIGHT_TIMEOUT_PLUGGED:
 #endif
-        return setting_timeout_values[index];
+        return setting_timeout_values[clamp_index(index,
+            (int)(sizeof(setting_timeout_values) / sizeof(setting_timeout_values[0])))];
     case SETTINGS_ITEM_LCD_SLEEP:
-        return setting_lcd_sleep_values[index];
+        return setting_lcd_sleep_values[clamp_index(index,
+            (int)(sizeof(setting_lcd_sleep_values) / sizeof(setting_lcd_sleep_values[0])))];
     case SETTINGS_ITEM_DATE_YEAR:
         return range_choice_value(index, SETTINGS_RTC_YEAR_MIN,
                                   SETTINGS_RTC_YEAR_MAX, 1);
@@ -521,14 +534,17 @@ static int settings_choice_value(int item, int index)
     case SETTINGS_ITEM_TIME_SECOND:
         return range_choice_value(index, 0, 59, 1);
     case SETTINGS_ITEM_REPEAT:
-        return setting_repeat_values[index];
+        return setting_repeat_values[clamp_index(index,
+            (int)(sizeof(setting_repeat_values) / sizeof(setting_repeat_values[0])))];
     case SETTINGS_ITEM_IDLE_POWEROFF:
-        return setting_idle_poweroff_values[index];
+        return setting_idle_poweroff_values[clamp_index(index,
+            (int)(sizeof(setting_idle_poweroff_values) / sizeof(setting_idle_poweroff_values[0])))];
     case SETTINGS_ITEM_SLEEP_TIMER_DURATION:
-        return setting_sleep_timer_values[index];
+        return setting_sleep_timer_values[clamp_index(index,
+            (int)(sizeof(setting_sleep_timer_values) / sizeof(setting_sleep_timer_values[0])))];
     case SETTINGS_ITEM_BEEP:
     case SETTINGS_ITEM_KEYCLICK:
-        return index;
+        return clamp_index(index, 4);
     default:
         return 0;
     }
@@ -542,7 +558,10 @@ static int find_value_index(const int *values, int count, int value)
         if(values[index] == value)
             return index;
     }
-    return 0;
+    /* Off-table current value: no row is current.
+     * Returning 0 showed the wrong subtitle and
+     * checkmark for e.g. a timeout set elsewhere. */
+    return -1;
 }
 
 int crazypod_ui_settings_choice_index(int item)
@@ -551,7 +570,7 @@ int crazypod_ui_settings_choice_index(int item)
 
     switch(item) {
     case SETTINGS_ITEM_LANGUAGE:
-        return current;
+        return clamp_index(current, CRAZYPOD_LANGUAGE_COUNT);
     case SETTINGS_ITEM_EQ_ENABLED:
     case SETTINGS_ITEM_REDUCE_MOTION:
     case SETTINGS_ITEM_SHUFFLE:
@@ -774,17 +793,46 @@ const char *crazypod_ui_settings_choice_title(int item, int index)
 
 const char *crazypod_ui_settings_item_value_label(int item)
 {
+    int index = crazypod_ui_settings_choice_index(item);
+
 #ifdef HAVE_DISK_STORAGE
     if(item == SETTINGS_ITEM_STORAGE_MODE &&
        global_settings.storage_mode == 0)
         return storage_get_ssd_mode() ? CP_TR("Auto (SSD)") : CP_TR("Auto (HDD)");
 #endif
-    return crazypod_ui_settings_choice_title(item, crazypod_ui_settings_choice_index(item));
+    if(index < 0) {
+        /* Off-table value: show the real current value,
+         * not the first table entry. */
+        int current = settings_item_current_value(item);
+
+        switch(item) {
+        case SETTINGS_ITEM_BACKLIGHT_TIMEOUT:
+#if CONFIG_CHARGING
+        case SETTINGS_ITEM_BACKLIGHT_TIMEOUT_PLUGGED:
+#endif
+        case SETTINGS_ITEM_LCD_SLEEP:
+            return format_timeout_value(current);
+        case SETTINGS_ITEM_REPEAT:
+            return settings_repeat_title(current);
+        case SETTINGS_ITEM_IDLE_POWEROFF:
+        case SETTINGS_ITEM_SLEEP_TIMER_DURATION:
+            return format_sleep_timer_value(current);
+        default:
+            break;
+        }
+        index = 0;
+    }
+    return crazypod_ui_settings_choice_title(item, index);
 }
 
 bool crazypod_ui_settings_apply_choice(int item, int index)
 {
-    int value = settings_choice_value(item, index);
+    int count = crazypod_ui_settings_choice_count(item);
+    int value;
+
+    if(count <= 0 || index < 0 || index >= count)
+        return false;
+    value = settings_choice_value(item, index);
 
     if(item >= SETTINGS_ITEM_DATE_YEAR &&
        item <= SETTINGS_ITEM_TIME_SECOND) {
@@ -924,7 +972,7 @@ bool crazypod_ui_settings_apply_choice(int item, int index)
         global_settings.keyclick_repeats = value != 0;
         break;
     default:
-        break;
+        return false;
     }
     /* Debounced by the state tick (about 2 s, 10 s max); forced
      * saves on shutdown/USB still flush immediately. Confirming a

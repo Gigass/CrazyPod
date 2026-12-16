@@ -18,7 +18,7 @@ void crazypod_route_actions_configure(
     const struct crazypod_route_actions_host *host);
 void crazypod_route_actions_push(
     enum crazypod_route route, int group);
-void crazypod_route_actions_push_selected(
+bool crazypod_route_actions_push_selected(
     enum crazypod_route route, int group, int selected);
 void crazypod_route_actions_pop(void);
 void crazypod_route_actions_request_now_playing(void);

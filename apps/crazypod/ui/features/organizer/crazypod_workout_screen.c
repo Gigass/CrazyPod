@@ -77,7 +77,7 @@ void crazypod_workout_screen_render_active(
         ring, lv_color_hex(running ? 0xA8F12D : 0xFFB340), 0);
     lv_obj_set_style_border_opa(ring, 235, 0);
     label = crazypod_ui_widget_label(
-        ring, running ? LV_SYMBOL_PLAY : CP_TR("II"),
+        ring, running ? CP_TR("II") : LV_SYMBOL_PLAY,
         &lv_font_montserrat_24,
         running ? 0xA8F12D : 0xFFB340, LV_OPA_COVER);
     lv_obj_center(label);

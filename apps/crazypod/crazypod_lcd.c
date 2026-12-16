@@ -612,10 +612,12 @@ void crazypod_lcd_draw_video_frame(
     int volume, bool paused, const char *message)
 {
     memset(crazypod_framebuffer, 0, sizeof(crazypod_framebuffer));
-    if(!blit_yuv_to_framebuffer(
-           source, source_x, source_y, stride,
-           destination_x, destination_y, width, height))
-        return;
+    /* A failed frame used to return without updating the
+     * LCD, freezing the previous frame with no controls.
+     * Show the black frame plus controls instead. */
+    (void)blit_yuv_to_framebuffer(
+        source, source_x, source_y, stride,
+        destination_x, destination_y, width, height);
     if(controls_visible)
         compose_video_controls(
             title, elapsed_seconds, duration_seconds,

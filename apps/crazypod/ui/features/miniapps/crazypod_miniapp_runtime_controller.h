@@ -20,6 +20,7 @@ void crazypod_miniapp_runtime_service_rescan(void);
 bool crazypod_miniapp_runtime_rescan_pending(void);
 void crazypod_miniapp_runtime_note_error(int error);
 int crazypod_miniapp_runtime_last_error(void);
+int crazypod_miniapp_runtime_last_error_index(void);
 void crazypod_miniapp_runtime_opened(void);
 void crazypod_miniapp_runtime_push_wheel(
     const struct cp_input_event *event);

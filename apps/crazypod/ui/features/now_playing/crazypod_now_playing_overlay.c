@@ -35,12 +35,12 @@
 #define NOW_QUEUE_POPUP_WIDTH 200
 #define NOW_PROGRESS_STEP_MS 5000
 #define NOW_VOLUME_HUD_X 0
-#define NOW_VOLUME_HUD_WIDTH 18
+#define NOW_VOLUME_HUD_WIDTH 34
 #define NOW_VOLUME_HUD_HEIGHT 104
-#define NOW_VOLUME_TRACK_X 6
+#define NOW_VOLUME_TRACK_X 14
 #define NOW_VOLUME_TRACK_Y 10
 #define NOW_VOLUME_TRACK_WIDTH 6
-#define NOW_VOLUME_TRACK_HEIGHT 84
+#define NOW_VOLUME_TRACK_HEIGHT 70
 #define NOW_VOLUME_HUD_MS 1200
 #define CRAZYPOD_METADATA_FONT (crazypod_runtime_font_at_size(18))
 #define NOW_QUEUE_TITLE_FONT (crazypod_runtime_font_at_size(15))
@@ -74,6 +74,7 @@ struct now_queue_popup_view {
 struct now_actions_popup_view {
     lv_obj_t *queue_row;
     lv_obj_t *queue_icon;
+    lv_obj_t *queue_icon_glyph;
     lv_obj_t *queue_label;
     lv_obj_t *cells[NOW_ACTION_CELL_COUNT];
     lv_obj_t *cell_icons[NOW_ACTION_CELL_COUNT];
@@ -100,6 +101,7 @@ struct now_volume_hud_view {
     lv_obj_t *root;
     lv_obj_t *fill;
     lv_obj_t *thumb;
+    lv_obj_t *value;
     lv_timer_t *hide_timer;
 };
 
@@ -284,6 +286,16 @@ static void create_now_volume_hud(void)
     lv_obj_set_style_shadow_color(
         now_volume_view.thumb, lv_color_hex(COLOR_CYAN), 0);
     lv_obj_set_style_shadow_opa(now_volume_view.thumb, 92, 0);
+    now_volume_view.value = crazypod_ui_widget_label(
+        now_volume_view.root, "0",
+        &lv_font_montserrat_10, COLOR_WHITE, LV_OPA_COVER);
+    lv_obj_set_width(
+        now_volume_view.value, NOW_VOLUME_HUD_WIDTH);
+    lv_obj_set_style_text_align(
+        now_volume_view.value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(
+        now_volume_view.value, 0,
+        NOW_VOLUME_TRACK_Y + NOW_VOLUME_TRACK_HEIGHT + 6);
     animate_now_volume_hud_in();
 }
 
@@ -335,6 +347,17 @@ static void refresh_now_volume_hud(int volume)
         NOW_VOLUME_TRACK_HEIGHT - fill_height -
         (NOW_VOLUME_TRACK_WIDTH + 4) / 2;
     lv_obj_set_y(now_volume_view.thumb, thumb_y);
+    if(now_volume_view.value != NULL) {
+        char text[8];
+        int percent = (volume - minimum) * 100 / range;
+
+        if(percent < 0)
+            percent = 0;
+        if(percent > 100)
+            percent = 100;
+        snprintf(text, sizeof(text), "%d", percent);
+        lv_label_set_text(now_volume_view.value, text);
+    }
     lv_obj_move_foreground(now_volume_view.root);
     lv_obj_invalidate(now_volume_view.root);
     if(now_volume_view.hide_timer == NULL)
@@ -394,6 +417,11 @@ static void begin_now_overlay(enum crazypod_now_playing_overlay overlay)
     if(overlay_host.create_modal_underlay != NULL)
         (void)overlay_host.create_modal_underlay(
             now_overlay_root, overlay_host.context);
+    if(replacing && !crazypod_ui_widget_light_mode())
+        /* Flush the preserved underlay before the next
+         * glass panel samples the framebuffer, or the
+         * previous sub-page ghosts into it. */
+        lv_refr_now(NULL);
 }
 
 static const char *now_playback_mode_label_for(
@@ -615,7 +643,11 @@ static void refresh_now_actions_popup(void)
         now_actions_view.queue_icon,
         lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
     lv_obj_set_style_bg_opa(
-        now_actions_view.queue_icon, queue_selected ? 224 : 20, 0);
+        now_actions_view.queue_icon, queue_selected ? 224 : 45, 0);
+    if(now_actions_view.queue_icon_glyph != NULL)
+        crazypod_ui_widget_icon_set_color(
+            now_actions_view.queue_icon_glyph,
+            queue_selected ? 0x2A2A31 : COLOR_WHITE);
     lv_obj_set_style_text_color(
         now_actions_view.queue_label, lv_color_hex(COLOR_WHITE), 0);
     lv_obj_set_style_text_opa(
@@ -746,9 +778,10 @@ static void show_now_actions_popup(void)
     now_actions_view.queue_icon = crazypod_ui_widget_box(
         now_actions_view.queue_row, 10, 7, 23, 23,
         LV_RADIUS_CIRCLE, COLOR_WHITE, 20);
-    crazypod_ui_widget_icon(
-        now_actions_view.queue_icon, 4, 4,
-        CRAZYPOD_UI_ICON_LIST, COLOR_DETAIL, 220);
+    now_actions_view.queue_icon_glyph =
+        crazypod_ui_widget_icon(
+            now_actions_view.queue_icon, 4, 4,
+            CRAZYPOD_UI_ICON_LIST, COLOR_WHITE, 235);
     now_actions_view.queue_label = crazypod_ui_widget_label(
         now_actions_view.queue_row, CP_TR("View Playback Queue"),
         &lv_font_montserrat_10, COLOR_WHITE, 215);

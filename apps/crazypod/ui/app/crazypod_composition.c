@@ -185,11 +185,13 @@ static void books_foreground(void)
     crazypod_status_bar_foreground(1);
 }
 
-static void books_push_reader(int index)
+static bool books_push_reader(int index)
 {
+    if(!crazypod_route_actions_push_selected(
+           BOOKS_ROUTE_READER, index, 0))
+        return false;
     crazypod_books_feature_enter_reader(host.now());
-    crazypod_route_actions_push_selected(
-        BOOKS_ROUTE_READER, index, 0);
+    return true;
 }
 
 void crazypod_composition_configure(

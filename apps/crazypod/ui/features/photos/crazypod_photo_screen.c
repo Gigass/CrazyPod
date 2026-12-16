@@ -132,6 +132,18 @@ lv_obj_t *crazypod_photo_screen_render_image(
         scale = LV_SCALE_NONE;
     if(scale == 0)
         scale = 1;
+    /* Extreme aspect ratios scaled the short side below
+     * one pixel and vanished. Grow until the short side
+     * is at least 2 px; the cell clips the long side. */
+    {
+        int short_side = descriptor->header.w < descriptor->header.h
+            ? descriptor->header.w : descriptor->header.h;
+        uint32_t minimum = (uint32_t)(
+            (2 * LV_SCALE_NONE + short_side - 1) / short_side);
+
+        if(scale < minimum)
+            scale = minimum;
+    }
     display_width = descriptor->header.w * scale / LV_SCALE_NONE;
     display_height = descriptor->header.h * scale / LV_SCALE_NONE;
     image = lv_image_create(parent);
@@ -349,11 +361,30 @@ void crazypod_photo_screen_refresh_grid_media(void)
             &grid_media_slots[visible];
         const lv_image_dsc_t *descriptor;
 
-        if(slot->cell == NULL || slot->image != NULL ||
-           !lv_obj_is_valid(slot->cell))
+        if(slot->cell == NULL || !lv_obj_is_valid(slot->cell))
             continue;
         descriptor = crazypod_photo_thumbnail(
             visible, slot->photo_index);
+        if(slot->image != NULL) {
+            /* The thumbnail slot may have been reused for
+             * another photo; never keep showing its pixels
+             * in this cell. */
+            if(descriptor != NULL &&
+               lv_image_get_src(slot->image) == descriptor)
+                continue;
+            if(lv_obj_is_valid(slot->image))
+                lv_obj_delete(slot->image);
+            slot->image = NULL;
+            if(descriptor == NULL) {
+                lv_obj_t *refresh = crazypod_ui_widget_label(
+                    slot->cell, LV_SYMBOL_REFRESH,
+                    &lv_font_montserrat_16, WHITE, 150);
+
+                slot->placeholder = refresh;
+                lv_obj_center(refresh);
+                continue;
+            }
+        }
         if(descriptor == NULL)
             continue;
         if(slot->placeholder != NULL &&
@@ -428,6 +459,14 @@ void crazypod_photo_screen_render_detail(
         crazypod_ui_widget_pixel_heart(
             viewport, info_x + 216, info_y + 13, 1,
             0xFF375F, LV_OPA_COVER);
+    if(model->zoom_percent > 100) {
+        label = crazypod_ui_widget_label(
+            viewport, CP_TR("MENU"), &lv_font_montserrat_8,
+            white_color, 200);
+        lv_obj_set_width(label, 120);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(label, 100, 8);
+    }
     label = crazypod_ui_widget_label(
         viewport, zoom_label, &lv_font_montserrat_8,
         white_color, LV_OPA_COVER);
