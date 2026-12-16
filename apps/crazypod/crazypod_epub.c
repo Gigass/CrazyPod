@@ -703,26 +703,29 @@ static bool chapter_cache_path(
  * extraction, so stored reading offsets never move
  * when images appear or are hidden. An empty sidecar
  * means the chapter has no images; a missing one
- * means a cache from before this format (the ".img9"
- * suffix matches EPUB_CACHE_VERSION 9) that must be
+ * means a cache from before this format that must be
  * re-extracted once, which also drops the old ".img"
- * file beside it. */
+ * and ".img9" files beside it. The ".img10" suffix
+ * marks the decorative-image filter: chapter-title
+ * banners, dividers and logos classified hidden so
+ * only real illustrations show. */
 static bool chapter_sidecar_path(
     int chapter, char *path, size_t size)
 {
     int result = snprintf(
-        path, size, "%s/ch%03d.img9",
+        path, size, "%s/ch%03d.img10",
         prepared_chapter_dir, chapter);
 
     return result >= 0 && (size_t)result < size;
 }
 
 static bool chapter_old_sidecar_path(
-    int chapter, char *path, size_t size)
+    int chapter, char *path, size_t size,
+    const char *suffix)
 {
     int result = snprintf(
-        path, size, "%s/ch%03d.img",
-        prepared_chapter_dir, chapter);
+        path, size, "%s/ch%03d.%s",
+        prepared_chapter_dir, chapter, suffix);
 
     return result >= 0 && (size_t)result < size;
 }
@@ -746,36 +749,150 @@ struct sidecar_writer {
     char directory[MAX_PATH];
 };
 
-/* Adam7 probe for a PNG illustration: read the first
- * 29 bytes and check the IHDR interlace byte. For zip
- * books the entry is extracted first (it stays cached
- * for the decode when visible; an interlaced file is
- * removed again). True when the image must hide:
- * interlaced, or no readable file at all. */
-static bool png_image_hidden(
-    const char *resolved, const char *relative)
+static int be16(const uint8_t *bytes)
 {
-    uint8_t header[29];
+    return (bytes[0] << 8) | bytes[1];
+}
+
+static int be32(const uint8_t *bytes)
+{
+    return (int)(((uint32_t)bytes[0] << 24) |
+                 ((uint32_t)bytes[1] << 16) |
+                 ((uint32_t)bytes[2] << 8) | bytes[3]);
+}
+
+static int le32(const uint8_t *bytes)
+{
+    return (int)((uint32_t)bytes[0] |
+                 ((uint32_t)bytes[1] << 8) |
+                 ((uint32_t)bytes[2] << 16) |
+                 ((uint32_t)bytes[3] << 24));
+}
+
+/* Pixel size from an image header prefix; width and
+ * height stay 0 when the header does not say. PNG
+ * IHDR and BMP DIB carry the size up front; JPEG
+ * needs a marker walk to the first start-of-frame,
+ * which the 16 KiB prefix covers for book art
+ * (EXIF-heavy files may miss, and then only the
+ * name/alt/position rules apply). */
+static void image_header_size(
+    const uint8_t *header, size_t size,
+    int *width, int *height)
+{
+    size_t i;
+
+    *width = 0;
+    *height = 0;
+    if(size >= 24 &&
+       memcmp(header, "\x89PNG\r\n\x1a\n", 8) == 0 &&
+       memcmp(header + 12, "IHDR", 4) == 0) {
+        *width = be32(header + 16);
+        *height = be32(header + 20);
+        return;
+    }
+    if(size >= 26 && header[0] == 'B' &&
+       header[1] == 'M') {
+        *width = le32(header + 18);
+        *height = le32(header + 22);
+        if(*height < 0)
+            *height = -*height;
+        return;
+    }
+    if(size < 4 || header[0] != 0xff ||
+       header[1] != 0xd8)
+        return;
+    i = 2;
+    while(i + 4 <= size) {
+        int marker;
+        int segment;
+
+        if(header[i] != 0xff)
+            return;
+        marker = header[i + 1];
+        if(marker == 0xd8 || marker == 0x01 ||
+           (marker >= 0xd0 && marker <= 0xd7)) {
+            i += 2;
+            continue;
+        }
+        segment = be16(header + i + 2);
+        if(segment < 2)
+            return;
+        /* Start-of-frame markers, minus the
+         * differential/arithmetic variants that carry
+         * no plain size here. */
+        if((marker >= 0xc0 && marker <= 0xc3) ||
+           (marker >= 0xc5 && marker <= 0xc7) ||
+           (marker >= 0xc9 && marker <= 0xcb) ||
+           (marker >= 0xcd && marker <= 0xcf)) {
+            if(i + 9 <= size) {
+                *height = be16(header + i + 5);
+                *width = be16(header + i + 7);
+            }
+            return;
+        }
+        if(marker == 0xda)
+            return;
+        i += 2 + (size_t)segment;
+    }
+}
+
+/* Header probe for one illustration: pixel size for
+ * the decorative filter, plus the Adam7 check for
+ * PNG. Directory books (the Harry Potter layout)
+ * read the file in place. For zip books only PNG
+ * entries extract here, as before, so chapter
+ * extraction never unpacks every JPEG just to
+ * measure it; a JPEG already extracted for display
+ * is measured, otherwise its size stays unknown and
+ * the name/alt/position rules decide. A file this
+ * probe extracted is removed again when the image
+ * hides. True when the image must hide. */
+static bool image_hidden(
+    const char *resolved, const char *relative,
+    const char *alt, uint32_t offset)
+{
+    static uint8_t header[16384];
+    const char *dot = strrchr(relative, '.');
+    bool png = dot != NULL &&
+        crazypod_epub_ascii_equal(dot, ".png");
     ssize_t count;
     int fd;
+    int width;
+    int height;
     bool extracted = false;
     bool hidden;
 
     fd = open(resolved, O_RDONLY);
-    if(fd < 0 && !prepared_is_directory) {
+    if(fd < 0 && png && !prepared_is_directory) {
         extracted = crazypod_epub_extraction_entry(
             prepared_path, prepared_extract_root,
             relative);
         if(extracted)
             fd = open(resolved, O_RDONLY);
     }
-    if(fd < 0)
-        return true;
+    if(fd < 0) {
+        /* No readable file: a PNG that cannot be
+         * probed hides as before; other formats keep
+         * the name/alt/position verdict so a zip
+         * book's unextracted art still shows. */
+        return png ||
+            crazypod_epub_image_decorative(
+                relative, alt, offset, 0, 0);
+    }
     count = read(fd, header, sizeof(header));
     close(fd);
-    hidden = count >= 29 &&
-        crazypod_epub_png_header_interlaced(
-            header, (size_t)count);
+    if(count <= 0)
+        return png ||
+            crazypod_epub_image_decorative(
+                relative, alt, offset, 0, 0);
+    image_header_size(header, (size_t)count,
+                      &width, &height);
+    hidden = (png &&
+              crazypod_epub_png_header_interlaced(
+                  header, (size_t)count)) ||
+        crazypod_epub_image_decorative(
+            relative, alt, offset, width, height);
     if(hidden && extracted)
         remove(resolved);
     return hidden;
@@ -818,14 +935,9 @@ static void sidecar_write_image(
                strchr(relative, '\n') != NULL)
                 relative = "";
             else if(crazypod_epub_image_name_supported(
-                        relative)) {
-                const char *dot = strrchr(relative, '.');
-
-                hidden = dot != NULL &&
-                    crazypod_epub_ascii_equal(
-                        dot, ".png") &&
-                    png_image_hidden(resolved, relative);
-            }
+                        relative))
+                hidden = image_hidden(
+                    resolved, relative, alt, offset);
         }
     }
     if(strlen(relative) >=
@@ -977,13 +1089,19 @@ bool crazypod_epub_ensure_chapter(
     chapter_text_sizes[chapter] =
         written < CRAZYPOD_EPUB_CHAPTER_STRIDE
             ? written : CRAZYPOD_EPUB_CHAPTER_STRIDE;
-    /* Drop the pre-v9 sidecar this extraction replaced,
-     * so the chapter directory holds no orphans. */
+    /* Drop the older sidecars this extraction
+     * replaced, so the chapter directory holds no
+     * orphans. */
     {
         static char old_sidecar[MAX_PATH];
 
         if(chapter_old_sidecar_path(
-               chapter, old_sidecar, sizeof(old_sidecar)))
+               chapter, old_sidecar, sizeof(old_sidecar),
+               "img"))
+            remove(old_sidecar);
+        if(chapter_old_sidecar_path(
+               chapter, old_sidecar, sizeof(old_sidecar),
+               "img9"))
             remove(old_sidecar);
     }
     if(chapter_images_chapter == chapter)
