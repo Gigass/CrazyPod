@@ -758,6 +758,12 @@ const uint32_t *crazypod_books_feature_ink_colors(void)
 void crazypod_books_feature_reset_view(void)
 {
     crazypod_books_workflow_reset_view();
+    crazypod_books_screen_reset_reader();
+}
+
+bool crazypod_books_feature_surface_attached(lv_obj_t *parent)
+{
+    return crazypod_books_screen_reader_attached(parent);
 }
 
 static struct crazypod_feature_input_context book_input_context;

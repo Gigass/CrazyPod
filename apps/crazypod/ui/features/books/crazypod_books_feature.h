@@ -79,6 +79,10 @@ int crazypod_books_feature_background_wait_ticks(
 const uint32_t *crazypod_books_feature_page_colors(void);
 const uint32_t *crazypod_books_feature_ink_colors(void);
 void crazypod_books_feature_reset_view(void);
+/* True while the persistent reader surface is still
+ * attached to parent, so the route renderer can update
+ * it in place instead of cleaning and rebuilding. */
+bool crazypod_books_feature_surface_attached(lv_obj_t *parent);
 bool crazypod_books_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,

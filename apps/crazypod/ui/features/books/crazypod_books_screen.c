@@ -18,36 +18,6 @@
 #define CRAZYPOD_BOOKS_PANEL 0xF2F2F5
 #define CRAZYPOD_BOOKS_PANEL_BORDER 0xD9D9DE
 
-/* One reader text label at a visual y/height inside
- * the text column, with the small font's inverse
- * scale so its unscaled box covers the same area. */
-static void reader_label(
-    lv_obj_t *page, const char *text,
-    const lv_font_t *reader_font, uint32_t ink_color,
-    int font_size, int y, int height, bool caption)
-{
-    static const int scales[] = { 224, 256, 256 };
-    lv_obj_t *label = crazypod_ui_widget_label(
-        page, text, reader_font, ink_color, LV_OPA_COVER);
-
-    lv_obj_set_pos(label, 10, y);
-    lv_obj_set_width(label, font_size == 0 ? 343 : 300);
-    lv_obj_set_height(label, font_size == 0
-        ? height * 256 / 224 : height);
-    lv_label_set_long_mode(label, caption
-        ? LV_LABEL_LONG_MODE_DOTS
-        : LV_LABEL_LONG_MODE_WRAP);
-    if(caption)
-        lv_obj_set_style_text_align(
-            label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_transform_scale_x(
-        label, scales[font_size], 0);
-    lv_obj_set_style_transform_scale_y(
-        label, scales[font_size], 0);
-    lv_obj_set_style_transform_pivot_x(label, 0, 0);
-    lv_obj_set_style_transform_pivot_y(label, 0, 0);
-}
-
 /* Split page text around the illustration placeholder
  * into the static segment buffers. Returns false when
  * the placeholder does not line up with the text, in
@@ -76,6 +46,197 @@ static bool reader_split_image_text(
     return true;
 }
 
+/* Persistent reader surface. A page turn used to delete
+ * and recreate the page, its labels and the toolbar,
+ * then invalidate the whole 320x240 content. The view
+ * below is built once and updated in place: a turn sets
+ * the text of the labels that changed (layout of the new
+ * page text is unavoidable) and the percent, so LVGL
+ * repaints the text column instead of the full screen,
+ * and a re-render with nothing changed (bookmark toggle,
+ * image service) touches no object at all. The route
+ * renderer only takes this path while the surface is
+ * still attached; any full render resets it. */
+struct reader_label_state {
+    int y;
+    int height;
+    bool caption;
+    bool visible;
+    bool valid;
+};
+
+static struct {
+    lv_obj_t *page;
+    lv_obj_t *parent;
+    lv_obj_t *labels[3];
+    struct reader_label_state label_state[3];
+    lv_obj_t *picture;
+    lv_obj_t *placeholder;
+    lv_obj_t *toolbar;
+    lv_obj_t *percent;
+    int theme;
+    int font_size;
+    bool toolbar_visible;
+    bool picture_visible;
+    int picture_x;
+    int picture_y;
+    int picture_width;
+    int picture_height;
+    const lv_image_dsc_t *picture_src;
+    uint32_t picture_offset;
+    bool placeholder_visible;
+    int placeholder_y;
+    int placeholder_height;
+    uint32_t ink_color;
+} reader_view;
+
+void crazypod_books_screen_reset_reader(void)
+{
+    memset(&reader_view, 0, sizeof(reader_view));
+}
+
+bool crazypod_books_screen_reader_attached(lv_obj_t *parent)
+{
+    return reader_view.page != NULL &&
+        reader_view.parent == parent &&
+        lv_obj_get_parent(reader_view.page) == parent;
+}
+
+static lv_obj_t *reader_make_label(
+    lv_obj_t *page, const lv_font_t *reader_font,
+    uint32_t ink_color, int font_size)
+{
+    static const int scales[] = { 224, 256, 256 };
+    lv_obj_t *label = crazypod_ui_widget_label(
+        page, "", reader_font, ink_color, LV_OPA_COVER);
+
+    lv_obj_set_pos(label, 10, CRAZYPOD_READER_TEXT_Y);
+    lv_obj_set_width(label, font_size == 0 ? 343 : 300);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
+    lv_obj_set_style_transform_scale_x(
+        label, scales[font_size], 0);
+    lv_obj_set_style_transform_scale_y(
+        label, scales[font_size], 0);
+    lv_obj_set_style_transform_pivot_x(label, 0, 0);
+    lv_obj_set_style_transform_pivot_y(label, 0, 0);
+    lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+    return label;
+}
+
+static void reader_build(
+    lv_obj_t *content, int theme, int font_size,
+    const lv_font_t *reader_font,
+    uint32_t page_color, uint32_t ink_color)
+{
+    lv_obj_t *label;
+    int i;
+
+    memset(&reader_view, 0, sizeof(reader_view));
+    reader_view.parent = content;
+    reader_view.theme = theme;
+    reader_view.font_size = font_size;
+    reader_view.ink_color = ink_color;
+    reader_view.page = crazypod_ui_widget_box(
+        content, 0, 0, 320, 240, 0,
+        page_color, LV_OPA_COVER);
+    for(i = 0; i < 3; ++i)
+        reader_view.labels[i] = reader_make_label(
+            reader_view.page, reader_font,
+            ink_color, font_size);
+    reader_view.picture = lv_image_create(reader_view.page);
+    lv_obj_add_flag(reader_view.picture, LV_OBJ_FLAG_HIDDEN);
+    reader_view.placeholder = crazypod_ui_widget_box(
+        reader_view.page, 40, 0,
+        CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+        CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+        6, ink_color, 10);
+    lv_obj_set_style_border_width(
+        reader_view.placeholder, 1, 0);
+    lv_obj_set_style_border_color(
+        reader_view.placeholder, lv_color_hex(ink_color), 0);
+    lv_obj_set_style_border_opa(reader_view.placeholder, 70, 0);
+    lv_obj_add_flag(
+        reader_view.placeholder, LV_OBJ_FLAG_HIDDEN);
+
+    reader_view.toolbar = crazypod_ui_widget_box(
+        reader_view.page, 0, CRAZYPOD_READER_TOOLBAR_Y,
+        320, 34, 0,
+        theme == 3 ? 0xFFFFFF : 0x000000,
+        theme == 3 ? 24 : 15);
+    /* Hairline so the translucent toolbar reads as a
+     * separate surface on the light page themes. */
+    crazypod_ui_widget_box(
+        reader_view.toolbar, 0, 0, 320, 1, 0,
+        ink_color, 36);
+    label = crazypod_ui_widget_label(
+        reader_view.toolbar, LV_SYMBOL_LEFT,
+        &lv_font_montserrat_16, ink_color, 230);
+    lv_obj_set_pos(label, 47, 6);
+    label = crazypod_ui_widget_label(
+        reader_view.toolbar, LV_SYMBOL_LIST,
+        &lv_font_montserrat_16, ink_color, 230);
+    lv_obj_set_pos(label, 151, 6);
+    label = crazypod_ui_widget_label(
+        reader_view.toolbar, LV_SYMBOL_RIGHT,
+        &lv_font_montserrat_16, ink_color, 230);
+    lv_obj_set_pos(label, 255, 6);
+    /* The shared widget layer renders montserrat_8 text
+     * at 12 px, so y=23 overflowed the 34 px toolbar and
+     * the percent was clipped; 115 opacity was also only
+     * about 2.4:1 on the light page themes. */
+    reader_view.percent = crazypod_ui_widget_label(
+        reader_view.toolbar, "", &lv_font_montserrat_8,
+        ink_color, 230);
+    lv_obj_set_width(reader_view.percent, 42);
+    lv_obj_set_style_text_align(
+        reader_view.percent, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(reader_view.percent, 139, 19);
+    reader_view.toolbar_visible = true;
+}
+
+/* Show one text segment in label slot, touching the
+ * object only when text or geometry actually changed.
+ * A NULL text hides the slot. */
+static void reader_apply_label(
+    int slot, const char *text, int y, int height,
+    bool caption)
+{
+    lv_obj_t *label = reader_view.labels[slot];
+    struct reader_label_state *state =
+        &reader_view.label_state[slot];
+    int font_size = reader_view.font_size;
+
+    if(text == NULL) {
+        if(!state->valid || state->visible)
+            lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
+        state->visible = false;
+        state->valid = true;
+        return;
+    }
+    if(!state->valid || !state->visible)
+        lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    if(strcmp(lv_label_get_text(label),
+              crazypod_l10n_text(text)) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
+    if(!state->valid || state->caption != caption) {
+        lv_label_set_long_mode(label, caption
+            ? LV_LABEL_LONG_MODE_DOTS
+            : LV_LABEL_LONG_MODE_WRAP);
+        lv_obj_set_style_text_align(label, caption
+            ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
+    }
+    if(!state->valid || state->y != y)
+        lv_obj_set_y(label, y);
+    if(!state->valid || state->height != height)
+        lv_obj_set_height(label, font_size == 0
+            ? height * 256 / 224 : height);
+    state->y = y;
+    state->height = height;
+    state->caption = caption;
+    state->visible = true;
+    state->valid = true;
+}
+
 void crazypod_books_screen_render_reader(
     lv_obj_t *content, int book_index, uint32_t page_offset,
     const char *page_text,
@@ -89,9 +250,6 @@ void crazypod_books_screen_render_reader(
     const lv_font_t *reader_font = font_size == 2
         ? &lv_font_source_han_sans_sc_16_cjk
         : CRAZYPOD_BOOKS_FONT;
-    lv_obj_t *page;
-    lv_obj_t *toolbar;
-    lv_obj_t *label;
     char progress[24];
     /* Same weighted calculation as the library,
      * Continue and bookmark percents. */
@@ -102,20 +260,46 @@ void crazypod_books_screen_render_reader(
         page_text[0] != '\0' &&
         reader_split_image_text(page_text, image);
 
-    page = crazypod_ui_widget_box(content, 0, 0, 320, 240, 0,
-                    page_color, LV_OPA_COVER);
+    /* Theme/font changes arrive through the reading
+     * settings route, whose full render already reset
+     * this view; rebuilding here is only a safety net. */
+    if(reader_view.page != NULL &&
+       (reader_view.parent != content ||
+        reader_view.theme != theme ||
+        reader_view.font_size != font_size ||
+        reader_view.ink_color != ink_color)) {
+        if(lv_obj_get_parent(reader_view.page) == content)
+            lv_obj_delete(reader_view.page);
+        crazypod_books_screen_reset_reader();
+    }
+    if(reader_view.page == NULL)
+        reader_build(content, theme, font_size,
+                     reader_font, page_color, ink_color);
+
     if(!has_image) {
         /* Plain text page: the original single label. */
-        reader_label(
-            page,
+        reader_apply_label(
+            0,
             page_text[0] != '\0'
                 ? page_text
                 : CP_TR("This book could not be decoded."),
-            reader_font, ink_color, font_size,
             CRAZYPOD_READER_TEXT_Y,
             toolbar_visible
                 ? CRAZYPOD_READER_TEXT_HEIGHT : 196,
             false);
+        reader_apply_label(1, NULL, 0, 0, false);
+        reader_apply_label(2, NULL, 0, 0, false);
+        if(reader_view.picture_visible) {
+            lv_obj_add_flag(
+                reader_view.picture, LV_OBJ_FLAG_HIDDEN);
+            reader_view.picture_visible = false;
+            reader_view.picture_src = NULL;
+        }
+        if(reader_view.placeholder_visible) {
+            lv_obj_add_flag(
+                reader_view.placeholder, LV_OBJ_FLAG_HIDDEN);
+            reader_view.placeholder_visible = false;
+        }
     }
     else {
         int line_height =
@@ -129,86 +313,105 @@ void crazypod_books_screen_render_reader(
         int after_height = (toolbar_visible
                 ? CRAZYPOD_READER_TOOLBAR_Y : 232) - after_y;
 
-        if(reader_before[0] != '\0')
-            reader_label(
-                page, reader_before, reader_font,
-                ink_color, font_size,
-                CRAZYPOD_READER_TEXT_Y,
-                image->pre_lines * line_height, false);
+        reader_apply_label(
+            0,
+            reader_before[0] != '\0' ? reader_before : NULL,
+            CRAZYPOD_READER_TEXT_Y,
+            image->pre_lines * line_height, false);
         if(image_pixels != NULL) {
-            lv_obj_t *picture = lv_image_create(page);
             int width = image_pixels->header.w;
             int height = image_pixels->header.h;
+            int x = (320 - width) / 2;
+            int y = image_y +
+                (image_box_height - height) / 2;
 
             /* Drawn 1:1, never transform-scaled: the
              * decode box fits every font size's block
              * (see CRAZYPOD_READER_IMAGE_MAX_HEIGHT),
              * and LVGL's image transform garbles
              * RGB565 sources in this build. */
-            lv_image_set_src(picture, image_pixels);
-            lv_obj_set_size(picture, width, height);
-            lv_obj_set_pos(
-                picture,
-                (320 - width) / 2,
-                image_y + (image_box_height - height) / 2);
+            if(reader_view.picture_src != image_pixels ||
+               reader_view.picture_offset != image->offset) {
+                lv_image_set_src(
+                    reader_view.picture, image_pixels);
+                reader_view.picture_src = image_pixels;
+                reader_view.picture_offset = image->offset;
+            }
+            if(reader_view.picture_width != width ||
+               reader_view.picture_height != height) {
+                lv_obj_set_size(
+                    reader_view.picture, width, height);
+                reader_view.picture_width = width;
+                reader_view.picture_height = height;
+            }
+            if(reader_view.picture_x != x ||
+               reader_view.picture_y != y) {
+                lv_obj_set_pos(reader_view.picture, x, y);
+                reader_view.picture_x = x;
+                reader_view.picture_y = y;
+            }
+            if(!reader_view.picture_visible) {
+                lv_obj_remove_flag(
+                    reader_view.picture, LV_OBJ_FLAG_HIDDEN);
+                reader_view.picture_visible = true;
+            }
+            if(reader_view.placeholder_visible) {
+                lv_obj_add_flag(
+                    reader_view.placeholder,
+                    LV_OBJ_FLAG_HIDDEN);
+                reader_view.placeholder_visible = false;
+            }
         }
         else {
             /* Loading or failed: hold the exact
              * centered 240x80 box so the caption and
              * following text do not move when the
              * image lands. */
-            lv_obj_t *box = crazypod_ui_widget_box(
-                page, 40,
-                image_y + (image_box_height -
-                    CRAZYPOD_READER_IMAGE_MAX_HEIGHT) / 2,
-                CRAZYPOD_READER_IMAGE_MAX_WIDTH,
-                CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
-                4, ink_color, 10);
+            int y = image_y + (image_box_height -
+                CRAZYPOD_READER_IMAGE_MAX_HEIGHT) / 2;
 
-            lv_obj_set_style_border_width(box, 1, 0);
-            lv_obj_set_style_border_color(
-                box, lv_color_hex(ink_color), 0);
-            lv_obj_set_style_border_opa(box, 70, 0);
+            if(reader_view.placeholder_y != y) {
+                lv_obj_set_y(reader_view.placeholder, y);
+                reader_view.placeholder_y = y;
+            }
+            if(!reader_view.placeholder_visible) {
+                lv_obj_remove_flag(
+                    reader_view.placeholder,
+                    LV_OBJ_FLAG_HIDDEN);
+                reader_view.placeholder_visible = true;
+            }
+            if(reader_view.picture_visible) {
+                lv_obj_add_flag(
+                    reader_view.picture, LV_OBJ_FLAG_HIDDEN);
+                reader_view.picture_visible = false;
+                reader_view.picture_src = NULL;
+            }
         }
-        reader_label(page, reader_caption, reader_font,
-                     ink_color, font_size, caption_y,
-                     line_height, true);
-        if(reader_after[0] != '\0' && after_height > 0)
-            reader_label(page, reader_after, reader_font,
-                         ink_color, font_size, after_y,
-                         after_height, false);
+        reader_apply_label(
+            1, reader_caption, caption_y, line_height, true);
+        reader_apply_label(
+            2,
+            reader_after[0] != '\0' && after_height > 0
+                ? reader_after : NULL,
+            after_y, after_height, false);
     }
 
-    if(!toolbar_visible)
-        return;
-    toolbar = crazypod_ui_widget_box(
-        page, 0, CRAZYPOD_READER_TOOLBAR_Y, 320, 34, 0,
-        theme == 3 ? 0xFFFFFF : 0x000000,
-        theme == 3 ? 24 : 15);
-    label = crazypod_ui_widget_label(toolbar, LV_SYMBOL_LEFT,
-                       &lv_font_montserrat_16,
-                       ink_color, 230);
-    lv_obj_set_pos(label, 47, 6);
-    label = crazypod_ui_widget_label(
-        toolbar,
-        LV_SYMBOL_LIST,
-        &lv_font_montserrat_16,
-        ink_color, 230);
-    lv_obj_set_pos(label, 151, 6);
-    label = crazypod_ui_widget_label(toolbar, LV_SYMBOL_RIGHT,
-                       &lv_font_montserrat_16,
-                       ink_color, 230);
-    lv_obj_set_pos(label, 255, 6);
-    snprintf(progress, sizeof(progress), "%u%%", percent);
-    /* The shared widget layer renders montserrat_8 text at
-     * 12 px, so y=23 overflowed the 34 px toolbar and the
-     * percent was clipped; 115 opacity was also only about
-     * 2.4:1 on the light page themes. */
-    label = crazypod_ui_widget_label(toolbar, progress, &lv_font_montserrat_8,
-                       ink_color, 230);
-    lv_obj_set_width(label, 42);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(label, 139, 19);
+    if(reader_view.toolbar_visible != toolbar_visible) {
+        if(toolbar_visible)
+            lv_obj_remove_flag(
+                reader_view.toolbar, LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(
+                reader_view.toolbar, LV_OBJ_FLAG_HIDDEN);
+        reader_view.toolbar_visible = toolbar_visible;
+    }
+    if(toolbar_visible) {
+        snprintf(progress, sizeof(progress), "%u%%", percent);
+        if(strcmp(lv_label_get_text(reader_view.percent),
+                  progress) != 0)
+            CP_LV_LABEL_SET_TEXT(
+                reader_view.percent, progress);
+    }
 }
 
 /* Copy at most capacity-1 bytes without splitting a UTF-8

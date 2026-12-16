@@ -48,6 +48,12 @@ bool crazypod_settings_feature_activate(
 bool crazypod_settings_feature_render(
     const struct route_state *state, lv_obj_t *parent,
     const lv_font_t *metadata_font, uint32_t primary_color);
+/* True while the persistent EQ Studio surface is still
+ * attached to parent, so the route renderer can update
+ * it in place instead of cleaning and rebuilding. */
+bool crazypod_settings_feature_surface_attached(
+    lv_obj_t *parent);
+void crazypod_settings_feature_reset_view(void);
 bool crazypod_settings_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,
