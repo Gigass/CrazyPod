@@ -5,6 +5,7 @@
 #ifdef IPOD_6G
 
 #include <stdio.h>
+#include <string.h>
 
 #include "lvgl.h"
 
@@ -35,13 +36,23 @@ static void set_metadata(int album_index)
     bool have_album = crazypod_music_copy_album(album_index, &album);
     char position[32];
 
-    CP_LV_LABEL_SET_TEXT(
-        album_title, have_album ? album.title : "");
-    CP_LV_LABEL_SET_TEXT(
-        album_artist, have_album ? album.artist : "");
+    /* Fast CoverFlow scrolling changes the album every
+     * frame or two, but consecutive albums often share
+     * the artist; identical text must not realloc and
+     * invalidate a 260 px label. */
+    if(strcmp(lv_label_get_text(album_title),
+              have_album ? album.title : "") != 0)
+        CP_LV_LABEL_SET_TEXT(
+            album_title, have_album ? album.title : "");
+    if(strcmp(lv_label_get_text(album_artist),
+              have_album ? album.artist : "") != 0)
+        CP_LV_LABEL_SET_TEXT(
+            album_artist, have_album ? album.artist : "");
     snprintf(position, sizeof(position), CP_FMT("%d / %d"),
              album_index + 1, crazypod_music_album_count());
-    CP_LV_LABEL_SET_TEXT(album_position, position);
+    if(strcmp(lv_label_get_text(album_position),
+              position) != 0)
+        CP_LV_LABEL_SET_TEXT(album_position, position);
     displayed_album = album_index;
 }
 
