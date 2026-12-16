@@ -45,7 +45,7 @@ static lv_obj_t *title;
 static lv_obj_t *indicators[CRAZYPOD_APP_COUNT];
 /* Last applied selection chrome, so a detent only writes
  * the LVGL setters that actually changed. Every setter
- * invalidates its object (indicators carry a shadow), so
+ * invalidates its object, so
  * rewriting all sixteen indicators per detent repainted
  * the whole strip even though moving the selection by
  * one only changes two of them. */
@@ -373,22 +373,13 @@ lv_obj_t *crazypod_desktop_create(
         title, lv_color_hex(0x000000), 0);
     lv_obj_set_style_text_outline_stroke_width(title, 1, 0);
     lv_obj_set_style_text_outline_stroke_opa(title, 170, 0);
-    for(i = 0; i < CRAZYPOD_APP_COUNT; ++i) {
+    for(i = 0; i < CRAZYPOD_APP_COUNT; ++i)
+        /* Plain white dots, no border or shadow: the
+         * selected dot is wider and fully opaque, the
+         * rest are smaller at 140 opacity. */
         indicators[i] = crazypod_ui_widget_box(
             screen, 0, 169, 5, 4,
             LV_RADIUS_CIRCLE, COLOR_WHITE, 140);
-        /* Same reason: a soft dark shadow defines the
-         * white dots on a bright wallpaper. */
-        lv_obj_set_style_shadow_width(indicators[i], 4, 0);
-        lv_obj_set_style_shadow_offset_y(indicators[i], 1, 0);
-        lv_obj_set_style_shadow_color(
-            indicators[i], lv_color_hex(0x000000), 0);
-        lv_obj_set_style_shadow_opa(indicators[i], 130, 0);
-        lv_obj_set_style_border_width(indicators[i], 1, 0);
-        lv_obj_set_style_border_color(
-            indicators[i], lv_color_hex(0x000000), 0);
-        lv_obj_set_style_border_opa(indicators[i], 120, 0);
-    }
 
     crazypod_now_capsule_create(screen, metadata_font);
     selected_app = 0;
