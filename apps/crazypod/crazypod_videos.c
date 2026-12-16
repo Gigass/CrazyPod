@@ -80,6 +80,10 @@ static bool videos_storage_suspended;
 static bool videos_lock_suspended;
 static bool videos_route_suspended;
 static bool videos_refresh_pending;
+/* The persisted catalog load deferred from boot to
+ * first entry; refresh_pending stays true alongside it
+ * so posters are not resumed against the empty table. */
+static bool videos_catalog_load_pending;
 static struct mutex video_controls_mutex;
 
 static struct {
@@ -377,8 +381,6 @@ static uint32_t seek_target_ms(int direction)
 
 void crazypod_videos_init(void)
 {
-    bool catalog_loaded;
-
     mutex_init(&video_controls_mutex);
     crazypod_video_engine_set_host(&video_session_host);
     videos_storage_suspended = false;
@@ -386,8 +388,9 @@ void crazypod_videos_init(void)
     videos_route_suspended = true;
     crazypod_video_poster_init();
     crazypod_video_poster_suspend();
-    catalog_loaded = crazypod_video_catalog_init();
-    videos_refresh_pending = !catalog_loaded;
+    crazypod_video_catalog_init();
+    videos_catalog_load_pending = true;
+    videos_refresh_pending = true;
 }
 
 void crazypod_videos_refresh(void)
@@ -398,6 +401,7 @@ void crazypod_videos_refresh(void)
         return;
     }
     videos_refresh_pending = false;
+    videos_catalog_load_pending = false;
     crazypod_video_poster_suspend();
     crazypod_video_catalog_refresh();
     crazypod_video_poster_reset();
@@ -405,10 +409,21 @@ void crazypod_videos_refresh(void)
 
 void crazypod_videos_ensure_catalog(void)
 {
-    if(videos_refresh_pending &&
-       !videos_storage_suspended &&
-       !videos_lock_suspended &&
-       !videos_route_suspended)
+    if(videos_storage_suspended || videos_lock_suspended ||
+       videos_route_suspended)
+        return;
+    if(videos_catalog_load_pending) {
+        videos_catalog_load_pending = false;
+        /* First entry after boot: complete the deferred
+         * persisted-catalog load synchronously; only a
+         * missing or invalid catalog needs the scan. */
+        if(crazypod_video_catalog_load()) {
+            videos_refresh_pending = false;
+            crazypod_video_poster_resume();
+            return;
+        }
+    }
+    if(videos_refresh_pending)
         crazypod_videos_refresh();
 }
 
@@ -422,6 +437,7 @@ void crazypod_videos_resume(void)
 {
     videos_storage_suspended = false;
     videos_refresh_pending = true;
+    videos_catalog_load_pending = false;
 }
 
 void crazypod_videos_set_lock_suspended(bool suspended)
@@ -457,6 +473,7 @@ void crazypod_videos_set_route_suspended(bool suspended)
 void crazypod_videos_invalidate_catalog(void)
 {
     videos_refresh_pending = true;
+    videos_catalog_load_pending = false;
     crazypod_video_catalog_invalidate();
 }
 

@@ -427,13 +427,17 @@ static bool save_catalog(void)
     return true;
 }
 
-bool crazypod_video_catalog_init(void)
+void crazypod_video_catalog_init(void)
 {
     mkdir(VIDEO_DIRECTORY);
     mkdir(VIDEO_STATE_DIRECTORY);
     mkdir(VIDEO_CACHE_DIRECTORY);
     entry_count = 0;
     memset(entries, 0, sizeof(entries));
+}
+
+bool crazypod_video_catalog_load(void)
+{
     return load_catalog();
 }
 

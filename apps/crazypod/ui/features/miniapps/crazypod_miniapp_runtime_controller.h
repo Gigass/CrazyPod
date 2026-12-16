@@ -17,6 +17,12 @@ int crazypod_miniapp_runtime_prepare(void);
 void crazypod_miniapp_runtime_rescan(void);
 void crazypod_miniapp_runtime_request_rescan(void);
 void crazypod_miniapp_runtime_service_rescan(void);
+/* Complete a requested/stepped rescan synchronously.
+ * Entry points that present the package list call this
+ * so a deferred boot/USB scan cannot show a partial
+ * list; a no-op when nothing is pending or a mini app
+ * is open (the scan stays pending for later). */
+void crazypod_miniapp_runtime_finish_rescan(void);
 bool crazypod_miniapp_runtime_rescan_pending(void);
 void crazypod_miniapp_runtime_note_error(int error);
 int crazypod_miniapp_runtime_last_error(void);

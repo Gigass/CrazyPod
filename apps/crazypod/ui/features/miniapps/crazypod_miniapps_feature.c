@@ -355,6 +355,11 @@ void crazypod_miniapps_feature_service_rescan(void)
     crazypod_miniapp_runtime_service_rescan();
 }
 
+void crazypod_miniapps_feature_finish_rescan(void)
+{
+    crazypod_miniapp_runtime_finish_rescan();
+}
+
 bool crazypod_miniapps_feature_rescan_pending(void)
 {
     return crazypod_miniapp_runtime_rescan_pending();

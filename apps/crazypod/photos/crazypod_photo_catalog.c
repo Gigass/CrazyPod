@@ -382,7 +382,7 @@ static bool save_catalog(void)
     return true;
 }
 
-bool crazypod_photo_catalog_init(void)
+void crazypod_photo_catalog_init(void)
 {
     mkdir(PHOTO_DIRECTORY);
     mkdir(PHOTO_STATE_DIRECTORY);
@@ -390,6 +390,10 @@ bool crazypod_photo_catalog_init(void)
     entry_count = 0;
     favorites = 0;
     memset(entries, 0, sizeof(entries));
+}
+
+bool crazypod_photo_catalog_load(void)
+{
     return load_catalog();
 }
 

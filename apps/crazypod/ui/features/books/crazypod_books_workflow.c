@@ -181,6 +181,14 @@ void crazypod_books_workflow_ensure_metadata(void)
         metadata_ready = true;
         return;
     }
+    /* First entry after boot: the persisted catalog load
+     * was deferred off the boot path. It is one file
+     * read, so complete it synchronously here and only
+     * show the scanning page when it cannot be used. */
+    if(crazypod_books_ensure_catalog()) {
+        metadata_ready = true;
+        return;
+    }
     render_loading(
         NULL, CP_TR("Loading Library"),
         CP_TR("Scanning Books folder"));

@@ -216,6 +216,15 @@ void crazypod_music_library_initialize(long now)
 
 void crazypod_music_library_begin(long now)
 {
+    /* The deferred boot catalog load may have completed
+     * after initialize recorded scan_pending against the
+     * not-yet-loaded catalog. A ready, current catalog
+     * needs no scan and no loading page. */
+    if(library.scan_pending &&
+       crazypod_music_catalog_ready() &&
+       crazypod_music_catalog_validation() ==
+           CRAZYPOD_MUSIC_VALIDATION_CURRENT)
+        library.scan_pending = false;
     if(crazypod_music_catalog_validation() ==
            CRAZYPOD_MUSIC_VALIDATION_RUNNING ||
        library.scan_pending ||
@@ -274,6 +283,11 @@ void crazypod_music_library_leave(long now)
 
 void crazypod_music_library_service(long now, bool storage_active)
 {
+    if(library.scan_pending && !library.loading &&
+       crazypod_music_catalog_ready() &&
+       crazypod_music_catalog_validation() ==
+           CRAZYPOD_MUSIC_VALIDATION_CURRENT)
+        library.scan_pending = false;
     if(!storage_active &&
        crazypod_music_take_catalog_stale()) {
         crazypod_artwork_invalidate_library_cache();

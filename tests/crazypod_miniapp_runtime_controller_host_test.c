@@ -176,6 +176,32 @@ int main(void)
     assert(crazypod_miniapp_runtime_last_error() ==
            CRAZYPOD_MINIAPP_OK);
 
+    /* Entering the package list completes a deferred
+     * scan synchronously instead of showing it partial. */
+    rescan_begin_count = 0;
+    rescan_step_count = 0;
+    crazypod_miniapp_runtime_request_rescan();
+    crazypod_miniapp_runtime_finish_rescan();
+    assert(rescan_begin_count == 1);
+    assert(rescan_step_count == 2);
+    assert(!crazypod_miniapp_runtime_rescan_pending());
+
+    /* While a mini app is open the stepped scan pauses
+     * rather than failing packages with BUSY and
+     * skipping them; it resumes after close. */
+    rescan_begin_count = 0;
+    rescan_step_count = 0;
+    app_open = true;
+    crazypod_miniapp_runtime_request_rescan();
+    crazypod_miniapp_runtime_service_rescan();
+    crazypod_miniapp_runtime_finish_rescan();
+    assert(rescan_begin_count == 0);
+    assert(rescan_step_count == 0);
+    assert(crazypod_miniapp_runtime_rescan_pending());
+    app_open = false;
+    crazypod_miniapp_runtime_finish_rescan();
+    assert(!crazypod_miniapp_runtime_rescan_pending());
+
     reset_test();
     refresh_on_event = true;
     crazypod_miniapp_runtime_push_wheel_coalesced(&wheel);

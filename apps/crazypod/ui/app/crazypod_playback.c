@@ -150,8 +150,13 @@ static int current_track_index(void)
     int queue_index = crazypod_queue_index();
 
     if(!crazypod_music_catalog_ready()) {
+        /* Do not cache the miss under the current key:
+         * the deferred boot catalog load publishes without
+         * a scan-generation bump, and the capsule would
+         * keep showing no track until the queue changed. */
         playback.track_queue_generation = queue_generation;
-        playback.track_catalog_generation = catalog_generation;
+        playback.track_catalog_generation =
+            catalog_generation - 1;
         playback.track_queue_index = queue_index;
         playback.track_library_index = -1;
         playback.track_album_index = -1;
@@ -652,6 +657,7 @@ static void playback_toggle_now(void)
     int status = audio_status();
 
     if(crazypod_queue_count() <= 0) {
+        (void)crazypod_music_ensure_catalog_loaded();
         if(crazypod_music_track_count() > 0)
             crazypod_music_play(CRAZYPOD_SCOPE_ALL, 0, 0);
         crazypod_state_forget_resume();
@@ -1045,8 +1051,13 @@ static bool capsule_signature_unchanged(
         ? (uint32_t)id3->length : 0;
     unsigned artwork_generation =
         crazypod_now_playing_artwork_committed_generation();
+    /* Fold catalog readiness in: the deferred boot load
+     * publishes without a generation bump, and a paused
+     * track's signature would otherwise never change to
+     * pick up its title and artwork. */
     unsigned catalog_generation =
-        crazypod_music_scan_generation();
+        crazypod_music_scan_generation() * 2 +
+        (crazypod_music_catalog_ready() ? 1 : 0);
     int status = audio_status() &
         (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE);
 

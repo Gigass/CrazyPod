@@ -88,6 +88,16 @@ enum crazypod_music_scan_failure {
 };
 
 void crazypod_music_init(void);
+/* The persisted catalog is not read during platform init:
+ * the desktop first frame does not need it. The runtime
+ * services load it in the first idle slice after that
+ * frame, and every entry point that needs the library
+ * (Music, Podcasts, Shuffle, Now Playing, a favorite
+ * toggle) calls this first so it completes synchronously
+ * instead of presenting an empty library. Returns true
+ * when a catalog is ready. */
+bool crazypod_music_ensure_catalog_loaded(void);
+bool crazypod_music_catalog_load_pending(void);
 void crazypod_music_scan(void);
 bool crazypod_music_scan_async(void);
 bool crazypod_music_validate_catalog_async(void);

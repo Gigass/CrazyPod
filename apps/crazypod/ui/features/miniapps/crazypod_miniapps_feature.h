@@ -55,6 +55,7 @@ void crazypod_miniapps_feature_reset_input(void);
 void crazypod_miniapps_feature_rescan(void);
 void crazypod_miniapps_feature_request_rescan(void);
 void crazypod_miniapps_feature_service_rescan(void);
+void crazypod_miniapps_feature_finish_rescan(void);
 bool crazypod_miniapps_feature_rescan_pending(void);
 int crazypod_miniapps_feature_last_error(void);
 void crazypod_miniapps_feature_initialize_runtime(void);

@@ -16,7 +16,11 @@ struct crazypod_video_catalog_entry {
     uint32_t duration_ticks;
 };
 
-bool crazypod_video_catalog_init(void);
+/* Init only prepares the empty table (and the folders);
+ * the persisted catalog file is read by the explicit
+ * load on first entry, off the boot path. */
+void crazypod_video_catalog_init(void);
+bool crazypod_video_catalog_load(void);
 void crazypod_video_catalog_refresh(void);
 void crazypod_video_catalog_invalidate(void);
 int crazypod_video_catalog_count(void);

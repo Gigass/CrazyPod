@@ -414,6 +414,12 @@ int main(void)
     printf("catalog debounce: probe writes=0 flush"
            " writes=1\n");
     crazypod_books_init();
+    /* The catalog load is deferred off the boot path:
+     * init alone publishes no books, and entering Books
+     * completes the load synchronously. */
+    assert(crazypod_books_scan_needed());
+    assert(crazypod_books_count() == 0);
+    assert(crazypod_books_ensure_catalog());
     assert(!crazypod_books_scan_needed());
     book = crazypod_book_get(0);
     assert(book != NULL && book->details_loaded);
@@ -487,6 +493,7 @@ int main(void)
     assert(library_backup.exists);
     library.data[20] ^= 1;
     crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
     assert(crazypod_books_count() == 2);
     assert(crazypod_book_get(0)->progress == 42);
 
@@ -498,6 +505,7 @@ int main(void)
     library.data[20] ^= 1;
     library_backup.data[20] ^= 1;
     crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
     assert(crazypod_books_count() == 2);
     assert(crazypod_book_get(0)->progress == 126);
 
@@ -509,6 +517,7 @@ int main(void)
     library_temporary = library;
     library.exists = false;
     crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
     assert(crazypod_books_count() == 2);
     assert(crazypod_book_get(0)->progress == 126);
     assert(crazypod_book_get(0)->bookmark == 42);
@@ -522,6 +531,7 @@ int main(void)
 
     directory_open_count = 0;
     crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
     assert(!crazypod_books_scan_needed());
     assert(crazypod_books_count() == 2);
     assert(directory_open_count == 0);
@@ -551,6 +561,8 @@ int main(void)
 
     catalog.data[0] ^= 1;
     crazypod_books_init();
+    assert(crazypod_books_scan_needed());
+    assert(!crazypod_books_ensure_catalog());
     assert(crazypod_books_scan_needed());
     assert(crazypod_books_count() == 0);
     crazypod_books_scan();

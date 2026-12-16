@@ -102,6 +102,11 @@ void crazypod_now_playing_feature_update_playback(
     uint32_t elapsed_ms, uint32_t length_ms);
 
 void crazypod_now_playing_theme_prepare(void);
+/* Re-resolve the active theme after a deferred package
+ * scan completes: a theme installed by that scan becomes
+ * usable without a reboot, and one that is still absent
+ * is dropped definitively. */
+void crazypod_now_playing_theme_catalog_changed(void);
 int crazypod_now_playing_theme_choice_count(void);
 const char *crazypod_now_playing_theme_choice_title(int index);
 bool crazypod_now_playing_theme_choice_current(int index);
