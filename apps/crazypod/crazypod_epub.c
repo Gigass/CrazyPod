@@ -27,7 +27,12 @@
 #define EPUB_MANIFEST_MAX 384
 #define EPUB_MANIFEST_IMAGE_MAX 16
 #define EPUB_CHAPTER_MAX CRAZYPOD_EPUB_CHAPTER_MAX
-#define EPUB_EXTRACT_MAX (EPUB_MANIFEST_MAX + 4)
+/* Only navigation entries plus the cover are pulled
+ * from the archive up front (chapters and images
+ * extract one at a time on demand), so the entry list
+ * needs nowhere near manifest size: 16 * MAX_PATH is
+ * ~4 KiB of BSS instead of ~98 KiB. */
+#define EPUB_EXTRACT_MAX 16
 
 struct epub_manifest_item {
     char id[64];
@@ -129,15 +134,16 @@ static struct crazypod_epub_image
 static int chapter_images_count;
 static int chapter_images_chapter = -1;
 static char chapter_images_book[MAX_PATH];
-/* Background extraction only pre-reads the chapters just
- * ahead of the reading position (current chapter plus the
- * next eight). Scanning from chapter 0 to the end of a
- * complete-series book kept the mechanical disk busy for
- * minutes on every route, competing with page turns and
- * list scrolling for the same HDD. Chapters beyond the
- * window extract on demand (priority path) or when the
- * anchor advances into them. */
-#define BACKGROUND_WINDOW_CHAPTERS 9
+/* Background extraction only pre-reads the chapter at
+ * the reading position plus the next one. Scanning
+ * from chapter 0 to the end of a complete-series book
+ * kept the mechanical disk busy for minutes on every
+ * route, competing with page turns and list scrolling
+ * for the same HDD, and even a nine-chapter window
+ * extracted chapters most reading sessions never
+ * reach. Chapters beyond the window extract on demand
+ * (priority path) or when the anchor advances. */
+#define BACKGROUND_WINDOW_CHAPTERS 2
 
 static bool source_is_directory_book(const char *epub_path)
 {
@@ -749,13 +755,26 @@ static bool chapter_cache_path(
 
 /* Image sidecar beside the chapter text: one line per
  * embedded illustration, "<placeholder offset>\t
- * <package-relative path>\t<alt>". The text file stays
- * byte-identical to a text-only extraction, so stored
- * reading offsets never move when images appear. An
- * empty sidecar means the chapter has no images; a
- * missing one means a pre-image cache that must be
- * re-extracted once. */
+ * <package-relative path>\t<alt>\t<hidden 0/1>". The
+ * text file stays byte-identical to a text-only
+ * extraction, so stored reading offsets never move
+ * when images appear or are hidden. An empty sidecar
+ * means the chapter has no images; a missing one
+ * means a cache from before this format (the ".img9"
+ * suffix matches EPUB_CACHE_VERSION 9) that must be
+ * re-extracted once, which also drops the old ".img"
+ * file beside it. */
 static bool chapter_sidecar_path(
+    int chapter, char *path, size_t size)
+{
+    int result = snprintf(
+        path, size, "%s/ch%03d.img9",
+        prepared_chapter_dir, chapter);
+
+    return result >= 0 && (size_t)result < size;
+}
+
+static bool chapter_old_sidecar_path(
     int chapter, char *path, size_t size)
 {
     int result = snprintf(
@@ -784,36 +803,100 @@ struct sidecar_writer {
     char directory[MAX_PATH];
 };
 
+/* Adam7 probe for a PNG illustration: read the first
+ * 29 bytes and check the IHDR interlace byte. For zip
+ * books the entry is extracted first (it stays cached
+ * for the decode when visible; an interlaced file is
+ * removed again). True when the image must hide:
+ * interlaced, or no readable file at all. */
+static bool png_image_hidden(
+    const char *resolved, const char *relative)
+{
+    uint8_t header[29];
+    ssize_t count;
+    int fd;
+    bool extracted = false;
+    bool hidden;
+
+    fd = open(resolved, O_RDONLY);
+    if(fd < 0 && !prepared_is_directory) {
+        extracted = crazypod_epub_extraction_entry(
+            prepared_path, prepared_extract_root,
+            relative);
+        if(extracted)
+            fd = open(resolved, O_RDONLY);
+    }
+    if(fd < 0)
+        return true;
+    count = read(fd, header, sizeof(header));
+    close(fd);
+    hidden = count >= 29 &&
+        crazypod_epub_png_header_interlaced(
+            header, (size_t)count);
+    if(hidden && extracted)
+        remove(resolved);
+    return hidden;
+}
+
 static void sidecar_write_image(
     uint32_t offset, const char *href, const char *alt,
     void *context)
 {
     struct sidecar_writer *writer = context;
     static char resolved[MAX_PATH];
-    const char *relative;
+    const char *relative = "";
     size_t root_length;
     char line[MAX_PATH + 128];
     int length;
+    bool hidden = true;
 
     if(writer->failed)
         return;
-    /* External (http:, data:) and package-escaping
-     * references do not resolve inside the book; their
-     * placeholders simply stay text. */
-    if(!crazypod_epub_resolve_href(
+    /* Classify at extraction so pagination can skip
+     * placeholders the reader cannot show. External
+     * (http:, data:), protocol-relative (//host/...)
+     * and source-less references, package-escaping
+     * paths and formats outside the JPEG/PNG/BMP
+     * whitelist (GIF, SVG, WebP, ...) are hidden; the
+     * record is still written, with an empty path for
+     * references that do not resolve inside the book,
+     * so the placeholder can be skipped in the text. */
+    if(href[0] != '\0' &&
+       !(href[0] == '/' && href[1] == '/') &&
+       crazypod_epub_resolve_href(
            resolved, sizeof(resolved), writer->root,
-           writer->directory, href))
-        return;
-    root_length = strlen(writer->root);
-    if(strncmp(resolved, writer->root, root_length) != 0 ||
-       resolved[root_length] != '/')
-        return;
-    relative = resolved + root_length + 1;
-    if(strchr(relative, '\t') != NULL ||
-       strchr(relative, '\n') != NULL)
-        return;
-    length = snprintf(line, sizeof(line), "%u\t%s\t%s\n",
-                      (unsigned)offset, relative, alt);
+           writer->directory, href)) {
+        root_length = strlen(writer->root);
+        if(strncmp(resolved, writer->root,
+                   root_length) == 0 &&
+           resolved[root_length] == '/') {
+            relative = resolved + root_length + 1;
+            if(strchr(relative, '\t') != NULL ||
+               strchr(relative, '\n') != NULL)
+                relative = "";
+            else if(crazypod_epub_image_name_supported(
+                        relative)) {
+                const char *dot = strrchr(relative, '.');
+
+                hidden = dot != NULL &&
+                    crazypod_epub_ascii_equal(
+                        dot, ".png") &&
+                    png_image_hidden(resolved, relative);
+            }
+        }
+    }
+    if(strlen(relative) >=
+       sizeof(((struct crazypod_epub_image *)0)->path)) {
+        /* Too long for the image list: it can never be
+         * displayed, so hide the placeholder instead of
+         * dropping the record and leaving "[图]" text. */
+        relative = "";
+        hidden = true;
+    }
+    length = snprintf(line, sizeof(line),
+                      "%u\t%s\t%s\t%d\n",
+                      (unsigned)offset, relative, alt,
+                      hidden ? 1 : 0);
     if(length < 0 || length >= (int)sizeof(line) ||
        write(writer->fd, line, (size_t)length) != length)
         writer->failed = true;
@@ -936,6 +1019,15 @@ bool crazypod_epub_ensure_chapter(
      * is re-extracted. */
     chapter_extracted[chapter] = true;
     chapter_text_sizes[chapter] = written;
+    /* Drop the pre-v9 sidecar this extraction replaced,
+     * so the chapter directory holds no orphans. */
+    {
+        static char old_sidecar[MAX_PATH];
+
+        if(chapter_old_sidecar_path(
+               chapter, old_sidecar, sizeof(old_sidecar)))
+            remove(old_sidecar);
+    }
     if(chapter_images_chapter == chapter)
         chapter_images_chapter = -1;
     if(text_path != NULL && text_path_size > 0)
@@ -987,11 +1079,13 @@ int crazypod_epub_chapter_images(
         for(i = 0; i < used; ++i) {
             char *tab1;
             char *tab2;
+            char *tab3;
             struct crazypod_epub_image *image;
             uint32_t offset = 0;
             const char *cursor;
             size_t path_length;
             size_t alt_length;
+            bool hidden;
 
             if(buffer[i] != '\n')
                 continue;
@@ -999,6 +1093,8 @@ int crazypod_epub_chapter_images(
             tab1 = strchr(buffer + start, '\t');
             tab2 = tab1 != NULL
                 ? strchr(tab1 + 1, '\t') : NULL;
+            tab3 = tab2 != NULL
+                ? strchr(tab2 + 1, '\t') : NULL;
             if(tab1 != NULL && tab2 != NULL) {
                 bool numeric = tab1 > buffer + start;
 
@@ -1012,8 +1108,27 @@ int crazypod_epub_chapter_images(
                         (uint32_t)(*cursor - '0');
                 }
                 path_length = (size_t)(tab2 - (tab1 + 1));
-                alt_length = strlen(tab2 + 1);
-                if(numeric && path_length > 0 &&
+                alt_length = tab3 != NULL
+                    ? (size_t)(tab3 - (tab2 + 1))
+                    : strlen(tab2 + 1);
+                /* Fourth column is the hidden flag. An
+                 * old three-column record derives it
+                 * from the file name instead, so a
+                 * pre-v9 sidecar that survives (mixed
+                 * caches) still hides GIF/SVG/WebP. */
+                if(tab3 != NULL)
+                    hidden = tab3[1] == '1';
+                else {
+                    char saved = tab2[0];
+
+                    tab2[0] = '\0';
+                    hidden =
+                        !crazypod_epub_image_name_supported(
+                            tab1 + 1);
+                    tab2[0] = saved;
+                }
+                if(numeric &&
+                   (path_length > 0 || hidden) &&
                    path_length <
                        sizeof(chapter_images[0].path) &&
                    alt_length <= 95 &&
@@ -1021,6 +1136,7 @@ int crazypod_epub_chapter_images(
                     image = &chapter_images[
                         chapter_images_count++];
                     image->offset = offset;
+                    image->hidden = hidden;
                     /* "[图：alt]" is 8 + alt bytes;
                      * a bare "[图]" is 5. */
                     image->placeholder_len =

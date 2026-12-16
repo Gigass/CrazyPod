@@ -20,8 +20,8 @@
  * IDAT, interlaced, oversized row); the JPEG decoder
  * is stubbed to its resize contract (the real IDCT
  * downsample is exercised in the simulator), and the
- * cache is checked for current/next/previous
- * retention, failure memory and LRU eviction. */
+ * cache is checked for current/next retention,
+ * failure memory and LRU eviction. */
 
 static char fixture_dir[512];
 static int jpeg_calls;
@@ -111,8 +111,8 @@ int read_jpeg_file(const char *filename, struct bitmap *bm,
     assert(bm->height == CRAZYPOD_READER_IMAGE_MAX_HEIGHT);
     ++jpeg_calls;
     bm->width = 200;
-    bm->height = 100;
-    memset(bm->data, 0xf8, 200 * 100 * 2);
+    bm->height = 80;
+    memset(bm->data, 0xf8, 200 * 80 * 2);
     return 0;
 }
 
@@ -258,20 +258,33 @@ static void test_png(void)
     assert(pixels[0] == rgb565(127, 127, 127));
     assert(pixels[1] == rgb565(127, 127, 127));
 
-    /* Upscale to the box, aspect kept. */
-    assert(decode_fixture("one.png", pixels, 288, 120,
-                          &width, &height));
-    assert(width == 120 && height == 120);
+    /* Upscale to the 240x80 box, aspect kept: a
+     * square source fits the box height. */
+    assert(decode_fixture(
+        "one.png", pixels,
+        CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+        CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+        &width, &height));
+    assert(width == 80 && height == 80);
     assert(pixels[0] == rgb565(255, 0, 0));
 
     /* Rejected: Adam7 interlace, source row over the
      * cap, and a non-PNG file. */
-    assert(!decode_fixture("interlaced.png", pixels,
-                           288, 120, &width, &height));
-    assert(!decode_fixture("wide.png", pixels,
-                           288, 120, &width, &height));
-    assert(!decode_fixture("pic1.gif", pixels,
-                           288, 120, &width, &height));
+    assert(!decode_fixture(
+        "interlaced.png", pixels,
+        CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+        CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+        &width, &height));
+    assert(!decode_fixture(
+        "wide.png", pixels,
+        CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+        CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+        &width, &height));
+    assert(!decode_fixture(
+        "pic1.gif", pixels,
+        CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+        CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+        &width, &height));
 }
 
 static struct crazypod_book_page_image page_image(int index)
@@ -289,7 +302,7 @@ static struct crazypod_book_page_image page_image(int index)
 static void test_cache(void)
 {
     struct crazypod_book_page_image image;
-    uint32_t retain[3];
+    uint32_t retain[2];
     int i;
 
     memset(&test_book, 0, sizeof(test_book));
@@ -299,6 +312,7 @@ static void test_cache(void)
     for(i = 0; i < 5; ++i) {
         test_images[i].offset = (uint32_t)(i * 100);
         test_images[i].placeholder_len = 5;
+        test_images[i].hidden = false;
         snprintf(test_images[i].path,
                  sizeof(test_images[i].path),
                  "pic%d.jpg", i);
@@ -307,6 +321,11 @@ static void test_cache(void)
      * GIF (unsupported), pic4.jpg a JPEG. The run
      * script creates them under those names. */
 
+    /* Current page loads; failure of the next page is
+     * remembered in the second slot, not retried. */
+    retain[0] = 0;
+    retain[1] = 100;
+    crazypod_book_image_retain(0, retain, 2);
     image = page_image(0);
     assert(crazypod_book_image_needs_load(0, 0));
     assert(crazypod_book_image_get(0, 0) == NULL);
@@ -315,31 +334,40 @@ static void test_cache(void)
     assert(!crazypod_book_image_needs_load(0, 0));
     /* Second load is a no-op hit. */
     assert(!crazypod_book_image_load(0, &image));
-
     image = page_image(1);
     assert(!crazypod_book_image_load(0, &image));
     assert(crazypod_book_image_get(0, 100) == NULL);
-    /* Failure is remembered, not retried. */
     assert(!crazypod_book_image_needs_load(0, 100));
 
+    /* Turn: retain next+following, load the following
+     * page. The unpinned previous image (offset 0) is
+     * the one evicted from the two slots; turning back
+     * would reload it on demand. */
+    retain[0] = 100;
+    retain[1] = 200;
+    crazypod_book_image_retain(0, retain, 2);
     image = page_image(2);
     assert(crazypod_book_image_load(0, &image));
+    assert(crazypod_book_image_get(0, 200) != NULL);
+    assert(crazypod_book_image_get(0, 0) == NULL);
+    assert(crazypod_book_image_needs_load(0, 0));
+    assert(!crazypod_book_image_needs_load(0, 100));
 
-    /* Retain current+next, load a fourth: the
-     * unpinned failed slot is evicted first. */
-    retain[0] = 0;
-    retain[1] = 200;
+    /* Turn again: the remembered failure is evicted
+     * once it is neither current nor next. */
+    retain[0] = 200;
+    retain[1] = 300;
     crazypod_book_image_retain(0, retain, 2);
     image = page_image(3);
     assert(crazypod_book_image_load(0, &image));
-    assert(crazypod_book_image_get(0, 0) != NULL);
     assert(crazypod_book_image_get(0, 200) != NULL);
     assert(crazypod_book_image_get(0, 300) != NULL);
     assert(crazypod_book_image_needs_load(0, 100));
 
-    /* JPEG goes through the resize decoder once. */
-    retain[0] = 200;
-    retain[1] = 300;
+    /* JPEG goes through the resize decoder once and
+     * lands fitted inside the 240x80 box. */
+    retain[0] = 300;
+    retain[1] = 400;
     crazypod_book_image_retain(0, retain, 2);
     image = page_image(4);
     assert(crazypod_book_image_load(0, &image));
@@ -350,8 +378,11 @@ static void test_cache(void)
 
         assert(descriptor != NULL);
         assert(descriptor->header.w == 200);
-        assert(descriptor->header.h == 100);
+        assert(descriptor->header.h == 80);
     }
+    printf("image cache: 2 slots current+next, "
+           "previous evicted, jpeg_calls=%d\n",
+           jpeg_calls);
 }
 
 int main(int argc, char **argv)

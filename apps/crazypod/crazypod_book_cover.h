@@ -23,13 +23,4 @@ bool crazypod_book_cover_needs_load(int book_index);
  * caller can re-render a visible placeholder. */
 bool crazypod_book_cover_load(int book_index);
 
-/* Neighbor positions to prefetch around a selection, in
- * load order: nearest first, the scroll direction wins
- * each distance (+1,-1,+2,-2,+3,-3 going forward).
- * Positions outside [0, count) are skipped. Returns how
- * many positions were written to out. */
-int crazypod_book_cover_prefetch_order(
-    int center, int direction, int count,
-    int *out, int capacity);
-
 #endif

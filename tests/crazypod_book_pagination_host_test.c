@@ -6,11 +6,14 @@
 /* Pagination with embedded illustrations: an image
  * placeholder reserves a fixed block of lines, one
  * image per page, pushed to the next page when the
- * block does not fit. Forward pagination, previous
- * page reconstruction and progress offsets must all
- * agree, and plain chapters must paginate exactly as
- * before. The EPUB layer is stubbed with one chapter
- * text file and a controlled image list. */
+ * block does not fit; hidden (unsupported/external)
+ * placeholders are skipped with no space reserved
+ * and no "[图]" text left. Forward pagination,
+ * previous page reconstruction and progress offsets
+ * must all agree, and plain chapters must paginate
+ * exactly as before. The EPUB layer is stubbed with
+ * one chapter text file and a controlled image
+ * list. */
 
 #include "../apps/crazypod/crazypod_books.c"
 
@@ -340,9 +343,21 @@ static uint32_t chapter_add_image(const char *alt)
     test_images[test_image_count].offset = offset;
     test_images[test_image_count].placeholder_len =
         (uint16_t)strlen(placeholder);
+    test_images[test_image_count].hidden = false;
     snprintf(test_images[test_image_count].path,
              sizeof(test_images[0].path), "images/pic.jpg");
     ++test_image_count;
+    return offset;
+}
+
+/* Same placeholder, classified hidden at extraction
+ * (GIF/SVG/WebP/external/interlaced PNG). */
+static uint32_t chapter_add_hidden_image(const char *alt)
+{
+    uint32_t offset = chapter_add_image(alt);
+
+    test_images[test_image_count - 1].hidden = true;
+    test_images[test_image_count - 1].path[0] = '\0';
     return offset;
 }
 
@@ -421,12 +436,12 @@ int main(void)
     books[0].content_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
     books[0].size = 100000;
     active_epub_index = 0;
-    persisted.font_size = 1; /* default: 10 lines, block 8 */
+    persisted.font_size = 1; /* default: 10 lines, block 6 */
 
-    /* Image after two lines: fits with the block, the
-     * following text starts below it on the same page
-     * only if a line remains (2 + 8 = 10, so it does
-     * not), and the placeholder is the caption. */
+    /* Image after two lines: fits with the block
+     * (2 + 6 = 8 of 10 lines), two following lines
+     * start below it on the same page, and the
+     * placeholder is the caption. */
     chapter_reset();
     add_lines(2, "before");
     image_offset = chapter_add_image("A map");
@@ -436,13 +451,14 @@ int main(void)
     assert(page.image.present);
     assert(page.image.offset == image_offset);
     assert(page.image.pre_lines == 2);
-    assert(page.image.block_lines == 8);
+    assert(page.image.block_lines == 6);
     assert(strncmp(page.text + page.image.text_before,
                    "[\xe5\x9b\xbe\xef\xbc\x9a" "A map]",
                    page.image.placeholder_len) == 0);
-    assert(strstr(page.text, "after") == NULL);
+    assert(strstr(page.text, "after") != NULL);
+    /* Placeholder + its newline + "after\nafter". */
     assert(page.next == image_offset +
-           page.image.placeholder_len + 1);
+           page.image.placeholder_len + 1 + 11);
     assert(read_page(page.next, &page));
     assert(!page.image.present);
     assert(strstr(page.text, "after") != NULL);
@@ -496,10 +512,9 @@ int main(void)
     assert(page.image.present);
     assert(page.image.pre_lines == 1);
     assert(page.image.text_before == 4);
-    /* 1 + 8 block + 1 line of " here" = 10: the
-     * "next" line moves on. */
+    /* 1 + 6 block + " here" and "next" lines fit. */
     assert(strstr(page.text, "here") != NULL);
-    assert(strstr(page.text, "next") == NULL);
+    assert(strstr(page.text, "next") != NULL);
 
     /* No images: pagination is the plain line model,
      * ten lines to a page at the default font. */
@@ -553,6 +568,75 @@ int main(void)
         assert(pages >= 2);
     }
     persisted.font_size = 1;
+
+    /* Hidden illustration between lines: no block, no
+     * "[图]" text, no blank line where it stood, and
+     * the figcaption paragraph after it stays. */
+    chapter_reset();
+    add_lines(2, "before");
+    chapter_add_hidden_image("Animated");
+    chapter_add("\n");
+    add_lines(1, "caption text");
+    add_lines(2, "after");
+    assert(read_page(0, &page));
+    assert(!page.image.present);
+    assert(strstr(page.text, "[\xe5\x9b\xbe") == NULL);
+    assert(strcmp(page.text,
+                  "before\nbefore\ncaption text\n"
+                  "after\nafter\n") == 0);
+    assert(page.next >= chapter_text_size);
+    pages = paginate_all(starts, 64);
+    assert(pages == 1);
+
+    /* Hidden at the chapter start and inline: the
+     * surrounding sentence closes up. */
+    chapter_reset();
+    chapter_add_hidden_image("");
+    chapter_add("\n");
+    chapter_add("see ");
+    chapter_add_hidden_image("inline");
+    chapter_add(" here\n");
+    add_lines(1, "next");
+    assert(read_page(0, &page));
+    assert(!page.image.present);
+    assert(strcmp(page.text, "see  here\nnext\n") == 0);
+    assert(page.next >= chapter_text_size);
+
+    /* Hidden beside a visible image: the visible one
+     * still gets its block on the same page, the
+     * hidden one leaves nothing behind. */
+    chapter_reset();
+    add_lines(1, "before");
+    chapter_add_hidden_image("Vector");
+    chapter_add("\n");
+    image_offset = chapter_add_image("Photo");
+    chapter_add("\n");
+    add_lines(1, "after");
+    assert(read_page(0, &page));
+    assert(page.image.present);
+    assert(page.image.offset == image_offset);
+    assert(page.image.pre_lines == 1);
+    assert(strstr(page.text, "Vector") == NULL);
+    assert(strstr(page.text, "after") != NULL);
+    pages = paginate_all(starts, 64);
+    assert(pages == 1);
+
+    /* A chapter of only hidden images and captions
+     * paginates as plain text and round-trips. */
+    chapter_reset();
+    for(i = 0; i < 6; ++i) {
+        add_lines(3, "body");
+        chapter_add_hidden_image("Plate");
+        chapter_add("\n");
+        add_lines(1, "caption");
+    }
+    pages = paginate_all(starts, 64);
+    assert(pages == 3);
+    assert(read_page(0, &page));
+    assert(strstr(page.text, "[\xe5\x9b\xbe") == NULL);
+    assert(strstr(page.text, "caption") != NULL);
+    printf("hidden images: skipped, caption kept, "
+           "pages=%d round-trip ok\n", pages);
 
     printf("book pagination image tests passed\n");
     return 0;

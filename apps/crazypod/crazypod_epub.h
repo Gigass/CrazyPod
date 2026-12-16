@@ -45,7 +45,7 @@ bool crazypod_epub_first_pages_step(
     uint32_t offset, uint32_t byte_count,
     uint32_t *ready_bytes, bool *done);
 /* Point the background pass at the reading position: it
- * only pre-extracts that chapter and the next eight. */
+ * only pre-extracts that chapter and the next one. */
 void crazypod_epub_background_anchor(uint32_t offset);
 /* One background slice: extract the next pending chapter
  * inside the anchored window. True while more remain. */
@@ -64,13 +64,20 @@ void crazypod_epub_remove_cache(const char *epub_path);
 /* One embedded illustration in an extracted chapter.
  * `offset` is the placeholder's byte offset inside the
  * chapter text, `placeholder_len` its byte length there,
- * and `path` the package-relative image file. At most
- * CRAZYPOD_EPUB_IMAGE_MAX_PER_CHAPTER are reported;
- * further placeholders stay plain text. */
+ * and `path` the package-relative image file (empty for
+ * external or source-less references). `hidden` marks
+ * illustrations the reader cannot show (external,
+ * GIF/SVG/WebP/other formats, interlaced PNG): the
+ * placeholder bytes stay in the chapter text so stored
+ * reading offsets never move, but pagination skips
+ * them without reserving space or leaving "[图]" text.
+ * At most CRAZYPOD_EPUB_IMAGE_MAX_PER_CHAPTER are
+ * reported; further placeholders stay plain text. */
 #define CRAZYPOD_EPUB_IMAGE_MAX_PER_CHAPTER 128
 struct crazypod_epub_image {
     uint32_t offset;
     uint16_t placeholder_len;
+    bool hidden;
     char path[160];
 };
 /* Images of an ensured chapter, ascending by offset.

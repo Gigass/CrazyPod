@@ -10,21 +10,21 @@
 
 /* Decoded EPUB illustrations for the reader page.
  *
- * Three slots hold the current, next and previous
- * page images (288x105 RGB565 each, ~59 KiB per
- * slot, ~177 KiB of BSS in total). Rendering only
- * looks up the cache; the background service decodes
- * one image per slice after input settles, so page
- * turns never wait on a decode. A failed decode is
- * remembered in its slot and not retried while the
- * page is retained; the placeholder caption shows
- * in the same box instead.
+ * Two slots hold the current and next page images
+ * (240x80 RGB565 each, ~37.5 KiB per slot, ~75 KiB
+ * of BSS in total). Rendering only looks up the
+ * cache; the background service decodes one image
+ * per slice after input settles, so page turns never
+ * wait on a decode. A failed decode is remembered in
+ * its slot and not retried while the page is
+ * retained; the placeholder caption shows in the
+ * same box instead.
  *
  * JPEG and BMP go through the existing resize
  * decoders (IDCT downsampling for JPEG), PNG through
  * the streaming decoder in crazypod_png.c. GIF, SVG,
- * WebP and interlaced PNG are unsupported and fail
- * to the placeholder. */
+ * WebP and interlaced PNG are classified hidden at
+ * extraction and never reach the decoder. */
 
 /* Cache-only lookup for rendering. NULL on a miss or
  * a known decode failure. */
@@ -44,7 +44,7 @@ bool crazypod_book_image_load(
     int book_index,
     const struct crazypod_book_page_image *image);
 
-/* Pin the retained page images (current/next/previous
+/* Pin the retained page images (current/next
  * offsets of one book) against eviction; everything
  * else becomes evictable in LRU order. Cheap and
  * disk-free; call whenever the retained set changes. */

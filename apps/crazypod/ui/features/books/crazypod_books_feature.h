@@ -64,7 +64,7 @@ void crazypod_books_feature_note_input(long now);
 /* Queue a deferred metadata probe (render-safe). */
 void crazypod_books_feature_request_probe(int index);
 /* Background slice (main loop): visible cover, deferred
- * probe, neighbor prefetch, catalog idle flush or one
+ * probe, catalog idle flush, illustration decode or one
  * chapter extraction, in that priority order. True when
  * the caller should re-render (a probe or a visible
  * cover just landed). */

@@ -36,20 +36,22 @@ static inline int crazypod_reader_line_height(int font_size)
 static inline int crazypod_reader_image_block_lines(
     int font_size)
 {
-    static const int lines[] = { 9, 8, 6 };
+    static const int lines[] = { 7, 6, 5 };
 
     return lines[font_size < 0 ? 0 :
                  font_size > 2 ? 2 : font_size];
 }
-/* Decoded illustration box, inside the 300 px text
- * column. The height fits the shortest image block
- * (large font, 5 image lines * 21 px = 105) so the
- * reader never transform-scales the bitmap: LVGL's
- * image transform garbles RGB565 sources in this
- * build (verified in the simulator), so every font
- * size draws the decoded pixels 1:1. */
-#define CRAZYPOD_READER_IMAGE_MAX_WIDTH 288
-#define CRAZYPOD_READER_IMAGE_MAX_HEIGHT 105
+/* Decoded illustration box, centered inside the
+ * 300 px text column (x = 40 on the 320 px screen).
+ * The height fits the shortest image block (large
+ * font, 4 image lines * 21 px = 84) so the reader
+ * never transform-scales the bitmap: LVGL's image
+ * transform garbles RGB565 sources in this build
+ * (verified in the simulator), so every font size
+ * draws the decoded pixels 1:1, vertically centered
+ * in the block. */
+#define CRAZYPOD_READER_IMAGE_MAX_WIDTH 240
+#define CRAZYPOD_READER_IMAGE_MAX_HEIGHT 80
 
 enum crazypod_book_format {
     CRAZYPOD_BOOK_TXT,

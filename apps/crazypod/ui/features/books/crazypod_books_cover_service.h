@@ -3,12 +3,14 @@
 
 #include <stdbool.h>
 
-/* Deferred cover loading and catalog persistence for the
- * books feature. Rendering only queues requests here
- * (cheap stores); the feature's background service runs
- * one slice per tick in priority order: visible cover,
- * metadata probe, neighbor prefetch, catalog idle flush,
- * chapter extraction. */
+/* Deferred cover loading and catalog persistence for
+ * the books feature. Rendering only queues requests
+ * here (cheap stores); the feature's background
+ * service runs one slice per tick in priority order:
+ * visible cover, metadata probe, catalog idle flush,
+ * chapter extraction. Only covers actually on screen
+ * are queued; neighbor covers load when they become
+ * the selection, not speculatively. */
 
 enum crazypod_books_cover_service_result {
     /* Nothing queued at this priority. */
@@ -22,29 +24,23 @@ enum crazypod_books_cover_service_result {
 };
 
 /* A cover that is on screen now (menu stage, actions,
- * info): load it ahead of any prefetch. Render-safe. */
+ * info): load it. Render-safe. */
 void crazypod_books_cover_service_request_displayed(
     int book_index);
 
-/* The selected list row plus its neighbor book indices
- * in prefetch order. Re-requesting the same selection
- * is a no-op; moving rebuilds the prefetch queue in
- * the new scroll direction. Render-safe. */
+/* The selected list row's cover. Re-requesting the
+ * same selection is a no-op; moving drops the old
+ * selection's queued cover. Render-safe. */
 void crazypod_books_cover_service_request_selection(
-    int book_index, int position,
-    const int *neighbors, int neighbor_count);
+    int book_index, int position);
 
-/* Scroll/page input: prefetch pauses until it settles. */
+/* Scroll/page input: the catalog flush waits for
+ * quiet input. */
 void crazypod_books_cover_service_note_input(long now);
 
 /* Visible-cover slice (highest priority). */
 enum crazypod_books_cover_service_result
 crazypod_books_cover_service_visible(long now);
-
-/* One neighbor prefetch slice, after the scroll has
- * settled and input has been quiet. */
-enum crazypod_books_cover_service_result
-crazypod_books_cover_service_prefetch(long now);
 
 /* Coalesced catalog write once it has been dirty and
  * input quiet long enough. True when a write ran. */

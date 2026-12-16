@@ -153,13 +153,17 @@ void crazypod_books_screen_render_reader(
                 image_y + (image_box_height - height) / 2);
         }
         else {
-            /* Loading or failed: hold the exact box so
-             * the caption and following text do not
-             * move when the image lands. */
+            /* Loading or failed: hold the exact
+             * centered 240x80 box so the caption and
+             * following text do not move when the
+             * image lands. */
             lv_obj_t *box = crazypod_ui_widget_box(
-                page, 16, image_y,
+                page, 40,
+                image_y + (image_box_height -
+                    CRAZYPOD_READER_IMAGE_MAX_HEIGHT) / 2,
                 CRAZYPOD_READER_IMAGE_MAX_WIDTH,
-                image_box_height, 4, ink_color, 10);
+                CRAZYPOD_READER_IMAGE_MAX_HEIGHT,
+                4, ink_color, 10);
 
             lv_obj_set_style_border_width(box, 1, 0);
             lv_obj_set_style_border_color(

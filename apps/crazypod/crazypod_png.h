@@ -22,7 +22,7 @@
  * CRAZYPOD_PNG_MAX_ROW_BYTES. No gamma correction.
  */
 #define CRAZYPOD_PNG_MAX_ROW_BYTES 8192
-#define CRAZYPOD_PNG_MAX_OUTPUT_WIDTH 288
+#define CRAZYPOD_PNG_MAX_OUTPUT_WIDTH 240
 #define CRAZYPOD_PNG_MAX_OUTPUT_HEIGHT 160
 
 /* Bytes of caller-provided workspace the decoder

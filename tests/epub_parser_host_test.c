@@ -271,6 +271,9 @@ static bool test_html_images(const char *root)
         "<svg><image href=\"images/plate2.png\"/></svg>"
         "<p><img src=\"https://example.com/x.jpg\" "
         "alt=\"External\"/></p>"
+        "<p><img alt=\"No source\"/></p>"
+        "<p><img src=\"//example.com/y.jpg\" "
+        "alt=\"Protocol relative\"/></p>"
         "<p>After.</p>";
     int input;
     int result;
@@ -314,19 +317,23 @@ static bool test_html_images(const char *root)
         return false;
     output[count] = '\0';
     if(strstr(output, "Hidden") != NULL ||
-       collected_image_count != 5)
+       collected_image_count != 7)
         return false;
     {
-        static const char *const hrefs[5] = {
+        /* A source-less img reports an empty href so
+         * extraction can hide its placeholder. */
+        static const char *const hrefs[7] = {
             "images/map.jpg", "../shared/icon.png",
             "images/plate.jpg", "images/plate2.png",
-            "https://example.com/x.jpg"
+            "https://example.com/x.jpg", "",
+            "//example.com/y.jpg"
         };
-        static const char *const alts[5] = {
-            "A map", "", "", "", "External"
+        static const char *const alts[7] = {
+            "A map", "", "", "", "External",
+            "No source", "Protocol relative"
         };
 
-        for(i = 0; i < 5; ++i) {
+        for(i = 0; i < 7; ++i) {
             uint32_t offset = collected_images[i].offset;
 
             if(strcmp(collected_images[i].href, hrefs[i]) != 0 ||
@@ -409,7 +416,7 @@ static bool test_directory_book(const char *root, const char *book)
         int image_count = crazypod_epub_chapter_images(
             0, &images);
 
-        if(image_count != 1 ||
+        if(image_count != 1 || images[0].hidden ||
            strcmp(images[0].path, "OEBPS/pic.png") != 0 ||
            !crazypod_epub_image_file(
                images[0].path, image_path,
@@ -423,7 +430,7 @@ static bool test_directory_book(const char *root, const char *book)
 }
 
 /* Background extraction must stay inside the anchored
- * window (current chapter + 8), not scan a 301-chapter
+ * window (current chapter + 1), not scan a 301-chapter
  * book end to end competing with page turns. */
 static bool test_background_window(const char *root)
 {
@@ -450,9 +457,9 @@ static bool test_background_window(const char *root)
         if(++slices > 301)
             return false;
     }
-    /* Exactly the 9 window chapters were touched. */
-    if(slices != 9 || background_cursor != 109 ||
-       chapter_extracted[109] || chapter_extracted[200] ||
+    /* Exactly the 2 window chapters were touched. */
+    if(slices != 2 || background_cursor != 102 ||
+       chapter_extracted[102] || chapter_extracted[200] ||
        chapter_extracted[0])
         return false;
     printf("background_window_slices=%d cursor=%d\n",
@@ -466,13 +473,284 @@ static bool test_background_window(const char *root)
         if(++slices > 301)
             return false;
     }
-    if(slices != 9 || background_cursor != 209)
+    if(slices != 2 || background_cursor != 202)
         return false;
     prepared_valid = false;
     epub_chapter_count = 0;
     background_cursor = 0;
     background_anchor = 0;
     memset(chapter_extracted, 0, sizeof(chapter_extracted));
+    return true;
+}
+
+/* Extraction classification: only JPEG/PNG/BMP inside
+ * the package stay visible; GIF/SVG/WebP/other,
+ * external, protocol-relative, source-less and
+ * interlaced PNG hide. An old three-column sidecar
+ * derives the flag from the file name. */
+static bool write_test_file(
+    const char *path, const void *data, size_t size)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    bool ok = fd >= 0 && write_exact(fd, data, size);
+
+    if(fd >= 0)
+        close(fd);
+    return ok;
+}
+
+static bool test_image_classification(const char *root)
+{
+    static const char *const names[] = {
+        "map.jpg", "anim.gif", "vec.svg", "photo.webp",
+        "plate.png", "adam.png", "scan.bmp", "upper.JPG",
+        "noext", "odd.tiff"
+    };
+    static const struct {
+        const char *href;
+        const char *alt;
+        int hidden;
+    } cases[] = {
+        { "images/map.jpg", "Map", 0 },
+        { "images/anim.gif", "Anim", 1 },
+        { "images/vec.svg", "Vec", 1 },
+        { "images/photo.webp", "Web", 1 },
+        { "images/plate.png", "Plate", 0 },
+        { "images/adam.png", "Adam", 1 },
+        { "images/scan.bmp", "Scan", 0 },
+        { "images/upper.JPG", "Upper", 0 },
+        { "images/noext", "Noext", 1 },
+        { "images/odd.tiff", "Odd", 1 },
+        { "https://example.com/x.jpg", "Ext", 1 },
+        { "//example.com/y.jpg", "Proto", 1 },
+        { "", "Nosrc", 1 },
+        { "data:image/png;base64,xx", "Data", 1 },
+        { "../../escape.jpg", "Escape", 1 },
+    };
+    char book_root[MAX_PATH];
+    char directory[MAX_PATH];
+    char path[MAX_PATH];
+    char sidecar_path[MAX_PATH];
+    char buffer[4096];
+    struct sidecar_writer writer;
+    const struct crazypod_epub_image *images = NULL;
+    ssize_t count;
+    int fd;
+    size_t i;
+    int flags[16];
+    int flag_count = 0;
+    const char *cursor;
+
+    if(!crazypod_epub_image_name_supported("a/b.JPG") ||
+       !crazypod_epub_image_name_supported("a.jpeg") ||
+       !crazypod_epub_image_name_supported("a.png") ||
+       !crazypod_epub_image_name_supported("a.bmp") ||
+       crazypod_epub_image_name_supported("a.gif") ||
+       crazypod_epub_image_name_supported("a.svgz") ||
+       crazypod_epub_image_name_supported("a.webp") ||
+       crazypod_epub_image_name_supported("a") ||
+       crazypod_epub_image_name_supported("a.b/c") ||
+       crazypod_epub_image_name_supported(""))
+        return false;
+    {
+        uint8_t header[29] = {
+            137, 80, 78, 71, 13, 10, 26, 10,
+            0, 0, 0, 13, 'I', 'H', 'D', 'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0
+        };
+
+        if(crazypod_epub_png_header_interlaced(
+               header, sizeof(header)))
+            return false;
+        header[28] = 1;
+        if(!crazypod_epub_png_header_interlaced(
+                header, sizeof(header)) ||
+           crazypod_epub_png_header_interlaced(
+               header, 28))
+            return false;
+    }
+
+    if(snprintf(book_root, sizeof(book_root),
+                "%s/.classify", root) >=
+           (int)sizeof(book_root) ||
+       snprintf(directory, sizeof(directory),
+                "%s/OEBPS", book_root) >=
+           (int)sizeof(directory))
+        return false;
+    mkdir(book_root);
+    mkdir(directory);
+    if(snprintf(path, sizeof(path), "%s/images",
+                directory) >= (int)sizeof(path))
+        return false;
+    mkdir(path);
+    for(i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+        uint8_t png_header[29] = {
+            137, 80, 78, 71, 13, 10, 26, 10,
+            0, 0, 0, 13, 'I', 'H', 'D', 'R',
+            0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0
+        };
+
+        if(strcmp(names[i], "adam.png") == 0)
+            png_header[28] = 1;
+        if(snprintf(path, sizeof(path), "%s/images/%s",
+                    directory, names[i]) >=
+           (int)sizeof(path))
+            return false;
+        if(!write_test_file(path, png_header,
+                            sizeof(png_header)))
+            return false;
+    }
+    if(snprintf(sidecar_path, sizeof(sidecar_path),
+                "%s/sidecar.txt", book_root) >=
+       (int)sizeof(sidecar_path))
+        return false;
+    fd = open(sidecar_path,
+              O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0)
+        return false;
+    memset(&writer, 0, sizeof(writer));
+    writer.fd = fd;
+    if(snprintf(writer.root, sizeof(writer.root), "%s",
+                book_root) >= (int)sizeof(writer.root) ||
+       snprintf(writer.directory,
+                sizeof(writer.directory), "%s",
+                directory) >=
+           (int)sizeof(writer.directory) ||
+       snprintf(prepared_path, sizeof(prepared_path),
+                "%s", book_root) >=
+           (int)sizeof(prepared_path))
+        return false;
+    prepared_is_directory = true;
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+        sidecar_write_image((uint32_t)(i * 10),
+                            cases[i].href, cases[i].alt,
+                            &writer);
+    close(fd);
+    if(writer.failed)
+        return false;
+    fd = open(sidecar_path, O_RDONLY);
+    if(fd < 0)
+        return false;
+    count = read(fd, buffer, sizeof(buffer) - 1);
+    close(fd);
+    if(count <= 0)
+        return false;
+    buffer[count] = '\0';
+    for(cursor = buffer; *cursor != '\0'; ++cursor) {
+        if(*cursor == '\t' &&
+           (cursor[1] == '0' || cursor[1] == '1') &&
+           cursor[2] == '\n' && flag_count < 16)
+            flags[flag_count++] = cursor[1] - '0';
+    }
+    if(flag_count !=
+       (int)(sizeof(cases) / sizeof(cases[0])))
+        return false;
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if(flags[i] != cases[i].hidden)
+            return false;
+    }
+    {
+        int hidden_count = 0;
+
+        for(i = 0; i < sizeof(cases) / sizeof(cases[0]);
+            ++i)
+            hidden_count += cases[i].hidden;
+        printf("image_classification_cases=%d"
+               " hidden=%d\n", flag_count, hidden_count);
+    }
+
+    /* Old three-column records derive hidden from the
+     * name; a fourth column wins when present. */
+    if(snprintf(prepared_chapter_dir,
+                sizeof(prepared_chapter_dir),
+                "%s/chapters", book_root) >=
+       (int)sizeof(prepared_chapter_dir))
+        return false;
+    mkdir(prepared_chapter_dir);
+    if(snprintf(path, sizeof(path), "%s/ch000.img9",
+                prepared_chapter_dir) >=
+       (int)sizeof(path))
+        return false;
+    {
+        static const char old_sidecar[] =
+            "0\tOEBPS/images/map.jpg\tMap\n"
+            "10\tOEBPS/images/anim.gif\tAnim\n"
+            "20\tOEBPS/images/vec.svg\t\n"
+            "30\t\tExternal\n"
+            "40\tOEBPS/images/plate.png\tPlate\t0\n"
+            "50\tOEBPS/images/map.jpg\tFake\t1\n";
+        static const int expected[6] = { 0, 1, 1, 1, 0, 1 };
+
+        if(!write_test_file(path, old_sidecar,
+                            sizeof(old_sidecar) - 1))
+            return false;
+        prepared_valid = true;
+        epub_chapter_count = 1;
+        chapter_images_chapter = -1;
+        if(crazypod_epub_chapter_images(0, &images) != 6)
+            return false;
+        for(i = 0; i < 6; ++i) {
+            if(images[i].hidden != (expected[i] != 0))
+                return false;
+        }
+        if(images[3].path[0] != '\0' ||
+           images[0].placeholder_len != 11)
+            return false;
+    }
+    prepared_valid = false;
+    epub_chapter_count = 0;
+    chapter_images_chapter = -1;
+
+    /* PNG covers are not persisted (the cover decoder
+     * cannot read them); a stale persisted copy and its
+     * thumbnail are removed. JPEG covers still copy. */
+    {
+        char destination[MAX_PATH];
+        char stale[MAX_PATH];
+
+        crazypod_epub_cache_ensure_directory();
+        if(snprintf(path, sizeof(path),
+                    "%s/images/cover.png", directory) >=
+               (int)sizeof(path) ||
+           !write_test_file(path, "png", 3))
+            return false;
+        snprintf(stale, sizeof(stale),
+                 EPUB_CACHE_DIRECTORY
+                 "/%08lx.cover.png", 0x1234ul);
+        if(!write_test_file(stale, "old", 3))
+            return false;
+        snprintf(stale, sizeof(stale),
+                 EPUB_CACHE_DIRECTORY
+                 "/%08lx.cover.png.thumb", 0x1234ul);
+        if(!write_test_file(stale, "old", 3))
+            return false;
+        if(crazypod_epub_cover_persist(
+               0x1234u, book_root, path,
+               destination, sizeof(destination)) ||
+           destination[0] != '\0')
+            return false;
+        snprintf(stale, sizeof(stale),
+                 EPUB_CACHE_DIRECTORY
+                 "/%08lx.cover.png", 0x1234ul);
+        if(file_exists(stale))
+            return false;
+        snprintf(stale, sizeof(stale),
+                 EPUB_CACHE_DIRECTORY
+                 "/%08lx.cover.png.thumb", 0x1234ul);
+        if(file_exists(stale))
+            return false;
+        if(snprintf(path, sizeof(path),
+                    "%s/images/cover.jpg", directory) >=
+               (int)sizeof(path) ||
+           !write_test_file(path, "jpg", 3) ||
+           !crazypod_epub_cover_persist(
+               0x1234u, book_root, path,
+               destination, sizeof(destination)) ||
+           !file_exists(destination))
+            return false;
+        printf("png_cover_persist=skipped"
+               " jpg_cover_persist=ok\n");
+    }
     return true;
 }
 
@@ -489,6 +767,10 @@ int main(int argc, char **argv)
                 " [DIRECTORY_BOOK.epub]\n",
                 argv[0]);
         return 2;
+    }
+    if(!test_image_classification(argv[1])) {
+        fprintf(stderr, "image classification failed\n");
+        return 1;
     }
     if(!test_background_window(argv[1])) {
         fprintf(stderr, "background window failed\n");
@@ -631,6 +913,7 @@ int main(int argc, char **argv)
              * demand for zip books. */
             int chapter;
             int total_images = 0;
+            int hidden_images = 0;
 
             for(chapter = 0;
                 chapter < crazypod_epub_chapter_count();
@@ -645,6 +928,10 @@ int main(int argc, char **argv)
                 for(i = 0; i < image_count; ++i) {
                     char image_path[MAX_PATH];
 
+                    if(images[i].hidden) {
+                        ++hidden_images;
+                        continue;
+                    }
                     ++total_images;
                     if(!crazypod_epub_image_file(
                            images[i].path, image_path,
@@ -657,12 +944,14 @@ int main(int argc, char **argv)
                     }
                 }
             }
-            printf("chapter_images=%d\n", total_images);
+            printf("chapter_images=%d hidden_images=%d\n",
+                   total_images, hidden_images);
             if(strstr(probe_title, "Fixture") != NULL &&
-               total_images != 1) {
+               (total_images != 1 || hidden_images != 1)) {
                 fprintf(stderr,
-                        "fixture image count %d != 1\n",
-                        total_images);
+                        "fixture images %d visible %d"
+                        " hidden != 1/1\n",
+                        total_images, hidden_images);
                 return 1;
             }
         }

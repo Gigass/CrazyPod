@@ -296,6 +296,39 @@ bool crazypod_epub_extract_attribute(
     return false;
 }
 
+bool crazypod_epub_image_name_supported(const char *path)
+{
+    const char *slash;
+    const char *dot;
+
+    if(path == NULL)
+        return false;
+    slash = strrchr(path, '/');
+    dot = strrchr(path, '.');
+    if(dot == NULL || (slash != NULL && dot < slash))
+        return false;
+    return crazypod_epub_ascii_equal(dot, ".jpg") ||
+        crazypod_epub_ascii_equal(dot, ".jpeg") ||
+        crazypod_epub_ascii_equal(dot, ".png") ||
+        crazypod_epub_ascii_equal(dot, ".bmp");
+}
+
+bool crazypod_epub_png_header_interlaced(
+    const uint8_t *header, size_t size)
+{
+    static const uint8_t signature[8] = {
+        137, 80, 78, 71, 13, 10, 26, 10
+    };
+
+    /* 8 signature + 4 length + 4 "IHDR" + 4 width +
+     * 4 height + depth/color/compression/filter, then
+     * the interlace byte at offset 28. */
+    return header != NULL && size >= 29 &&
+        memcmp(header, signature, sizeof(signature)) == 0 &&
+        memcmp(header + 12, "IHDR", 4) == 0 &&
+        header[28] == 1;
+}
+
 void crazypod_epub_directory_of(
     char *directory, size_t size, const char *path)
 {

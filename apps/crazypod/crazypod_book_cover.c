@@ -16,11 +16,13 @@
 #include "crazypod_books.h"
 #include "crazypod_image.h"
 
-/* 16 slots: scrolling a library shelf revisits covers
- * well past the old 4-slot FIFO, which re-decoded the
- * JPEG on almost every pass. 16 * 72 * 101 * 2 bytes of
- * RGB565 is ~227 KiB of BSS. */
-#define BOOK_COVER_SLOTS 16
+/* 6 slots: only covers actually on screen are loaded
+ * (the selected row plus the menu-stage covers, at
+ * most four), so a deep neighbor cache only held
+ * pixels nobody was looking at. 6 * 72 * 101 * 2 bytes
+ * of RGB565 is ~85 KiB of BSS; evicted covers reload
+ * from their on-disk thumbnail, not a JPEG decode. */
+#define BOOK_COVER_SLOTS 6
 #define BOOK_COVER_WIDTH 72
 #define BOOK_COVER_HEIGHT 101
 #define BOOK_COVER_DECODE_EXTRA (64 * 1024)
@@ -374,30 +376,6 @@ bool crazypod_book_cover_load(int book_index)
     slot->valid = true;
     cover_thumb_store(book->cover_path, key, slot);
     return true;
-}
-
-int crazypod_book_cover_prefetch_order(
-    int center, int direction, int count,
-    int *out, int capacity)
-{
-    int written = 0;
-    int step = direction < 0 ? -1 : 1;
-    int distance;
-
-    if(out == NULL || capacity <= 0 || count <= 0)
-        return 0;
-    for(distance = 1; distance <= 3; ++distance) {
-        int ahead = center + step * distance;
-        int behind = center - step * distance;
-
-        if(ahead >= 0 && ahead < count &&
-           written < capacity)
-            out[written++] = ahead;
-        if(behind >= 0 && behind < count &&
-           written < capacity)
-            out[written++] = behind;
-    }
-    return written;
 }
 
 #endif

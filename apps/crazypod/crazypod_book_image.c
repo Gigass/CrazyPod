@@ -17,7 +17,7 @@
 #include "crazypod_image.h"
 #include "crazypod_png.h"
 
-#define BOOK_IMAGE_SLOTS 3
+#define BOOK_IMAGE_SLOTS 2
 #define BOOK_IMAGE_WIDTH CRAZYPOD_READER_IMAGE_MAX_WIDTH
 #define BOOK_IMAGE_HEIGHT CRAZYPOD_READER_IMAGE_MAX_HEIGHT
 /* Same decode headroom the cover path gives the JPEG
@@ -120,10 +120,10 @@ static struct book_image_slot *evict_slot(void)
     int i;
 
     /* Prefer a never-used slot, then the least
-     * recently used unpinned one. The retained trio
-     * fits the three slots, so a pinned slot is only
-     * evicted when the caller retained more than the
-     * cache holds. */
+     * recently used unpinned one. The retained pair
+     * (current/next) fits the two slots, so a pinned
+     * slot is only evicted when the caller retained
+     * more than the cache holds. */
     for(i = 0; i < BOOK_IMAGE_SLOTS; ++i) {
         if(!image_slots[i].valid && !image_slots[i].failed)
             return &image_slots[i];
@@ -312,10 +312,11 @@ bool crazypod_book_image_load(
              ? decode_png(file_path, slot)
              : decode_resized(file_path, kind, slot));
     if(!decoded) {
-        /* Missing file, unsupported format (GIF/SVG/
-         * WebP/interlaced PNG) or a corrupt image: the
-         * placeholder caption stays, and the failure
-         * is not retried while the page is retained. */
+        /* Missing file or a corrupt image (unsupported
+         * formats are hidden at extraction and never
+         * reach here): the placeholder caption stays,
+         * and the failure is not retried while the
+         * page is retained. */
         slot->failed = true;
         return false;
     }

@@ -493,6 +493,50 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                     text[output - 1] == '\n'
                         ? visual_lines - 1 : visual_lines;
 
+                if(image->hidden) {
+                    /* Unsupported/external illustration:
+                     * skip the placeholder and the line
+                     * break that ended it, reserving no
+                     * space and leaving no "[图]" text.
+                     * The bytes stay in the chapter text,
+                     * so consumed offsets (and stored
+                     * progress) are exactly as before.
+                     * Surrounding paragraph breaks and
+                     * any figcaption text remain. */
+                    if(placeholder > utf8_count - input) {
+                        if(output > 0)
+                            break;
+                        /* Torn placeholder at the very
+                         * end of the chapter: consume
+                         * the rest rather than show it. */
+                        input = utf8_count;
+                        source_input = source_count;
+                        ++image_index;
+                        break;
+                    }
+                    if(placeholder < 5 ||
+                       memcmp(utf8 + input,
+                              "[\xe5\x9b\xbe", 4) != 0 ||
+                       utf8[input + placeholder - 1] !=
+                           ']') {
+                        /* Sidecar disagrees with the
+                         * text (stale cache): plain
+                         * text, as for visible images. */
+                        ++image_index;
+                    }
+                    else {
+                        input += placeholder;
+                        source_input += placeholder;
+                        ++image_index;
+                        if(input < utf8_count &&
+                           utf8[input] == '\n') {
+                            ++input;
+                            ++source_input;
+                        }
+                        continue;
+                    }
+                }
+
                 /* One image block per page, and only
                  * when the whole block fits: otherwise
                  * the placeholder starts the next page,

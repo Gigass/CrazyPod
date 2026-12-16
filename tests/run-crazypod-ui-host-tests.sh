@@ -182,7 +182,7 @@ cc -std=c99 -Wall -Wextra -Werror \
 # PNG streaming decode (filters, palette/tRNS,
 # sub-byte and 16-bit samples, split IDAT, area
 # downscale, interlace/row-cap rejection) and the
-# three-slot reader image cache. Fixtures are
+# two-slot reader image cache. Fixtures are
 # generated here so the expected pixels are exact.
 mkdir "$test_root/png-fixtures"
 python3 - "$test_root/png-fixtures" <<'PYEOF'

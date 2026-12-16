@@ -837,15 +837,22 @@ static bool handle_tag(struct html_text_writer *writer,
 
             /* SVG <image> references its file through
              * xlink:href (EPUB 2) or href (EPUB 3);
-             * <img> uses src. */
-            if(attr_text(attrs, "src", href, sizeof(href)) ||
-               attr_text(attrs, "xlink:href", href,
-                         sizeof(href)) ||
-               attr_text(attrs, "href", href, sizeof(href)))
-                state->image_callback(
-                    writer_next_offset(writer), href,
-                    has_alt ? alt : "",
-                    state->image_context);
+             * <img> uses src. A reference with no
+             * usable source still reports, with an
+             * empty href, so extraction can classify
+             * its placeholder hidden instead of leaving
+             * "[图]" text in the page. */
+            if(!attr_text(attrs, "src", href,
+                          sizeof(href)) &&
+               !attr_text(attrs, "xlink:href", href,
+                          sizeof(href)) &&
+               !attr_text(attrs, "href", href,
+                          sizeof(href)))
+                href[0] = '\0';
+            state->image_callback(
+                writer_next_offset(writer), href,
+                has_alt ? alt : "",
+                state->image_context);
         }
         /* Keep the picture's place and caption in the
          * text; the reader swaps the placeholder for

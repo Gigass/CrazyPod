@@ -163,6 +163,22 @@ bool crazypod_epub_cover_persist(
                  EPUB_CACHE_DIRECTORY "/%08lx.cover%s",
                  (unsigned long)hash, known_extensions[i]);
         remove(old_path);
+        /* And its thumbnail, so a cover persisted by an
+         * older build (including PNG, below) leaves no
+         * orphan beside the new one. */
+        if(snprintf(temporary, sizeof(temporary),
+                    "%s.thumb", old_path) <
+           (int)sizeof(temporary))
+            remove(temporary);
+    }
+    if(crazypod_epub_ascii_equal(extension, ".png")) {
+        /* The cover decoder does not support PNG, so a
+         * persisted copy could only ever draw the
+         * placeholder: do not copy it at all. The book
+         * keeps its title/author and placeholder cover,
+         * exactly as it rendered before. */
+        destination[0] = '\0';
+        return false;
     }
     snprintf(destination, destination_size,
              EPUB_CACHE_DIRECTORY "/%08lx.cover%s",

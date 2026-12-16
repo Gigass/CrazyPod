@@ -54,8 +54,10 @@ static struct {
 /* Reader illustration decode settles briefly after
  * the last input, so fast page flipping only ever
  * draws the placeholder box and never queues a decode
- * per page; neighbor images wait for the longer
- * input-quiet period the workflow already defines. */
+ * per page; the next page's image waits for the
+ * longer input-quiet period the workflow defines.
+ * The previous page's image is not pre-decoded: it
+ * reloads on demand if the reader turns back. */
 #define IMAGE_CURRENT_SETTLE_TICKS \
     ((HZ / 8) > 0 ? (HZ / 8) : 1)
 static void reader_image_retain(void);
@@ -555,20 +557,19 @@ bool crazypod_books_feature_service_reader(
     return true;
 }
 
-/* Pin the current/next/previous page images in the
- * three-slot cache. Cheap stores only; safe in render
- * and in the background service. */
+/* Pin the current/next page images in the two-slot
+ * cache. Cheap stores only; safe in render and in
+ * the background service. */
 static void reader_image_retain(void)
 {
-    const struct crazypod_book_page_image *images[3];
-    uint32_t offsets[3];
+    const struct crazypod_book_page_image *images[2];
+    uint32_t offsets[2];
     int count = 0;
     int i;
 
     images[0] = crazypod_book_session_image();
     images[1] = crazypod_book_session_next_image();
-    images[2] = crazypod_book_session_last_image();
-    for(i = 0; i < 3; ++i) {
+    for(i = 0; i < 2; ++i) {
         if(images[i] != NULL && images[i]->present)
             offsets[count++] = images[i]->offset;
     }
@@ -589,22 +590,20 @@ static bool reader_image_pending(void)
     return reader_image_needs_load(
                crazypod_book_session_image()) ||
         reader_image_needs_load(
-            crazypod_book_session_next_image()) ||
-        reader_image_needs_load(
-            crazypod_book_session_last_image());
+            crazypod_book_session_next_image());
 }
 
 /* One illustration decode slice. The current page
  * loads after the short settle and asks for a
- * re-render; neighbors load only once input is quiet
- * and never re-render. True when the slice is spent
- * (including waiting out the settle, so lower
+ * re-render; the next page loads only once input is
+ * quiet and never re-renders. True when the slice is
+ * spent (including waiting out the settle, so lower
  * priorities do not queue disk work ahead of it). */
 static bool reader_image_service(long now, bool *rerender)
 {
     const struct crazypod_book_page_image *current =
         crazypod_book_session_image();
-    const struct crazypod_book_page_image *neighbor;
+    const struct crazypod_book_page_image *next;
     int index = crazypod_book_session_index();
 
     *rerender = false;
@@ -622,12 +621,10 @@ static bool reader_image_service(long now, bool *rerender)
     }
     if(!crazypod_books_workflow_input_quiet(now))
         return false;
-    neighbor = crazypod_book_session_next_image();
-    if(!reader_image_needs_load(neighbor))
-        neighbor = crazypod_book_session_last_image();
-    if(!reader_image_needs_load(neighbor))
+    next = crazypod_book_session_next_image();
+    if(!reader_image_needs_load(next))
         return false;
-    (void)crazypod_book_image_load(index, neighbor);
+    (void)crazypod_book_image_load(index, next);
     reader_image_retain();
     return true;
 }
@@ -641,8 +638,9 @@ bool crazypod_books_feature_service_background(long now)
         crazypod_books_workflow_service_opening();
         return false;
     }
-    /* Priority: visible cover, probe, prefetch, catalog
-     * flush, chapter extraction; one disk slice/tick. */
+    /* Priority: visible cover, probe, catalog flush,
+     * illustration decode, next-page prefetch, chapter
+     * extraction; one disk slice/tick. */
     cover = crazypod_books_cover_service_visible(now);
     if(cover == CRAZYPOD_COVER_SERVICE_RERENDER)
         return true;
@@ -675,11 +673,6 @@ bool crazypod_books_feature_service_background(long now)
             }
         }
     }
-    /* Prefetch may run while the probe settles; the
-     * catalog flush, extraction and page prefetch wait. */
-    cover = crazypod_books_cover_service_prefetch(now);
-    if(cover != CRAZYPOD_COVER_SERVICE_IDLE)
-        return false;
     if(probe_settling)
         return false;
     if(crazypod_books_cover_service_catalog(now))

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 bool crazypod_epub_join_path(
     char *output, size_t size, const char *left, const char *right);
@@ -21,5 +22,17 @@ bool crazypod_epub_extract_attribute(
     char *output, size_t size);
 void crazypod_epub_directory_of(
     char *directory, size_t size, const char *path);
+/* Reader illustration formats the decoders support,
+ * by file name: JPEG, PNG and BMP. Everything else
+ * (GIF, SVG, WebP, no extension, ...) is classified
+ * hidden at extraction and never displayed. */
+bool crazypod_epub_image_name_supported(const char *path);
+/* Adam7 probe over the first 29 bytes of a PNG file
+ * (signature + IHDR): true only for a well-formed
+ * header whose interlace byte is 1. The streaming
+ * decoder rejects interlaced PNGs, so they are
+ * classified hidden instead of failing at display. */
+bool crazypod_epub_png_header_interlaced(
+    const uint8_t *header, size_t size);
 
 #endif

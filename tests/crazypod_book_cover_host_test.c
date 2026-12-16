@@ -205,7 +205,7 @@ int main(int argc, char **argv)
     image = crazypod_book_cover_get(0, 70, 86);
     assert(image != NULL && jpeg_calls == 1);
 
-    /* Evict book 0 from the 16-slot LRU: rendering misses
+    /* Evict book 0 from the 6-slot LRU: rendering misses
      * again without disk work, and the background load is
      * a thumbnail hit with no JPEG decode. */
     for(i = 1; i < TEST_BOOKS; ++i) {
@@ -256,36 +256,9 @@ int main(int argc, char **argv)
     assert(crazypod_book_cover_get(1, 72, 101) == NULL);
     assert(jpeg_calls == TEST_BOOKS + TEST_BOOKS);
 
-    /* Prefetch order: nearest first, scroll direction
-     * wins each distance, clipped at the list ends. */
-    {
-        static const int forward[] = {6, 4, 7, 3, 8, 2};
-        static const int backward[] = {4, 6, 3, 7, 2, 8};
-        int order[6];
-
-        assert(crazypod_book_cover_prefetch_order(
-                   5, 1, 20, order, 6) == 6);
-        assert(memcmp(order, forward, sizeof(order)) == 0);
-        assert(crazypod_book_cover_prefetch_order(
-                   5, -1, 20, order, 6) == 6);
-        assert(memcmp(order, backward, sizeof(order)) == 0);
-        assert(crazypod_book_cover_prefetch_order(
-                   0, 1, 20, order, 6) == 3);
-        assert(order[0] == 1 && order[1] == 2 &&
-               order[2] == 3);
-        assert(crazypod_book_cover_prefetch_order(
-                   19, -1, 20, order, 6) == 3);
-        assert(order[0] == 18 && order[1] == 17 &&
-               order[2] == 16);
-        assert(crazypod_book_cover_prefetch_order(
-                   5, 1, 0, order, 6) == 0);
-        printf("cover prefetch order: +1,-1,+2,-2,+3,-3"
-               " / reversed\n");
-    }
-
     /* Rendering path never probes. */
     assert(probe_calls == 0);
-    puts("Book cover: cache-only render, thumb LRU and"
-         " prefetch order pass");
+    puts("Book cover: cache-only render and thumb"
+         " LRU pass");
     return 0;
 }

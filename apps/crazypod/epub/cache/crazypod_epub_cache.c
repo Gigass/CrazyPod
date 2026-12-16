@@ -13,13 +13,15 @@
 
 #define EPUB_CACHE_MAGIC 0x43504550u
 #define EPUB_INFO_MAGIC 0x43504549u
-/* Version 8: chapter extraction also writes an image
- * sidecar (chNNN.img) beside each chapter text, so
- * embedded illustrations can be shown in the reader.
- * Chapter text is byte-identical to version 7 and
- * reading progress keeps its format and offsets; a
- * chapter without a sidecar is simply re-extracted. */
-#define EPUB_CACHE_VERSION 8u
+/* Version 9: the image sidecar (chNNN.img9) gains a
+ * hidden flag for illustrations the reader cannot
+ * show, and PNG covers are no longer persisted (the
+ * cover decoder cannot read them). Chapter text is
+ * byte-identical to version 8 and reading progress
+ * keeps its format and offsets; metadata/info records
+ * re-probe once and chapters without a .img9 sidecar
+ * re-extract once. */
+#define EPUB_CACHE_VERSION 9u
 
 struct epub_cache_disk {
     uint32_t magic;

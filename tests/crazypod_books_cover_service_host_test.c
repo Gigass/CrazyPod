@@ -7,12 +7,14 @@
 #include "crazypod_books.h"
 #include "crazypod_books_cover_service.h"
 
-/* Queue policy: the visible cover loads first after a
- * 100 ms settle, neighbors prefetch one per slice after
- * a 150 ms settle in the order they were queued, scroll
- * input pauses prefetch, moving rebuilds the queue, and
- * the catalog flush coalesces until idle and quiet.
- * HZ is 100 in the test stubs, so ticks are 10 ms. */
+/* Queue policy: only covers on screen load. The
+ * selected cover loads after a 100 ms settle; moving
+ * drops the old selection's queued cover; neighbor
+ * covers are never queued speculatively; displayed
+ * menu-stage covers load in queue order with one
+ * re-render at the end; the catalog flush coalesces
+ * until idle and quiet. HZ is 100 in the test stubs,
+ * so ticks are 10 ms. */
 
 #define TEST_BOOKS 32
 
@@ -50,17 +52,13 @@ bool crazypod_books_flush_catalog(void)
 
 int main(void)
 {
-    static const int neighbors[] = {6, 4, 7, 3, 8, 2};
-    /* Book indices need not be contiguous (recents). */
-    static const int backward[] = {9, 11, 8, 12, 14, 13};
     long now = 1000;
-    int i;
 
-    /* Select book 5 scrolling forward. Nothing loads
-     * during the settle window; the visible cover goes
-     * first and asks for a re-render. */
-    crazypod_books_cover_service_request_selection(
-        5, 5, neighbors, 6);
+    /* Select book 5. Nothing loads during the settle
+     * window; then the visible cover loads and asks
+     * for a re-render. Its neighbors (4, 6, ...) are
+     * never queued. */
+    crazypod_books_cover_service_request_selection(5, 5);
     assert(crazypod_books_cover_service_pending());
     assert(crazypod_books_cover_service_visible(now) ==
            CRAZYPOD_COVER_SERVICE_WAITING);
@@ -74,83 +72,47 @@ int main(void)
     assert(load_count == 1 && load_order[0] == 5);
     assert(crazypod_books_cover_service_visible(now) ==
            CRAZYPOD_COVER_SERVICE_IDLE);
+    assert(!cover_loaded[4] && !cover_loaded[6]);
+    assert(!crazypod_books_cover_service_pending());
 
-    /* Prefetch waits for the 150 ms settle from when
-     * the selection was first seen (tick 1000), then
-     * loads one neighbor per slice in queue order,
-     * paced 50 ms apart. */
-    now = 1014;
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WAITING);
-    now = 1015;
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WORKED);
-    assert(load_order[1] == 6);
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WAITING);
+    /* Moving before the settle drops the old
+     * selection's queued cover: only the new
+     * selection loads. */
+    crazypod_books_cover_service_request_selection(7, 7);
     now += 5;
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WORKED);
-    assert(load_order[2] == 4);
-
-    /* Scroll input pauses prefetch for another settle
-     * window even though the pacing interval elapsed. */
-    crazypod_books_cover_service_note_input(now);
-    now += 14;
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WAITING);
-    now += 1;
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_WORKED);
-    assert(load_order[3] == 7);
-
-    /* Moving to book 10 scrolling backward discards the
-     * stale neighbors (3, 8, 2) and queues the new
-     * direction's neighbors behind the visible cover. */
-    crazypod_books_cover_service_request_selection(
-        10, 10, backward, 6);
+    crazypod_books_cover_service_request_selection(8, 8);
     assert(crazypod_books_cover_service_visible(now) ==
            CRAZYPOD_COVER_SERVICE_WAITING);
     now += 10;
     assert(crazypod_books_cover_service_visible(now) ==
            CRAZYPOD_COVER_SERVICE_RERENDER);
-    assert(load_order[4] == 10);
-    for(i = 0; i < 6; ++i) {
-        now += 20;
-        assert(crazypod_books_cover_service_prefetch(
-                   now) == CRAZYPOD_COVER_SERVICE_WORKED);
-        assert(load_order[5 + i] == backward[i]);
-    }
-    assert(crazypod_books_cover_service_prefetch(now) ==
-           CRAZYPOD_COVER_SERVICE_IDLE);
-    assert(!cover_loaded[3] && !cover_loaded[2]);
+    assert(load_order[load_count - 1] == 8);
+    assert(!cover_loaded[7]);
     assert(!crazypod_books_cover_service_pending());
-    printf("cover queue: visible>prefetch order"
-           " 5,6,4,7 then 10,9,11,8,12,14,13\n");
+    printf("cover queue: visible only, loads=%d "
+           "(5,8), neighbors untouched\n", load_count);
 
-    /* A displayed menu cover jumps ahead of prefetch. */
-    {
-        static const int more[] = {21, 19};
-
-        crazypod_books_cover_service_request_selection(
-            20, 20, more, 2);
-        crazypod_books_cover_service_request_displayed(25);
-        now += 10;
-        assert(crazypod_books_cover_service_visible(now) ==
-               CRAZYPOD_COVER_SERVICE_WAITING);
-        now += 10;
-        /* No re-render until the last visible cover. */
-        assert(crazypod_books_cover_service_visible(now) ==
-               CRAZYPOD_COVER_SERVICE_WORKED);
-        assert(load_order[load_count - 1] == 20);
-        assert(crazypod_books_cover_service_visible(now) ==
-               CRAZYPOD_COVER_SERVICE_RERENDER);
-        assert(load_order[load_count - 1] == 25);
-        now += 20;
-        assert(crazypod_books_cover_service_prefetch(
-                   now) == CRAZYPOD_COVER_SERVICE_WORKED);
-        assert(load_order[load_count - 1] == 21);
-    }
+    /* Displayed menu covers queue behind the
+     * selection; no re-render until the last visible
+     * cover lands. */
+    crazypod_books_cover_service_request_selection(
+        20, 20);
+    crazypod_books_cover_service_request_displayed(25);
+    crazypod_books_cover_service_request_displayed(26);
+    now += 10;
+    assert(crazypod_books_cover_service_visible(now) ==
+           CRAZYPOD_COVER_SERVICE_WAITING);
+    now += 10;
+    assert(crazypod_books_cover_service_visible(now) ==
+           CRAZYPOD_COVER_SERVICE_WORKED);
+    assert(load_order[load_count - 1] == 20);
+    assert(crazypod_books_cover_service_visible(now) ==
+           CRAZYPOD_COVER_SERVICE_WORKED);
+    assert(load_order[load_count - 1] == 25);
+    assert(crazypod_books_cover_service_visible(now) ==
+           CRAZYPOD_COVER_SERVICE_RERENDER);
+    assert(load_order[load_count - 1] == 26);
+    assert(!crazypod_books_cover_service_pending());
 
     /* Catalog flush coalesces: dirty alone is not
      * enough; it needs 2 s idle and 1 s input-quiet,
@@ -172,7 +134,7 @@ int main(void)
     printf("catalog idle flush: writes=1 after idle"
            " and quiet\n");
 
-    puts("Books cover service: settle, priority,"
-         " prefetch and catalog debounce pass");
+    puts("Books cover service: visible-only queue,"
+         " settle and catalog debounce pass");
     return 0;
 }

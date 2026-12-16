@@ -14,10 +14,11 @@ bool crazypod_epub_html_copy_markup_text(char *output, size_t size,
 /* One embedded image found in the chapter: `offset` is
  * the byte offset of its "[图：alt]" placeholder in the
  * extracted text, `href` the raw (entity-decoded)
- * src/xlink:href value, `alt` the placeholder caption
- * ("" when the placeholder is a bare "[图]"). The text
- * itself is unchanged whether or not a callback is
- * given, so reading offsets never depend on images. */
+ * src/xlink:href value ("" when the tag has no usable
+ * source), `alt` the placeholder caption ("" when the
+ * placeholder is a bare "[图]"). The text itself is
+ * unchanged whether or not a callback is given, so
+ * reading offsets never depend on images. */
 typedef void (*crazypod_epub_html_image_callback)(
     uint32_t offset, const char *href, const char *alt,
     void *context);

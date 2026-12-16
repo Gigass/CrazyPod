@@ -26,16 +26,13 @@ bool crazypod_book_session_turn_pages(
 bool crazypod_book_session_prefetch_pending(void);
 bool crazypod_book_session_prefetch_next(void);
 /* Illustration on the current page (present=false
- * for a plain text page), on the prefetched next
- * page, and on the page last left. The background
- * service decodes them in that order into the
- * three-slot image cache. */
+ * for a plain text page) and on the prefetched next
+ * page. The background service decodes them in that
+ * order into the two-slot image cache. */
 const struct crazypod_book_page_image *
 crazypod_book_session_image(void);
 const struct crazypod_book_page_image *
 crazypod_book_session_next_image(void);
-const struct crazypod_book_page_image *
-crazypod_book_session_last_image(void);
 int crazypod_book_session_index(void);
 uint32_t crazypod_book_session_offset(void);
 const char *crazypod_book_session_text(void);
