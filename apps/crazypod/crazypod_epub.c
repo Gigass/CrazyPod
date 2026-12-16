@@ -1239,7 +1239,6 @@ bool crazypod_epub_probe(const char *epub_path,
            epub_path, source_size, source_mtime, paths.info, &info))
         goto done;
 
-publish:
     if(title != NULL && title_size > 0)
         snprintf(title, title_size, "%s", info.title);
     if(author != NULL && author_size > 0)
