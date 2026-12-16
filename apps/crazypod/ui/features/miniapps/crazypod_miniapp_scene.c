@@ -33,9 +33,53 @@ static struct {
     bool focus_dirty;
 } scene;
 
+static bool modal_present(void)
+{
+    uint32_t index;
+
+    for(index = 0; index < CP_UI_HANDLE_MAX; ++index)
+        if(scene.nodes[index].state ==
+               CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE &&
+           scene.nodes[index].type == CP_UI_OBJECT_MODAL &&
+           scene.nodes[index].values[CP_UI_PROP_VISIBLE] != 0)
+            return true;
+    return false;
+}
+
+static bool inside_modal(
+    const struct crazypod_miniapp_scene_node *node)
+{
+    uint32_t parent = node->parent;
+    unsigned int depth;
+
+    if(node->type == CP_UI_OBJECT_MODAL)
+        return true;
+    for(depth = 0; depth < CP_UI_HANDLE_MAX; ++depth) {
+        uint32_t index = CP_UI_HANDLE_INDEX(parent);
+        const struct crazypod_miniapp_scene_node *ancestor;
+
+        if(parent == CP_UI_HANDLE_NONE ||
+           index >= CP_UI_HANDLE_MAX)
+            return false;
+        ancestor = &scene.nodes[index];
+        if(ancestor->generation !=
+               CP_UI_HANDLE_GENERATION(parent) ||
+           ancestor->state != CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE)
+            return false;
+        if(ancestor->type == CP_UI_OBJECT_MODAL)
+            return true;
+        parent = ancestor->parent;
+    }
+    return false;
+}
+
 static bool focus_candidate(
     const struct crazypod_miniapp_scene_node *node)
 {
+    /* A visible modal isolates focus to its subtree;
+     * controls behind it must not receive input. */
+    if(modal_present() && !inside_modal(node))
+        return false;
     return node->state == CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE &&
         node->object != NULL &&
         node->values[CP_UI_PROP_VISIBLE] != 0 &&
@@ -781,6 +825,77 @@ static bool property_numeric(uint16_t property)
     }
 }
 
+static int32_t clamp_property_value(
+    uint16_t property, int32_t value)
+{
+    int32_t minimum;
+    int32_t maximum;
+
+    switch(property) {
+    case CP_UI_PROP_VISIBLE:
+    case CP_UI_PROP_DISABLED:
+    case CP_UI_PROP_FOCUSED:
+    case CP_UI_PROP_FOCUSABLE:
+    case CP_UI_PROP_CHECKED:
+    case CP_UI_PROP_MARQUEE:
+    case CP_UI_PROP_PLAYING:
+        return value != 0;
+    case CP_UI_PROP_OPACITY:
+    case CP_UI_PROP_BACKGROUND_OPACITY:
+    case CP_UI_PROP_BORDER_OPACITY:
+    case CP_UI_PROP_SHADOW_OPACITY:
+        minimum = 0;
+        maximum = 255;
+        break;
+    case CP_UI_PROP_WIDTH:
+    case CP_UI_PROP_HEIGHT:
+    case CP_UI_PROP_MIN_WIDTH:
+    case CP_UI_PROP_MIN_HEIGHT:
+    case CP_UI_PROP_MAX_WIDTH:
+    case CP_UI_PROP_MAX_HEIGHT:
+        minimum = 0;
+        maximum = 640;
+        break;
+    case CP_UI_PROP_X:
+    case CP_UI_PROP_Y:
+    case CP_UI_PROP_TRANSLATE_X:
+    case CP_UI_PROP_TRANSLATE_Y:
+    case CP_UI_PROP_SCROLL_X:
+    case CP_UI_PROP_SCROLL_Y:
+        minimum = -640;
+        maximum = 640;
+        break;
+    case CP_UI_PROP_BORDER_WIDTH:
+    case CP_UI_PROP_RADIUS:
+    case CP_UI_PROP_SHADOW_WIDTH:
+    case CP_UI_PROP_PADDING:
+    case CP_UI_PROP_PADDING_LEFT:
+    case CP_UI_PROP_PADDING_RIGHT:
+    case CP_UI_PROP_PADDING_TOP:
+    case CP_UI_PROP_PADDING_BOTTOM:
+        minimum = 0;
+        maximum = 240;
+        break;
+    case CP_UI_PROP_SCALE_X:
+    case CP_UI_PROP_SCALE_Y:
+        minimum = 1;
+        maximum = 4096;
+        break;
+    case CP_UI_PROP_FLEX_GROW:
+    case CP_UI_PROP_NUMBER_OF_LINES:
+        minimum = 0;
+        maximum = 64;
+        break;
+    default:
+        return value;
+    }
+    if(value < minimum)
+        return minimum;
+    if(value > maximum)
+        return maximum;
+    return value;
+}
+
 int crazypod_miniapp_scene_set_i32(
     uint32_t target, uint16_t property, int32_t value)
 {
@@ -789,6 +904,7 @@ int crazypod_miniapp_scene_set_i32(
 
     if(node == NULL || !property_numeric(property))
         return -1;
+    value = clamp_property_value(property, value);
     if(property_is_set(node, property) &&
        node->values[property] == value) {
         if(property != CP_UI_PROP_REVISION ||
@@ -1063,8 +1179,17 @@ bool crazypod_miniapp_scene_input(
             node->values[CP_UI_PROP_CHECKED] = value;
             crazypod_miniapp_scene_property_apply(
                 node, CP_UI_PROP_CHECKED);
-            return dispatch_focused(
-                CP_UI_EVENT_CHANGE, value);
+            if(dispatch_focused(CP_UI_EVENT_CHANGE, value))
+                return true;
+            /* Handler rejected/failed: roll the switch
+             * back so UI and app state stay in sync. */
+            node = alive_node(scene.focused_handle);
+            if(node != NULL) {
+                node->values[CP_UI_PROP_CHECKED] = value == 0;
+                crazypod_miniapp_scene_property_apply(
+                    node, CP_UI_PROP_CHECKED);
+            }
+            return false;
         }
         return dispatch_focused(type, 0);
     }
@@ -1085,11 +1210,22 @@ bool crazypod_miniapp_scene_input(
             value = minimum;
         if(value > maximum)
             value = maximum;
-        node->values[CP_UI_PROP_VALUE] = value;
-        crazypod_miniapp_scene_property_apply(
-            node, CP_UI_PROP_VALUE);
-        return dispatch_focused(
-            CP_UI_EVENT_CHANGE, value);
+        {
+            int32_t previous = node->values[CP_UI_PROP_VALUE];
+
+            node->values[CP_UI_PROP_VALUE] = value;
+            crazypod_miniapp_scene_property_apply(
+                node, CP_UI_PROP_VALUE);
+            if(dispatch_focused(CP_UI_EVENT_CHANGE, value))
+                return true;
+            node = alive_node(scene.focused_handle);
+            if(node != NULL) {
+                node->values[CP_UI_PROP_VALUE] = previous;
+                crazypod_miniapp_scene_property_apply(
+                    node, CP_UI_PROP_VALUE);
+            }
+            return false;
+        }
     }
     return false;
 }

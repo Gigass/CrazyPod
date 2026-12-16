@@ -10,6 +10,7 @@
 #include "crazypod_marquee.h"
 #include "crazypod_menu_icon_assets.h"
 #include "crazypod_menu_list.h"
+#include "crazypod_ui_text.h"
 
 #define CRAZYPOD_MENU_LIST_ROWS 6
 
@@ -42,9 +43,11 @@ struct crazypod_menu_list_view {
     lv_obj_t *bars[CRAZYPOD_MENU_LIST_ROWS];
     lv_obj_t *details[CRAZYPOD_MENU_LIST_ROWS];
     lv_obj_t *scroll_thumb;
+    lv_obj_t *scroll_track;
     struct crazypod_menu_row_state applied[CRAZYPOD_MENU_LIST_ROWS];
     int scroll_y;
     int scroll_height;
+    bool scroll_visible;
     bool scroll_valid;
 };
 
@@ -110,6 +113,18 @@ void crazypod_menu_list_bind_scroll_thumb(lv_obj_t *thumb)
     view.scroll_valid = false;
 }
 
+void crazypod_menu_list_bind_scroll_track(lv_obj_t *track)
+{
+    view.scroll_track = track;
+    view.scroll_valid = false;
+}
+
+bool crazypod_menu_list_row_bound(int row)
+{
+    return row >= 0 && row < CRAZYPOD_MENU_LIST_ROWS &&
+        view.rows[row] != NULL;
+}
+
 static bool row_state_matches(
     const struct crazypod_menu_row_state *state,
     bool visible, const char *title, const char *detail,
@@ -159,10 +174,12 @@ static void row_state_store(
     state->primary_color = primary_color;
     state->secondary_color = secondary_color;
     state->icon = icon;
-    snprintf(state->title, sizeof(state->title), "%s", title);
-    snprintf(state->detail, sizeof(state->detail), "%s", detail);
-    snprintf(state->marker, sizeof(state->marker), "%s",
-             marker_text);
+    crazypod_ui_text_copy_truncated(
+        state->title, sizeof(state->title), title);
+    crazypod_ui_text_copy_truncated(
+        state->detail, sizeof(state->detail), detail);
+    crazypod_ui_text_copy_truncated(
+        state->marker, sizeof(state->marker), marker_text);
 }
 
 /* Selected dark rows sit on the user's highlight colors,
@@ -306,10 +323,17 @@ void crazypod_menu_list_refresh_row(
             lv_obj_set_y(view.labels[row],
                          detail[0] != '\0' ? 4 : 8);
     }
-    /* The left bar is the selection mark in both themes
-     * (dark accent / light rule); toggle it here so it
-     * follows the selection through incremental refresh
-     * exactly as the full render draws it. */
+    /* One selected style for full and incremental
+     * renders: light rows get the shallow selected
+     * fill, dark rows the highlight fill, both keep
+     * the accent bar bound to the row and toggled by
+     * selection, and neither draws a border. The old
+     * split (full: red bar only on the selected row,
+     * no border; incremental: border, bar untouched)
+     * left red bars behind and changed the look.
+     * Each group is re-applied only when its inputs
+     * moved, so a window shift does not re-set styles
+     * that are already correct. */
     if(view.bars[row] != NULL &&
        (full || previous.selected != selected)) {
         if(selected)
@@ -319,12 +343,13 @@ void crazypod_menu_list_refresh_row(
             lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
     }
     if(light) {
-        /* Light rows stay transparent; the left bar is the
-         * only selection mark, matching the full render.
-         * The transparent background never changes while
-         * the row stays light, so skip re-setting it. */
-        if(full || previous.light != light) {
-            lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+        if(full || previous.light != light ||
+           previous.selected != selected ||
+           previous.primary_color != primary_color) {
+            lv_obj_set_style_bg_color(
+                box, lv_color_hex(primary_color), 0);
+            lv_obj_set_style_bg_opa(
+                box, selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
             lv_obj_set_style_bg_grad_dir(
                 box, LV_GRAD_DIR_NONE, 0);
             lv_obj_set_style_border_width(box, 0, 0);
@@ -355,17 +380,49 @@ void crazypod_menu_list_refresh_row(
     }
 
     if(view.circles[row] != NULL) {
+        const lv_image_dsc_t *asset =
+            crazypod_menu_icon_asset(icon);
+        bool has_icon = asset != NULL;
+        bool had_icon =
+            crazypod_menu_icon_asset(previous.icon) != NULL;
+
+        /* Icon presence is structural: toggle the
+         * pre-bound circle and move the text instead
+         * of leaving the old geometry behind. Only
+         * when presence (or theme) actually changed;
+         * swapping one icon for another keeps the
+         * same geometry. */
+        if(full || previous.light != light ||
+           had_icon != has_icon) {
+            if(has_icon)
+                lv_obj_remove_flag(
+                    view.circles[row], LV_OBJ_FLAG_HIDDEN);
+            else
+                lv_obj_add_flag(
+                    view.circles[row], LV_OBJ_FLAG_HIDDEN);
+            if(view.labels[row] != NULL) {
+                lv_obj_set_x(view.labels[row],
+                             has_icon ? (light ? 38 : 34) : 12);
+                lv_obj_set_width(view.labels[row],
+                                 has_icon ? (light ? 248 : 88)
+                                          : (light ? 272 : 120));
+            }
+            if(view.details[row] != NULL) {
+                lv_obj_set_x(view.details[row],
+                             has_icon ? 38 : 12);
+                lv_obj_set_width(view.details[row],
+                                 has_icon ? 248 : 272);
+            }
+        }
         if(full || previous.light != light ||
            previous.selected != selected)
             lv_obj_set_style_bg_opa(
                 view.circles[row],
                 light ? (selected ? 20 : 12)
                       : (selected ? 45 : 18), 0);
-        if(view.icons[row] != NULL) {
+        if(view.icons[row] != NULL && has_icon) {
             if(full || previous.icon != icon)
-                lv_image_set_src(
-                    view.icons[row],
-                    crazypod_menu_icon_asset(icon));
+                lv_image_set_src(view.icons[row], asset);
             if(full || previous.icon_opa != icon_opa)
                 lv_obj_set_style_opa(
                     view.icons[row], icon_opa, 0);
@@ -381,18 +438,32 @@ void crazypod_menu_list_refresh_row(
     }
 }
 
-void crazypod_menu_list_refresh_scroll(int y, int height)
+void crazypod_menu_list_refresh_scroll(
+    int y, int height, bool visible)
 {
     if(view.scroll_thumb == NULL)
         return;
     if(view.scroll_valid && view.scroll_y == y &&
-       view.scroll_height == height)
+       view.scroll_height == height &&
+       view.scroll_visible == visible)
         return;
     view.scroll_valid = true;
     view.scroll_y = y;
     view.scroll_height = height;
-    lv_obj_set_y(view.scroll_thumb, y);
-    lv_obj_set_height(view.scroll_thumb, height);
+    view.scroll_visible = visible;
+    if(visible) {
+        lv_obj_remove_flag(view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
+        if(view.scroll_track != NULL)
+            lv_obj_remove_flag(
+                view.scroll_track, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_y(view.scroll_thumb, y);
+        lv_obj_set_height(view.scroll_thumb, height);
+    }
+    else {
+        lv_obj_add_flag(view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
+        if(view.scroll_track != NULL)
+            lv_obj_add_flag(view.scroll_track, LV_OBJ_FLAG_HIDDEN);
+    }
 }
 
 #endif

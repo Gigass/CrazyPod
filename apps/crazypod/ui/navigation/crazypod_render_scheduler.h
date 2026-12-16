@@ -7,7 +7,7 @@ struct crazypod_render_scheduler_host {
     bool (*route_available)(void);
     struct route_state *(*current_route)(void);
     void (*render_route)(bool transition);
-    void (*refresh_menu_rows)(const struct route_state *state);
+    bool (*refresh_menu_rows)(const struct route_state *state);
 };
 
 void crazypod_render_scheduler_configure(

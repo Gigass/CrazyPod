@@ -17,6 +17,7 @@
 #include "crazypod_album_flow_screen.h"
 #include "crazypod_search_screen.h"
 #include "crazypod_music_feature.h"
+#include "../../presentation/crazypod_ui_text.h"
 
 #define EDITOR_ACTION_COUNT 3
 #define EDITOR_CHARACTER_COUNT 36
@@ -273,7 +274,8 @@ bool crazypod_music_feature_item_title(
         struct crazypod_playlist playlist;
 
         if(crazypod_music_copy_playlist(index, &playlist))
-            snprintf(item_title, sizeof(item_title), "%s", playlist.name);
+            crazypod_ui_text_copy_truncated(
+                    item_title, sizeof(item_title), playlist.name);
         else
             item_title[0] = '\0';
         *title = item_title;
@@ -331,7 +333,8 @@ bool crazypod_music_feature_item_title(
         return false;
     }
     if(have_track)
-        snprintf(item_title, sizeof(item_title), "%s", track.title);
+        crazypod_ui_text_copy_truncated(
+                    item_title, sizeof(item_title), track.title);
     else
         item_title[0] = '\0';
     *title = item_title;
@@ -494,6 +497,26 @@ bool crazypod_music_feature_copy_route_track(
     default:
         return false;
     }
+}
+
+bool crazypod_music_feature_item_is_current(
+    const struct route_state *state, int index)
+{
+    char current_path[MAX_PATH];
+    struct crazypod_track track;
+
+    if(state == NULL || index < 0)
+        return false;
+    if(state->route == MUSIC_ROUTE_QUEUE)
+        return index == crazypod_queue_index() &&
+            crazypod_queue_count() > 0;
+    if(!crazypod_queue_copy_path(
+           crazypod_queue_index(), current_path,
+           sizeof(current_path)))
+        return false;
+    return crazypod_music_feature_copy_route_track(
+               state, index, &track) &&
+        strcmp(track.path, current_path) == 0;
 }
 
 void crazypod_music_feature_render_album_flow(

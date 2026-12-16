@@ -30,6 +30,8 @@ static size_t lyric_text_used;
 static size_t plain_text_length;
 static int32_t lyric_offset_ms;
 static enum crazypod_lyrics_status lyric_status;
+static bool lyric_truncated;
+static bool lyric_saw_invalid;
 static char loaded_track_path[MAX_PATH];
 
 static void clear_document(void)
@@ -40,6 +42,8 @@ static void clear_document(void)
     lyric_offset_ms = 0;
     lyric_text_pool[0] = '\0';
     lyric_status = CRAZYPOD_LYRICS_EMPTY;
+    lyric_truncated = false;
+    lyric_saw_invalid = false;
 }
 
 static char lrc_read_buffer[4096];
@@ -232,13 +236,24 @@ static bool reserve_text(
     const char *text, uint16_t *offset, uint16_t *length)
 {
     size_t bytes = strlen(text);
+    size_t available;
 
-    if(bytes > UINT16_MAX ||
-       lyric_text_used + bytes + 1 > sizeof(lyric_text_pool))
+    if(lyric_text_used + 1 > sizeof(lyric_text_pool))
         return false;
+    available = sizeof(lyric_text_pool) - lyric_text_used - 1;
+    if(bytes > available) {
+        bytes = available;
+        while(bytes > 0 &&
+              ((unsigned char)text[bytes] & 0xc0) == 0x80)
+            --bytes;
+        lyric_truncated = true;
+        if(bytes == 0 && text[0] != '\0')
+            return false;
+    }
     *offset = (uint16_t)lyric_text_used;
     *length = (uint16_t)bytes;
-    memcpy(lyric_text_pool + lyric_text_used, text, bytes + 1);
+    memcpy(lyric_text_pool + lyric_text_used, text, bytes);
+    lyric_text_pool[lyric_text_used + bytes] = '\0';
     lyric_text_used += bytes + 1;
     return true;
 }
@@ -269,8 +284,23 @@ static bool append_plain_line(const char *text)
     bool separator = plain_text_length > 0;
     size_t required = bytes + (separator ? 1u : 0u) + 1u;
 
-    if(plain_text_length + required > sizeof(lyric_text_pool))
-        return false;
+    if(plain_text_length + required > sizeof(lyric_text_pool)) {
+        size_t available = sizeof(lyric_text_pool) >
+                plain_text_length + (separator ? 2u : 1u)
+            ? sizeof(lyric_text_pool) - plain_text_length -
+                (separator ? 2u : 1u)
+            : 0;
+
+        lyric_truncated = true;
+        if(available == 0)
+            return false;
+        bytes = available;
+        while(bytes > 0 &&
+              ((unsigned char)text[bytes] & 0xc0) == 0x80)
+            --bytes;
+        if(bytes == 0)
+            return false;
+    }
     if(separator)
         lyric_text_pool[plain_text_length++] = '\n';
     memcpy(lyric_text_pool + plain_text_length, text, bytes);
@@ -294,8 +324,10 @@ static bool parse_lrc_line(char *line, bool *saw_timestamp)
        (unsigned char)cursor[2] == 0xbf)
         cursor += 3;
     if(!utf8_valid(cursor)) {
-        lyric_status = CRAZYPOD_LYRICS_INVALID;
-        return false;
+        /* Skip only this line; one bad line used to
+         * discard the whole document. */
+        lyric_saw_invalid = true;
+        return true;
     }
     if(parse_offset_tag(cursor, &offset)) {
         lyric_offset_ms = offset;
@@ -323,19 +355,15 @@ static bool parse_lrc_line(char *line, bool *saw_timestamp)
         while(*cursor == ' ' || *cursor == '\t')
             ++cursor;
         for(index = 0; index < timestamp_count; ++index) {
-            if(!add_lyric_line(timestamps[index], cursor)) {
-                lyric_status = CRAZYPOD_LYRICS_CAPACITY;
-                return false;
-            }
+            if(!add_lyric_line(timestamps[index], cursor))
+                lyric_truncated = true;
         }
         return true;
     }
     if(*saw_timestamp || cursor[0] == '\0' || metadata_tag(cursor))
         return true;
-    if(!append_plain_line(cursor)) {
-        lyric_status = CRAZYPOD_LYRICS_CAPACITY;
-        return false;
-    }
+    if(!append_plain_line(cursor))
+        lyric_truncated = true;
     return true;
 }
 
@@ -422,18 +450,14 @@ bool crazypod_lyrics_load(const char *track_path)
     }
     while(read_lrc_line(fd, line, sizeof(line), &overflow) >= 0) {
         if(overflow) {
-            lyric_status = CRAZYPOD_LYRICS_CAPACITY;
-            close(fd);
-            lyric_count = 0;
-            lyric_text_pool[0] = '\0';
-            return false;
+            size_t length = strlen(line);
+
+            lyric_truncated = true;
+            while(length > 0 &&
+                  ((unsigned char)line[length] & 0xc0) == 0x80)
+                line[--length] = '\0';
         }
-        if(!parse_lrc_line(line, &saw_timestamp)) {
-            close(fd);
-            lyric_count = 0;
-            lyric_text_pool[0] = '\0';
-            return false;
-        }
+        (void)parse_lrc_line(line, &saw_timestamp);
     }
     close(fd);
     if(saw_timestamp && lyric_count > 0) {
@@ -445,7 +469,9 @@ bool crazypod_lyrics_load(const char *track_path)
         lyric_status = CRAZYPOD_LYRICS_PLAIN;
         return true;
     }
-    lyric_status = CRAZYPOD_LYRICS_EMPTY;
+    lyric_status = lyric_truncated ? CRAZYPOD_LYRICS_CAPACITY
+        : lyric_saw_invalid ? CRAZYPOD_LYRICS_INVALID
+        : CRAZYPOD_LYRICS_EMPTY;
     return false;
 }
 
@@ -458,6 +484,11 @@ bool crazypod_lyrics_available(void)
 bool crazypod_lyrics_synchronized(void)
 {
     return lyric_status == CRAZYPOD_LYRICS_SYNCED;
+}
+
+bool crazypod_lyrics_truncated(void)
+{
+    return lyric_truncated;
 }
 
 enum crazypod_lyrics_status crazypod_lyrics_get_status(void)
@@ -560,8 +591,12 @@ bool crazypod_lyrics_copy_display_page(
             return false;
         source = crazypod_lyrics_line_text(index);
         bytes = lyric_lines[index].text_length;
-        if(bytes >= capacity)
-            return false;
+        if(bytes >= capacity) {
+            bytes = capacity - 1;
+            while(bytes > 0 &&
+                  ((unsigned char)source[bytes] & 0xc0) == 0x80)
+                --bytes;
+        }
     }
     else {
         size_t start;

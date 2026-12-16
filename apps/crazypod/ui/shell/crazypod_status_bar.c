@@ -112,6 +112,12 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
 
     bar->battery = crazypod_ui_widget_box(
         screen, BATTERY_X, 11, 27, 12, 3, STATUS_WHITE, 92);
+    /* Dark outline so the white glyph survives a bright
+     * wallpaper (palette changes keep the outline). */
+    lv_obj_set_style_border_width(bar->battery, 1, 0);
+    lv_obj_set_style_border_color(
+        bar->battery, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_border_opa(bar->battery, 150, 0);
     /* The number is drawn twice at the same spot: light text on the empty
      * part of the glyph, and dark text inside the fill. The fill clips its
      * children, so each digit changes colour exactly where the fill ends. */
@@ -148,6 +154,10 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     lv_obj_set_pos(bar->charge, BATTERY_CHARGE_X, 11);
     bar->battery_cap = crazypod_ui_widget_box(
         screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 165);
+    lv_obj_set_style_border_width(bar->battery_cap, 1, 0);
+    lv_obj_set_style_border_color(
+        bar->battery_cap, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_border_opa(bar->battery_cap, 150, 0);
     bar->palette_valid = false;
     bar->palette_foreground = STATUS_WHITE;
     bar->palette_background = STATUS_DARK;

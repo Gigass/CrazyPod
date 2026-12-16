@@ -72,6 +72,11 @@ void crazypod_album_flow_screen_render(
 
     lv_obj_set_style_bg_color(parent, lv_color_hex(0x000000), 0);
     lv_obj_set_style_bg_opa(parent, LV_OPA_COVER, 0);
+    /* Opaque black over the whole route: wallpaper used
+     * to bleed around the metadata below the flow band. */
+    crazypod_ui_widget_box(
+        parent, 0, 0, LCD_WIDTH, LCD_HEIGHT, 0,
+        0x000000, LV_OPA_COVER);
     if(count <= 0) {
         crazypod_empty_state_render(
             parent, LV_SYMBOL_AUDIO, CP_TR("No Albums"),

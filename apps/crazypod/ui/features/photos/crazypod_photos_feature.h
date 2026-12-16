@@ -1,6 +1,7 @@
 #ifndef CRAZYPOD_PHOTOS_FEATURE_H
 #define CRAZYPOD_PHOTOS_FEATURE_H
 
+#include <stdbool.h>
 #include "lvgl.h"
 
 #include "../../crazypod_menu_icon.h"
@@ -10,7 +11,7 @@
 
 struct crazypod_photos_activation_host {
     void (*push)(enum crazypod_route route, int group);
-    void (*push_selected)(
+    bool (*push_selected)(
         enum crazypod_route route, int group, int selected);
     void (*render)(bool transition);
 };

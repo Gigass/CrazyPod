@@ -72,6 +72,22 @@ static uint32_t row_text_ink(
     return luminance >= 118 ? 0x141418 : context->text_color;
 }
 
+static void render_empty(
+    const struct crazypod_menu_screen_context *context,
+    bool wide, const char *symbol, const char *title,
+    const char *message)
+{
+    if(wide)
+        crazypod_empty_state_render(
+            context->parent, symbol, title, message);
+    else
+        /* Dark lists own only the left pane; a centered
+         * empty panel covered the preview on the right. */
+        crazypod_empty_state_render_area(
+            context->parent, CRAZYPOD_MENU_ROW_X,
+            CRAZYPOD_MENU_ROW_WIDTH, symbol, title, message);
+}
+
 void crazypod_menu_screen_render(
     const struct route_state *state,
     const struct crazypod_menu_screen_context *context)
@@ -104,92 +120,92 @@ void crazypod_menu_screen_render(
 
     if(count <= 0) {
         if(state->route == DIY_ROUTE_WALLPAPER_FILES)
-            crazypod_empty_state_render(
-                context->parent, LV_SYMBOL_IMAGE, CP_TR("No Pictures"),
+            render_empty(
+                context, wide, LV_SYMBOL_IMAGE, CP_TR("No Pictures"),
                 CP_TR("Add JPG or BMP files to /Pictures."));
         else if(state->route == PHOTOS_ROUTE_LIBRARY)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_IMAGE,
                 CP_TR("No Pictures"),
                 CP_TR("Add JPG, JPEG or BMP files to /Pictures."));
         else if(state->route == PHOTOS_ROUTE_VIDEOS ||
                 state->route == PHOTOS_ROUTE_DELETE_VIDEOS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_PLAY,
                 CP_TR("No Videos"),
                 CP_TR("Convert MPG or MPEG files into /Videos."));
         else if(state->route == PHOTOS_ROUTE_FAVORITES)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_IMAGE,
                 CP_TR("No Favorites"),
                                CP_TR("Hold Select on a photo to save it here."));
         else if(state->route == EXTRAS_ROUTE_MENU)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_DIRECTORY,
                 CP_TR("Nothing Hidden"),
                 CP_TR("Hide apps in Settings > Main Menu."));
         else if(state->route == UTILITIES_ROUTE_MENU)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Mini Apps"),
                 CP_TR("Copy a CPK directly to /MiniApps."));
         else if(state->route == NOTES_ROUTE_DELETED)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_EDIT,
                 CP_TR("Deleted Is Empty"),
                 CP_TR("Deleted notes can be restored from here."));
         else if(state->route == BOOKS_ROUTE_LIBRARY)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Books"),
                 CP_TR("Add EPUB, TXT or Markdown files to /Books."));
         else if(state->route == BOOKS_ROUTE_RECENTS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Recent Books"),
                 CP_TR("Open a book to add it here."));
         else if(state->route == BOOKS_ROUTE_FAVORITES)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Favorites"),
                 CP_TR("Favorite a book from Book Actions."));
         else if(state->route == BOOKS_ROUTE_BOOKMARKS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Bookmark"),
                 CP_TR("Press PLAY while reading to save this page."));
         else if(state->route == PODCASTS_ROUTE_MENU)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_AUDIO,
                 CP_TR("No Podcasts"),
                 CP_TR("Add audio files under /Podcasts and rescan."));
         else if(state->route == CONTACTS_ROUTE_LIST)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 NULL,
                 CP_TR("No Contacts"),
                 CP_TR("Add VCF files to /Contacts."));
         else if(state->route == WORKOUT_ROUTE_HISTORY)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_PLAY,
                 CP_TR("No Workouts"),
                 CP_TR("Start a time-only workout first."));
         else if(state->route == NOTES_ROUTE_SEARCH_RESULTS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_EDIT,
                 CP_TR("No Matching Notes"),
                 CP_TR("Try a different search."));
         else if(state->route == BOOKS_ROUTE_CHAPTERS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_FILE,
                 CP_TR("No Chapters"),
                 CP_TR("This book has no chapter list."));
         else if(state->route == MUSIC_ROUTE_PLAYLISTS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_AUDIO,
                 CP_TR("No Playlists"),
                 CP_TR("Add playlist files to /Playlists."));
         else if(state->route == MUSIC_ROUTE_PLAYLIST_SONGS)
-            crazypod_empty_state_render(context->parent,
+            render_empty(context, wide,
                 LV_SYMBOL_AUDIO,
                 CP_TR("Empty Playlist"),
                 CP_TR("This playlist has no songs."));
@@ -201,12 +217,12 @@ void crazypod_menu_screen_render(
                 state->route == MUSIC_ROUTE_SONGS ||
                 state->route == MUSIC_ROUTE_SEARCH_RESULTS ||
                 state->route == MUSIC_ROUTE_QUEUE)
-            crazypod_empty_state_render(
-                context->parent, LV_SYMBOL_AUDIO, CP_TR("Nothing Here"),
+            render_empty(
+                context, wide, LV_SYMBOL_AUDIO, CP_TR("Nothing Here"),
                 CP_TR("Add local music and rescan."));
         else
-            crazypod_empty_state_render(
-                context->parent, LV_SYMBOL_DIRECTORY,
+            render_empty(
+                context, wide, LV_SYMBOL_DIRECTORY,
                 CP_TR("Nothing Here"),
                 CP_TR("There is nothing to show here."));
         return;
@@ -235,38 +251,36 @@ void crazypod_menu_screen_render(
                            selected ? context->primary_color : context->panel_color,
                            selected ? (context->light_theme ? LV_OPA_COVER : 220)
                                     : LV_OPA_TRANSP);
-        if(context->light_theme) {
-            /* 浅色：每行都挂一条竖线，只有选中行显示 */
+        {
+            /* Every row carries its accent bar, bound for
+             * the incremental refresh to toggle. Creating
+             * it only on the selected row left the red
+             * bar behind when the selection moved. Light
+             * selected rows also get the shallow fill
+             * (primary_color) instead of bar-only. */
             lv_obj_t *row_bar = make_box(
-                row_box, 1, 6, 3, row_height - 12, 2,
-                0x2A2A31, 200);
+                row_box, context->light_theme ? 1 : 0,
+                context->light_theme ? 6 : 8, 3,
+                row_height - (context->light_theme ? 12 : 16), 2,
+                context->light_theme ? 0x2A2A31 : 0xFA233B,
+                context->light_theme ? 200 : LV_OPA_COVER);
 
-            lv_obj_set_style_bg_opa(row_box, LV_OPA_TRANSP, 0);
             lv_obj_set_style_border_width(row_box, 0, 0);
             if(!selected)
                 lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
             crazypod_menu_list_bind_bar(row, row_bar);
         }
-        if(!context->light_theme) {
-            /* Every dark row carries its accent bar, hidden
-             * unless selected: creating it only on the
-             * initially selected row left the bar behind on
-             * that row when the selection moved through the
-             * incremental refresh, which had no bar to show
-             * on the newly selected row. */
-            lv_obj_t *accent = make_box(
-                row_box, 0, 8, 3, row_height - 16, 2,
-                0xFA233B, LV_OPA_COVER);
-
-            if(!selected)
-                lv_obj_add_flag(accent, LV_OBJ_FLAG_HIDDEN);
-            crazypod_menu_list_bind_bar(row, accent);
-            if(selected && context->gradient_highlight) {
-                lv_obj_set_style_bg_grad_color(
-                    row_box, lv_color_hex(context->secondary_color), 0);
-                lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
-            }
-            lv_obj_set_style_border_width(row_box, 0, 0);
+        /* The unified block above already binds an
+         * accent bar on every row in both themes
+         * (hidden unless selected), so the selection
+         * can move through the incremental refresh
+         * without leaving a bar behind; only the
+         * dark gradient highlight remains here. */
+        if(selected && !context->light_theme &&
+           context->gradient_highlight) {
+            lv_obj_set_style_bg_grad_color(
+                row_box, lv_color_hex(context->secondary_color), 0);
+            lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);
         }
 
         {
@@ -275,7 +289,7 @@ void crazypod_menu_screen_render(
             const lv_image_dsc_t *icon_asset =
                 crazypod_menu_icon_asset(icon_id);
 
-            if(icon_asset != NULL) {
+            {
                 lv_obj_t *circle = make_box(
                     row_box, 0, 0, wide ? 24 : 21,
                     wide ? 24 : 21,
@@ -286,7 +300,10 @@ void crazypod_menu_screen_render(
                 lv_obj_t *icon = lv_image_create(circle);
 
                 lv_obj_align(circle, LV_ALIGN_LEFT_MID, 6, 0);
-                lv_image_set_src(icon, icon_asset);
+                if(icon_asset != NULL)
+                    lv_image_set_src(icon, icon_asset);
+                else
+                    lv_obj_add_flag(circle, LV_OBJ_FLAG_HIDDEN);
                 lv_obj_set_style_image_recolor(
                     icon,
                     lv_color_hex(row_text_ink(context, selected)),
@@ -297,8 +314,10 @@ void crazypod_menu_screen_render(
                     icon, selected ? 255 : 170, 0);
                 lv_obj_center(icon);
                 crazypod_menu_list_bind_icon(row, circle, icon);
-                text_x = wide ? 38 : 34;
-                text_width = wide ? 248 : 88;
+                if(icon_asset != NULL) {
+                    text_x = wide ? 38 : 34;
+                    text_width = wide ? 248 : 88;
+                }
             }
         }
         title = context->item_title(state, index);
@@ -356,25 +375,36 @@ void crazypod_menu_screen_render(
         crazypod_menu_list_bind_row(row, row_box, label, marker);
     }
 
-    if(count > visible) {
+    {
+        /* Always create track+thumb (hidden when the
+         * list fits) so an incremental refresh can show
+         * or hide the scrollbar when the count crosses
+         * the visible-row threshold. */
         int track_height = wide ? 168 : CRAZYPOD_MENU_SCROLL_HEIGHT;
-        int thumb_height;
-        int thumb_y;
+        int thumb_height = track_height;
+        int thumb_y = wide ? 64 : CRAZYPOD_MENU_SCROLL_Y;
+        lv_obj_t *track;
         lv_obj_t *bar;
-        crazypod_ui_menu_scroll_thumb(
-            count, state->selected, visible,
-            wide ? 64 : CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
-            &thumb_y, &thumb_height);
-        bar = make_box(context->parent,
+
+        if(count > visible)
+            crazypod_ui_menu_scroll_thumb(
+                count, state->selected, visible,
+                wide ? 64 : CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
+                &thumb_y, &thumb_height);
+        track = make_box(context->parent,
                        wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
                        wide ? 64 : CRAZYPOD_MENU_SCROLL_Y,
                        wide ? 3 : 2, track_height, 1,
                        context->text_color, light ? 28 : 40);
-        (void)bar;
         bar = make_box(context->parent,
                        wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
                        thumb_y, wide ? 3 : 2, thumb_height, 1,
                        context->text_color, light ? 150 : 170);
+        if(count <= visible) {
+            lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
+        }
+        crazypod_menu_list_bind_scroll_track(track);
         crazypod_menu_list_bind_scroll_thumb(bar);
     }
 

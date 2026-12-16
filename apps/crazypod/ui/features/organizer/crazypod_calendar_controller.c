@@ -134,8 +134,9 @@ void crazypod_calendar_controller_begin_editor(
     editor_date = event != NULL ? event->date : fallback_date;
     editor_minutes = event != NULL
         ? crazypod_ui_calendar_parse_minutes(event->time) : -1;
-    snprintf(editor_summary, sizeof(editor_summary), "%s",
-             event != NULL ? event->summary : "");
+    crazypod_ui_text_copy_truncated(
+        editor_summary, sizeof(editor_summary),
+        event != NULL ? event->summary : "");
     editor_cursor = strlen(editor_summary);
     editor_error = 0;
 }
@@ -206,9 +207,15 @@ uint32_t crazypod_calendar_controller_commit(void)
     char time[16];
     uint32_t id;
 
-    if(editor_summary[0] == '\0') {
-        editor_error = 1;
-        return 0;
+    {
+        const char *cursor = editor_summary;
+
+        while(*cursor == ' ' || *cursor == '\t')
+            ++cursor;
+        if(*cursor == '\0') {
+            editor_error = 1;
+            return 0;
+        }
     }
     crazypod_ui_calendar_format_time(
         time, sizeof(time), editor_minutes);

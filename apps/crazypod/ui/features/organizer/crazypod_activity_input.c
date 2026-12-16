@@ -19,7 +19,10 @@ bool crazypod_activity_input_handle(
         else if((event->base == BUTTON_PLAY ||
                  event->base == BUTTON_MENU) &&
                 !event->repeated) {
-            crazypod_activity_workout_pause(now);
+            /* Do not pause here: cancelling the finish
+             * confirmation used to leave the workout
+             * silently paused. Finish pauses on save. */
+            (void)now;
             actions->show_finish_confirmation();
         }
         return true;

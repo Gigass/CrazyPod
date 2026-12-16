@@ -606,6 +606,55 @@ struct paginate_images {
     struct crazypod_book_page_image *result;
 };
 
+/* Advance widths in 1/16 px for the 14 px reader font
+ * (from its glyph table; the few ASCII symbols the font
+ * lacks use the fallback font's approximate width).
+ * Pagination used to count ASCII as half a CJK glyph,
+ * but real English advances average ~8 px, so a
+ * 41-unit line overflowed the 300 px label, wrapped
+ * again in LVGL, and the extra lines were clipped off
+ * the page bottom and lost. */
+static const unsigned char reader_ascii_advance[95] = {
+    75, 64, 96, 144, 112, 217, 163, 56, 75, 75,
+    144, 136, 59, 136, 59, 112, 134, 134, 134, 134,
+    134, 134, 134, 134, 134, 134, 59, 59, 144, 144,
+    144, 120, 176, 147, 152, 163, 158, 143, 129, 168,
+    161, 53, 116, 155, 132, 198, 161, 172, 144, 172,
+    151, 142, 139, 160, 143, 208, 143, 148, 140, 75,
+    88, 75, 96, 112, 80, 131, 123, 131, 124, 84,
+    132, 125, 57, 60, 118, 53, 192, 125, 131, 131,
+    131, 82, 113, 80, 125, 108, 169, 114, 111, 109,
+    80, 64, 80, 144, 0
+};
+
+static int reader_character_advance(
+    const unsigned char *utf8, size_t count, size_t input)
+{
+    unsigned char value = utf8[input];
+    uint32_t codepoint;
+
+    if(value < 0x80) {
+        int advance = value >= 0x20
+            ? reader_ascii_advance[value - 0x20] : 75;
+
+        return advance > 0 ? advance : 75;
+    }
+    if((value & 0xe0) == 0xc0 && input + 1 < count)
+        codepoint = ((value & 0x1f) << 6) |
+            (utf8[input + 1] & 0x3f);
+    else if((value & 0xf0) == 0xe0 && input + 2 < count)
+        codepoint = ((value & 0x0f) << 12) |
+            ((utf8[input + 1] & 0x3f) << 6) |
+            (utf8[input + 2] & 0x3f);
+    else
+        codepoint = 0x10000;
+    if(codepoint >= 0x1100)
+        return 224; /* full-width: 14 px */
+    if(codepoint < 0x250)
+        return 128; /* accented Latin */
+    return 160;
+}
+
 static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                             const unsigned char *source, size_t source_count,
                             bool source_is_gbk, bool markdown,
@@ -783,7 +832,7 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
              * an empty page that cannot advance. */
             if(!at_eof || output + 3 >= size)
                 break;
-            if(line_units + 2 > max_line_units) {
+            if(line_units + 224 > max_line_units) {
                 if(visual_lines >= max_lines)
                     break;
                 ++visual_lines;
@@ -822,7 +871,7 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
         }
         if(output + character_bytes >= size)
             break;
-        units = value < 0x80 ? 1 : 2;
+        units = reader_character_advance(utf8, utf8_count, input);
         if(line_units + units > max_line_units) {
             if(visual_lines >= max_lines)
                 break;
@@ -1679,8 +1728,14 @@ bool crazypod_book_read_page_ex(
      * height). Lines beyond this go to the next page. */
     max_lines = crazypod_books_font_size() == 0 ? 11 :
                 crazypod_books_font_size() == 2 ? 8 : 10;
-    max_line_units = crazypod_books_font_size() == 0 ? 46 :
-                     crazypod_books_font_size() == 2 ? 37 : 41;
+    /* Line capacity in 1/16 px of 14 px-font advance:
+     * small renders in a 343 px unscaled label, default
+     * in 300 px, large uses the 16 px font so the same
+     * table advances scale by 16/14. A few px of margin
+     * cover kerning differences. */
+    max_line_units = crazypod_books_font_size() == 0 ? 339 * 16 :
+                     crazypod_books_font_size() == 2 ? 259 * 16 :
+                     296 * 16;
     source_path = book->path;
     if(book->format == CRAZYPOD_BOOK_EPUB) {
         /*

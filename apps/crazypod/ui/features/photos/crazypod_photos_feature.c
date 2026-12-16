@@ -61,11 +61,22 @@ const char *crazypod_photos_feature_title(
         return CP_TR("VIDEOS");
     case PHOTOS_ROUTE_FAVORITES:
         return CP_TR("FAVORITES");
+    case PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM:
+    case PHOTOS_ROUTE_DELETE_VIDEO_CONFIRM: {
+        static char delete_title[128];
+        const char *name =
+            state->route == PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM
+                ? crazypod_photo_name(state->group)
+                : crazypod_video_name(state->group);
+
+        snprintf(delete_title, sizeof(delete_title),
+                 "%s: %s", CP_TR("DELETE"),
+                 name != NULL && name[0] != '\0' ? name : "");
+        return delete_title;
+    }
     case PHOTOS_ROUTE_DELETE_MENU:
     case PHOTOS_ROUTE_DELETE_PHOTOS:
     case PHOTOS_ROUTE_DELETE_VIDEOS:
-    case PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM:
-    case PHOTOS_ROUTE_DELETE_VIDEO_CONFIRM:
         return CP_TR("DELETE");
     case PHOTOS_ROUTE_DETAIL:
         return CP_TR("PHOTO");
@@ -82,6 +93,30 @@ bool crazypod_photos_feature_item_detail(
     int count;
 
     *detail = NULL;
+    if(state->route == PHOTOS_ROUTE_VIDEOS ||
+       state->route == PHOTOS_ROUTE_DELETE_VIDEOS) {
+        uint32_t duration =
+            crazypod_video_duration_seconds(index);
+        uint32_t resume =
+            crazypod_video_resume_seconds(index);
+
+        if(duration == 0 && resume == 0)
+            return true;
+        if(resume > 0)
+            snprintf(buffer, sizeof(buffer),
+                     "%u:%02u / %u:%02u",
+                     (unsigned)(resume / 60),
+                     (unsigned)(resume % 60),
+                     (unsigned)(duration / 60),
+                     (unsigned)(duration % 60));
+        else
+            snprintf(buffer, sizeof(buffer),
+                     "%u:%02u",
+                     (unsigned)(duration / 60),
+                     (unsigned)(duration % 60));
+        *detail = buffer;
+        return true;
+    }
     if(state->route != PHOTOS_ROUTE_MENU ||
        index < 0 || index > 3)
         return true;

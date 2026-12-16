@@ -282,7 +282,7 @@ void crazypod_books_screen_render_reader(
             0,
             page_text[0] != '\0'
                 ? page_text
-                : CP_TR("This book could not be decoded."),
+                : CP_TR("Blank page"),
             CRAZYPOD_READER_TEXT_Y,
             toolbar_visible
                 ? CRAZYPOD_READER_TEXT_HEIGHT : 196,
@@ -477,9 +477,9 @@ void crazypod_books_screen_render_info(lv_obj_t *content,
     lv_obj_t *label;
     lv_obj_t *panel;
     char text[256];
-    char title[61];
-    char author[61];
-    char path[81];
+    char title[41];
+    char author[41];
+    char path[61];
     const char *format;
 
     /* Probe is deferred by the feature; show what is

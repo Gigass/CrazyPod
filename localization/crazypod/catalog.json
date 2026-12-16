@@ -794,6 +794,11 @@
       ],
       "keepEnglish": true
     },
+    "Blank page": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_screen.c:113"
+      ]
+    },
     "Blue": {
       "locations": [
         "apps/crazypod/crazypod_appearance.c:85"
@@ -1986,6 +1991,11 @@
     "No Chapters": {
       "locations": [
         "apps/crazypod/ui/presentation/crazypod_menu_screen.c:158"
+      ]
+    },
+    "No choice in 5s: Charge": {
+      "locations": [
+        "apps/crazypod/ui/shell/crazypod_usb_prompt.c:360"
       ]
     },
     "No Matching Notes": {

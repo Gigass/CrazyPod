@@ -20,6 +20,8 @@ void crazypod_menu_list_bind_icon(int row, lv_obj_t *circle,
 void crazypod_menu_list_bind_bar(int row, lv_obj_t *bar);
 void crazypod_menu_list_bind_detail(int row, lv_obj_t *detail);
 void crazypod_menu_list_bind_scroll_thumb(lv_obj_t *thumb);
+void crazypod_menu_list_bind_scroll_track(lv_obj_t *track);
+bool crazypod_menu_list_row_bound(int row);
 
 void crazypod_menu_list_refresh_row(
     int row, bool visible, const char *title, const char *detail,
@@ -28,6 +30,6 @@ void crazypod_menu_list_refresh_row(
     uint32_t secondary_color, bool gradient,
     enum crazypod_menu_icon icon,
     lv_opa_t icon_opa, const char *marker_text, lv_opa_t marker_opa);
-void crazypod_menu_list_refresh_scroll(int y, int height);
+void crazypod_menu_list_refresh_scroll(int y, int height, bool visible);
 
 #endif

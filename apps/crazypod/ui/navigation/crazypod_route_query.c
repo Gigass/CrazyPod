@@ -258,6 +258,13 @@ bool crazypod_route_query_item_is_current(
     if(feature->id == CRAZYPOD_FEATURE_CUSTOMIZE)
         return crazypod_customize_feature_item_is_current(
             state, index);
+    if(feature->id == CRAZYPOD_FEATURE_BOOKS)
+        return crazypod_books_feature_item_is_current(
+            state, index);
+    if(feature->id == CRAZYPOD_FEATURE_MUSIC ||
+       feature->id == CRAZYPOD_FEATURE_NOW_PLAYING)
+        return crazypod_music_feature_item_is_current(
+            state, index);
     return false;
 }
 

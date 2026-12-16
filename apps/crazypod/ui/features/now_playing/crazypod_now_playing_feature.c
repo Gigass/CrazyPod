@@ -17,6 +17,7 @@
 #include "../../../crazypod_music.h"
 #include "../../../crazypod_playlist.h"
 #include "crazypod_now_playing_feature.h"
+#include "../../presentation/crazypod_ui_text.h"
 
 #define NOW_ARTWORK_PLACEHOLDER_SIZE CRAZYPOD_ARTWORK_CACHE_SIZE
 #define NOW_ARTWORK_SLOT_COUNT 3
@@ -262,8 +263,9 @@ bool crazypod_now_playing_feature_item_title(
         return false;
     have_track = crazypod_queue_copy_path(index, path, sizeof(path)) &&
         crazypod_music_copy_track(crazypod_music_find_track(path), &track);
-    snprintf(queue_title, sizeof(queue_title), "%s",
-             have_track ? track.title : "");
+    crazypod_ui_text_copy_truncated(
+        queue_title, sizeof(queue_title),
+        have_track ? track.title : "");
     *title = queue_title;
     return true;
 }

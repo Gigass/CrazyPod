@@ -540,6 +540,20 @@ void crazypod_lock_screen_update_media(
     if(!lock_state.media_layout_applied ||
        !lock_state.media_layout_active)
         apply_media_layout(true);
+    if(snapshot->track_path != NULL &&
+       lock_state.media_track_path[0] != '\0' &&
+       strcmp(lock_state.media_track_path,
+              snapshot->track_path) != 0 &&
+       !snapshot->metadata_ready) {
+        /* Track changed but metadata is not ready: do not
+         * keep showing the previous song. */
+        set_media_label_text(
+            lock_state.media_title, "", MEDIA_TITLE_FONT_SIZE);
+        set_media_label_text(
+            lock_state.media_artist, "", MEDIA_ARTIST_FONT_SIZE);
+        set_media_label_text(
+            lock_state.media_album, "", MEDIA_ALBUM_FONT_SIZE);
+    }
     if(snapshot->metadata_ready) {
         if(set_media_label_text(
                lock_state.media_title,
@@ -626,10 +640,12 @@ void crazypod_lock_screen_refresh_clock(void)
     month = now->tm_mon >= 0 && now->tm_mon < 12
         ? now->tm_mon : 0;
     snprintf(time_text, sizeof(time_text), CP_FMT("%02d:%02d"),
-             now->tm_hour, now->tm_min);
+             now->tm_hour < 0 ? 0 : now->tm_hour > 23 ? 23 : now->tm_hour,
+             now->tm_min < 0 ? 0 : now->tm_min > 59 ? 59 : now->tm_min);
     snprintf(date_text, sizeof(date_text), "%s  \xE2\x80\xA2  %s %d",
              crazypod_l10n_text(days[weekday]),
-             crazypod_l10n_text(months[month]), now->tm_mday);
+             crazypod_l10n_text(months[month]),
+             now->tm_mday < 1 ? 1 : now->tm_mday > 31 ? 31 : now->tm_mday);
     if(strcmp(lv_label_get_text(lock_state.time_label), time_text) != 0)
         CP_LV_LABEL_SET_TEXT(lock_state.time_label, time_text);
     if(strcmp(lv_label_get_text(lock_state.date_label), date_text) != 0) {
@@ -1069,6 +1085,8 @@ lv_obj_t *crazypod_lock_screen_create(
         crazypod_runtime_font_at_size_weight(10, 700),
         COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(lock_state.date_label, LCD_WIDTH);
+    lv_label_set_long_mode(
+        lock_state.date_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(
         lock_state.date_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_transform_pivot_x(
@@ -1277,6 +1295,8 @@ lv_obj_t *crazypod_lock_screen_create(
         UNLOCK_FEEDBACK_WIDTH - 2 * UNLOCK_FEEDBACK_INSET,
         lv_font_get_line_height(
             crazypod_runtime_font_at_size_weight(8, 700)));
+    lv_label_set_long_mode(
+        lock_state.hint_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(
         lock_state.hint_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(

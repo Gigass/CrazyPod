@@ -2,7 +2,6 @@
 
 #ifdef IPOD_6G
 
-#include "../../crazypod_appearance.h"
 #include "../features/music/crazypod_music_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
 #include "../navigation/crazypod_route_query.h"
@@ -21,12 +20,7 @@
 #define COLOR_LIGHT_PANEL 0xFFFFFF
 #define COLOR_LIGHT_SELECTED 0xE4E4E8
 
-static uint32_t highlight_color(int color)
-{
-    return crazypod_appearance_color(color);
-}
-
-void crazypod_menu_rows_refresh(const struct route_state *state)
+bool crazypod_menu_rows_refresh(const struct route_state *state)
 {
     int count = crazypod_route_query_item_count(
         state, crazypod_music_search_query());
@@ -43,7 +37,23 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
     int row;
 
     if(!crazypod_menu_list_matches(state->route) || count <= 0)
-        return;
+        return false; /* empty state needs a full render */
+    if(state->selected < 0 || state->selected >= count) {
+        /* The catalog shrank under the selection; clamp
+         * here so no row is left unselected. The route
+         * state is the caller's mutable current route. */
+        ((struct route_state *)state)->selected =
+            state->selected < 0 ? 0 : count - 1;
+    }
+    {
+        int needed = count < visible_rows ? count : visible_rows;
+        int row_index;
+
+        for(row_index = 0; row_index < needed; ++row_index) {
+            if(!crazypod_menu_list_row_bound(row_index))
+                return false; /* grew past the full render */
+        }
+    }
     start = crazypod_ui_menu_window_start(
         count, state->selected, visible_rows);
 
@@ -72,28 +82,29 @@ void crazypod_menu_rows_refresh(const struct route_state *state)
             selected, light,
             selected ? 255 : 195,
             light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
-            light ? COLOR_LIGHT_SELECTED :
-                highlight_color(
-                    crazypod_appearance_get()->primary_color),
-            light ? COLOR_LIGHT_SELECTED :
-                highlight_color(
-                    crazypod_appearance_get()->secondary_color),
-            !light &&
-                crazypod_appearance_get()->highlight_style != 0,
+            /* Match the full render exactly: music dark
+             * rows use the fixed panel highlight, light
+             * rows the shallow selected fill, no gradient. */
+            light ? COLOR_LIGHT_SELECTED : 0x26262C,
+            light ? COLOR_LIGHT_SELECTED : 0x26262C,
+            false,
             icon, selected ? 255 : 170,
             marker_text, selected ? 205 : 140);
     }
-    if(count > visible_rows) {
-        int thumb_height;
-        int thumb_y;
+    {
+        int thumb_height = 0;
+        int thumb_y = light ? SCROLL_Y_LIGHT : SCROLL_Y_DARK;
 
-        crazypod_ui_menu_scroll_thumb(
-            count, state->selected, visible_rows,
-            light ? SCROLL_Y_LIGHT : SCROLL_Y_DARK,
-            light ? SCROLL_HEIGHT_LIGHT : SCROLL_HEIGHT_DARK,
-            12, &thumb_y, &thumb_height);
-        crazypod_menu_list_refresh_scroll(thumb_y, thumb_height);
+        if(count > visible_rows)
+            crazypod_ui_menu_scroll_thumb(
+                count, state->selected, visible_rows,
+                light ? SCROLL_Y_LIGHT : SCROLL_Y_DARK,
+                light ? SCROLL_HEIGHT_LIGHT : SCROLL_HEIGHT_DARK,
+                12, &thumb_y, &thumb_height);
+        crazypod_menu_list_refresh_scroll(
+            thumb_y, thumb_height, count > visible_rows);
     }
+    return true;
 }
 
 #endif

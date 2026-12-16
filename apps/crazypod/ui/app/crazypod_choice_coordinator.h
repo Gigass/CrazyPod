@@ -1,6 +1,7 @@
 #ifndef CRAZYPOD_CHOICE_COORDINATOR_H
 #define CRAZYPOD_CHOICE_COORDINATOR_H
 
+#include <stdbool.h>
 #include "lvgl.h"
 
 #include "../../crazypod_apps.h"
@@ -26,7 +27,7 @@ struct crazypod_choice_coordinator_host {
     const lv_font_t *metadata_font;
     bool (*route_available)(void);
     void (*render)(bool transition);
-    void (*push_selected)(
+    bool (*push_selected)(
         enum crazypod_route route, int group, int selected);
     void (*appearance_changed)(void);
     int (*item_count)(const struct route_state *state);

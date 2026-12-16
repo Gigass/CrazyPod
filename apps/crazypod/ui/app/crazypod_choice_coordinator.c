@@ -738,22 +738,28 @@ void crazypod_choice_coordinator_activate(long now)
         return;
     }
     if(kind == CRAZYPOD_CHOICE_ICON_THEME) {
-        crazypod_appearance_set_icon_theme(selected);
-        host.appearance_changed();
+        bool applied =
+            crazypod_appearance_set_icon_theme(selected);
+
+        if(applied)
+            host.appearance_changed();
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_APPEARANCE) {
         enum crazypod_appearance_field field =
             (enum crazypod_appearance_field)id;
-
-        crazypod_appearance_set_value(
+        bool applied = crazypod_appearance_set_value(
             field,
             crazypod_customize_feature_choice_value(
                 field, selected));
-        host.appearance_changed();
+
+        if(applied)
+            host.appearance_changed();
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_BACKGROUND) {
         enum crazypod_appearance_field field =
@@ -773,11 +779,16 @@ void crazypod_choice_coordinator_activate(long now)
                 photo_index_for_path(path));
         }
         else {
+            bool applied;
+
             crazypod_wallpaper_clear(target);
-            crazypod_appearance_set_value(field, selected);
-            host.appearance_changed();
+            applied =
+                crazypod_appearance_set_value(field, selected);
+            if(applied)
+                host.appearance_changed();
             crazypod_choice_coordinator_show_receipt(
-                CP_TR("Saved"), true, now, true);
+                applied ? CP_TR("Saved") : CP_TR("Failed"),
+                applied, now, applied);
         }
     }
     else if(kind == CRAZYPOD_CHOICE_SETTING) {
@@ -789,15 +800,19 @@ void crazypod_choice_coordinator_activate(long now)
             applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_BOOK_FONT_SIZE) {
-        crazypod_choice_coordinator_dismiss(false);
-        crazypod_books_feature_apply_font_size(selected);
+        bool applied =
+            crazypod_books_feature_apply_font_size(selected);
+
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, false);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, false);
     }
     else if(kind == CRAZYPOD_CHOICE_BOOK_THEME) {
-        crazypod_books_set_theme(selected);
+        bool applied = crazypod_books_set_theme(selected);
+
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
 }
 

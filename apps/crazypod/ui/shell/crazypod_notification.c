@@ -2,6 +2,9 @@
 
 #ifdef IPOD_6G
 
+#include <string.h>
+#include <stdio.h>
+
 #include "lvgl.h"
 
 #include "../../crazypod_state.h"
@@ -29,6 +32,31 @@
 
 static lv_obj_t *notification;
 static lv_obj_t *flash;
+
+/* One-deep queue: a second toast used to replace the
+ * first instantly, so its message was never read. */
+static struct {
+    enum crazypod_notification_kind kind;
+    char message[96];
+    uint32_t duration_ms;
+    bool pending;
+} queued;
+static lv_timer_t *queue_timer;
+
+static void show_now(
+    enum crazypod_notification_kind kind,
+    const char *message, uint32_t duration_ms);
+
+static void queue_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    queue_timer = NULL;
+    if(queued.pending && notification == NULL) {
+        queued.pending = false;
+        show_now(queued.kind, queued.message,
+                 queued.duration_ms);
+    }
+}
 
 static void set_object_opacity(void *target, int32_t value)
 {
@@ -80,9 +108,33 @@ void crazypod_notification_dismiss(void)
         return;
     lv_anim_delete(notification, NULL);
     lv_obj_delete(notification);
+    notification = NULL;
+    if(queued.pending) {
+        if(queue_timer != NULL)
+            lv_timer_delete(queue_timer);
+        queue_timer = lv_timer_create(queue_timer_cb, 60, NULL);
+        lv_timer_set_repeat_count(queue_timer, 1);
+    }
 }
 
 void crazypod_notification_show_for(
+    enum crazypod_notification_kind kind,
+    const char *message, uint32_t duration_ms)
+{
+    if(message == NULL || message[0] == '\0')
+        return;
+    if(notification != NULL) {
+        queued.kind = kind;
+        snprintf(queued.message, sizeof(queued.message),
+                 "%s", message);
+        queued.duration_ms = duration_ms;
+        queued.pending = true;
+        return;
+    }
+    show_now(kind, message, duration_ms);
+}
+
+static void show_now(
     enum crazypod_notification_kind kind,
     const char *message, uint32_t duration_ms)
 {
@@ -206,6 +258,11 @@ void crazypod_notification_show_for(
             &animation, lv_obj_delete_anim_completed_cb);
         lv_anim_start(&animation);
     }
+    if(queue_timer != NULL)
+        lv_timer_delete(queue_timer);
+    queue_timer = lv_timer_create(
+        queue_timer_cb, duration_ms + 60, NULL);
+    lv_timer_set_repeat_count(queue_timer, 1);
 }
 
 void crazypod_notification_show(

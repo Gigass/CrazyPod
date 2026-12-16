@@ -314,12 +314,19 @@ static void refresh(void)
         lv_obj_set_style_bg_color(
             view.rows[row],
             lv_color_hex(crazypod_choice_overlay_light
-                             ? (selected ? 0x000000 : COLOR_PANEL)
+                             ? (selected ? 0xE4E4E8 : COLOR_PANEL)
                              : (selected ? COLOR_WHITE : COLOR_PANEL)), 0);
         lv_obj_set_style_bg_opa(
             view.rows[row],
-            crazypod_choice_overlay_light ? LV_OPA_TRANSP
+            crazypod_choice_overlay_light
+                ? (selected ? LV_OPA_COVER : LV_OPA_TRANSP)
                 : (selected ? 32 : LV_OPA_TRANSP), 0);
+        /* Destructive rows carry a red swatch; their hold
+         * progress must fill red, not success green. */
+        lv_obj_set_style_bg_color(
+            view.hold_fills[row],
+            lv_color_hex(has_color && swatch_color == 0xFF4D59
+                             ? COLOR_FAILURE : COLOR_SUCCESS), 0);
         lv_obj_set_style_border_width(view.rows[row], 0, 0);
         lv_obj_set_style_border_opa(view.rows[row], 0, 0);
         if(crazypod_choice_overlay_light) {
@@ -417,22 +424,26 @@ static void refresh(void)
     }
 }
 
-void crazypod_choice_overlay_reset(void)
-{
-    memset(&view, 0, sizeof(view));
-}
-
 void crazypod_choice_overlay_dismiss(void)
 {
     stop_hold_feedback(false);
     crazypod_ui_widget_light_layer_clear();
     if(view.root != NULL) {
-        lv_anim_delete(view.panel, NULL);
+        if(view.panel != NULL)
+            lv_anim_delete(view.panel, NULL);
         if(view.receipt_ring != NULL)
             lv_anim_delete(view.receipt_ring, NULL);
         lv_obj_delete(view.root);
     }
-    crazypod_choice_overlay_reset();
+    memset(&view, 0, sizeof(view));
+}
+
+/* Reset is called on every route render; it must tear
+ * the overlay down, not just forget it, or the light
+ * layer panels stay on screen with no owner. */
+void crazypod_choice_overlay_reset(void)
+{
+    crazypod_choice_overlay_dismiss();
 }
 
 void crazypod_choice_overlay_show(
@@ -478,6 +489,12 @@ void crazypod_choice_overlay_show(
     if(callbacks->create_underlay != NULL)
         (void)callbacks->create_underlay(
             view.root, callbacks->context);
+    if(!crazypod_choice_overlay_light)
+        /* Flush the preserved underlay (and the removal
+         * of any previous popup) before the glass panel
+         * samples the framebuffer, or a sub-page panel
+         * shows the previous popup as a ghost. */
+        lv_refr_now(NULL);
     view.panel = callbacks->create_panel(
         view.root, view.geometry.x, view.geometry.y,
         view.geometry.width, view.geometry.height,
@@ -717,12 +734,15 @@ void crazypod_choice_overlay_show_receipt(
     }
     view.panel = new_panel;
     view.geometry = geometry;
+    crazypod_ui_widget_light_layer_remove(old_panel);
     lv_obj_delete(old_panel);
     view.title = NULL;
     view.value = NULL;
     view.scroll_track = NULL;
     view.scroll_thumb = NULL;
     memset(view.rows, 0, sizeof(view.rows));
+    memset(view.hold_fills, 0, sizeof(view.hold_fills));
+    memset(view.bars, 0, sizeof(view.bars));
     memset(view.swatches, 0, sizeof(view.swatches));
     memset(view.labels, 0, sizeof(view.labels));
     memset(view.markers, 0, sizeof(view.markers));

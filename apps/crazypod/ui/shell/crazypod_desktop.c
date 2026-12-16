@@ -384,6 +384,10 @@ lv_obj_t *crazypod_desktop_create(
         lv_obj_set_style_shadow_color(
             indicators[i], lv_color_hex(0x000000), 0);
         lv_obj_set_style_shadow_opa(indicators[i], 130, 0);
+        lv_obj_set_style_border_width(indicators[i], 1, 0);
+        lv_obj_set_style_border_color(
+            indicators[i], lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(indicators[i], 120, 0);
     }
 
     crazypod_now_capsule_create(screen, metadata_font);

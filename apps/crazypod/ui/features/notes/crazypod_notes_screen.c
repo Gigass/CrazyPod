@@ -34,24 +34,64 @@ static const char *body_display_text(
     char *display, size_t display_size)
 {
     size_t length = strlen(body);
-    size_t cut = length;
+    size_t start = 0;
+    size_t cut;
 
+    if(cursor > length)
+        cursor = length;
+    if(body_active && cursor > 96) {
+        /* The label shows about two lines. Window the
+         * text around the cursor instead of always
+         * rendering from the start, or typing past the
+         * second line is blind. */
+        start = cursor - 96;
+        while(start < length &&
+              ((unsigned char)body[start] & 0xc0) == 0x80)
+            ++start;
+    }
+    cut = length - start;
     if(cut > CRAZYPOD_NOTES_BODY_PREFIX) {
         cut = CRAZYPOD_NOTES_BODY_PREFIX;
         while(cut > 0 &&
-              ((unsigned char)body[cut] & 0xc0) == 0x80)
+              ((unsigned char)body[start + cut] & 0xc0) == 0x80)
             --cut;
     }
     if(cut >= prefix_size)
         cut = prefix_size - 1;
-    memcpy(prefix, body, cut);
+    memcpy(prefix, body + start, cut);
     prefix[cut] = '\0';
     if(!body_active)
         return prefix;
+    cursor = cursor > start ? cursor - start : 0;
     if(cursor > cut)
         cursor = cut;
     return crazypod_ui_text_with_cursor(
         prefix, cursor, display, display_size);
+}
+
+/* Same follow-the-cursor windowing for the one-line
+ * title field, whose dots truncation hid the cursor
+ * at the end of a long title. */
+static const char *title_display_text(
+    const char *title, size_t cursor,
+    char *display, size_t display_size)
+{
+    static char window[CRAZYPOD_NOTE_TITLE_SIZE];
+    size_t length = strlen(title);
+    size_t start = 0;
+
+    if(cursor > length)
+        cursor = length;
+    if(cursor > 42) {
+        start = cursor - 42;
+        while(start < length &&
+              ((unsigned char)title[start] & 0xc0) == 0x80)
+            ++start;
+    }
+    crazypod_ui_text_copy_truncated(
+        window, sizeof(window), title + start);
+    return crazypod_ui_text_with_cursor(
+        window, cursor - start, display, display_size);
 }
 
 void crazypod_notes_screen_render_composer(
@@ -112,7 +152,7 @@ void crazypod_notes_screen_render_composer(
         model->body_active
             ? ((*model->editor).title[0] != '\0'
                 ? (*model->editor).title : CP_TR("Untitled"))
-            : crazypod_ui_text_with_cursor(
+            : title_display_text(
                 (*model->editor).title, model->title_cursor,
                 title_display, sizeof(title_display)),
         CRAZYPOD_NOTES_FONT, 0x30291F,
@@ -178,9 +218,12 @@ void crazypod_notes_screen_render_reader(
     lv_obj_t *label;
     char progress[64];
     int lines = crazypod_ui_text_note_line_count(body);
-    int maximum = lines > 9 ? lines - 9 : 0;
+    int maximum = lines > CRAZYPOD_NOTE_WINDOW_LINES
+        ? lines - CRAZYPOD_NOTE_WINDOW_LINES : 0;
     int first = first_line;
 
+    if(first < 0)
+        first = 0;
     if(first > maximum)
         first = maximum;
     label = crazypod_ui_widget_label(content,

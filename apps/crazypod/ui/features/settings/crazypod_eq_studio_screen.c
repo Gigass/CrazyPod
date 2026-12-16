@@ -34,6 +34,10 @@ static uint32_t chip_text_color(uint32_t primary_color)
 
 static int bar_y(int gain)
 {
+    if(gain < -GAIN_MAX)
+        gain = -GAIN_MAX;
+    if(gain > GAIN_MAX)
+        gain = GAIN_MAX;
     return 124 - gain * 38 / GAIN_MAX;
 }
 
@@ -188,11 +192,16 @@ static void eq_build(
         eq_view.band_labels[index] = crazypod_ui_widget_label(
             eq_view.root, fixed_labels[index],
             &lv_font_montserrat_8, MUTED, 205);
-        lv_obj_set_width(eq_view.band_labels[index], 28);
+        /* Step is 27 px; a 28 px label overlapped its
+         * neighbours. Keep 1 px clearance and ellipsize. */
+        lv_obj_set_width(eq_view.band_labels[index], 26);
         lv_obj_set_style_text_align(
             eq_view.band_labels[index],
             LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(eq_view.band_labels[index], x - 14, 159);
+        lv_label_set_long_mode(
+            eq_view.band_labels[index],
+            LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(eq_view.band_labels[index], x - 13, 159);
     }
 
     crazypod_ui_widget_box(
@@ -274,7 +283,17 @@ static void eq_apply_bar(
     int previous_gain = previous->bands[index].gain;
     bool selected = index == model->band;
     bool was_selected = index == previous->band;
-    int absolute = gain < 0 ? -gain : gain;
+    int absolute;
+
+    if(gain < -GAIN_MAX)
+        gain = -GAIN_MAX;
+    if(gain > GAIN_MAX)
+        gain = GAIN_MAX;
+    if(previous_gain < -GAIN_MAX)
+        previous_gain = -GAIN_MAX;
+    if(previous_gain > GAIN_MAX)
+        previous_gain = GAIN_MAX;
+    absolute = gain < 0 ? -gain : gain;
     int height = absolute * 38 / GAIN_MAX;
     int x = 29 + index * 27;
     int y = gain >= 0 ? 124 - height : 125;

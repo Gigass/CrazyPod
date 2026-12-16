@@ -370,13 +370,15 @@ bool crazypod_appearance_set_value(enum crazypod_appearance_field field,
     return true;
 }
 
-void crazypod_appearance_set_icon_theme(int theme)
+bool crazypod_appearance_set_icon_theme(int theme)
 {
-    if(theme < 0 || theme >= CRAZYPOD_ICON_THEME_COUNT ||
-       appearance.icon_theme == theme)
-        return;
+    if(theme < 0 || theme >= CRAZYPOD_ICON_THEME_COUNT)
+        return false;
+    if(appearance.icon_theme == theme)
+        return true;
     appearance.icon_theme = theme;
     crazypod_appearance_save();
+    return true;
 }
 
 bool crazypod_appearance_set_wallpaper(

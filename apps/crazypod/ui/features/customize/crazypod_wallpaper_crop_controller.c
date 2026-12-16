@@ -64,6 +64,19 @@ bool crazypod_wallpaper_crop_controller_rect(
         maximum_width = source_width;
         maximum_height = source_width * 3 / 4;
     }
+    if(maximum_width < 4 || maximum_height < 3) {
+        /* Too small for the minimum 4x3 crop: use the
+         * whole image instead of forcing a crop larger
+         * than the source, which produced negative
+         * coordinates. */
+        model.center_x = source_width / 2;
+        model.center_y = source_height / 2;
+        *crop_x = 0;
+        *crop_y = 0;
+        *crop_width = source_width;
+        *crop_height = source_height;
+        return true;
+    }
     if(model.zoom_percent < 100)
         model.zoom_percent = 100;
     if(maximum_zoom < 100)
@@ -96,8 +109,24 @@ bool crazypod_wallpaper_crop_controller_rect(
         model.center_y = height / 2;
     if(model.center_y > source_height - (height + 1) / 2)
         model.center_y = source_height - (height + 1) / 2;
+    if(width > source_width)
+        width = source_width;
+    if(height > source_height)
+        height = source_height;
+    if(width < 1)
+        width = 1;
+    if(height < 1)
+        height = 1;
     *crop_x = model.center_x - width / 2;
     *crop_y = model.center_y - height / 2;
+    if(*crop_x < 0)
+        *crop_x = 0;
+    if(*crop_y < 0)
+        *crop_y = 0;
+    if(*crop_x > source_width - width)
+        *crop_x = source_width - width;
+    if(*crop_y > source_height - height)
+        *crop_y = source_height - height;
     *crop_width = width;
     *crop_height = height;
     return true;

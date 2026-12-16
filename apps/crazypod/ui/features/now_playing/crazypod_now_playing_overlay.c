@@ -34,13 +34,15 @@
 #define NOW_QUEUE_ROW_HEIGHT 28
 #define NOW_QUEUE_POPUP_WIDTH 200
 #define NOW_PROGRESS_STEP_MS 5000
+/* Inset from the screen edge, but wide enough for the
+ * centered track (x 14) and the percent value below it. */
 #define NOW_VOLUME_HUD_X 4
-#define NOW_VOLUME_HUD_WIDTH 18
+#define NOW_VOLUME_HUD_WIDTH 34
 #define NOW_VOLUME_HUD_HEIGHT 104
-#define NOW_VOLUME_TRACK_X 6
+#define NOW_VOLUME_TRACK_X 14
 #define NOW_VOLUME_TRACK_Y 10
 #define NOW_VOLUME_TRACK_WIDTH 6
-#define NOW_VOLUME_TRACK_HEIGHT 84
+#define NOW_VOLUME_TRACK_HEIGHT 70
 #define NOW_VOLUME_HUD_MS 1200
 #define CRAZYPOD_METADATA_FONT (crazypod_runtime_font_at_size(18))
 #define NOW_QUEUE_TITLE_FONT (crazypod_runtime_font_at_size(15))
@@ -87,6 +89,7 @@ struct now_queue_popup_view {
 struct now_actions_popup_view {
     lv_obj_t *queue_row;
     lv_obj_t *queue_icon;
+    lv_obj_t *queue_icon_glyph;
     lv_obj_t *queue_label;
     lv_obj_t *cells[NOW_ACTION_CELL_COUNT];
     lv_obj_t *cell_icons[NOW_ACTION_CELL_COUNT];
@@ -121,6 +124,7 @@ struct now_volume_hud_view {
     lv_obj_t *root;
     lv_obj_t *fill;
     lv_obj_t *thumb;
+    lv_obj_t *value;
     lv_timer_t *hide_timer;
     bool applied_valid;
     int applied_fill_height;
@@ -322,7 +326,35 @@ static void create_now_volume_hud(void)
     lv_obj_set_style_shadow_color(
         now_volume_view.thumb, lv_color_hex(COLOR_CYAN), 0);
     lv_obj_set_style_shadow_opa(now_volume_view.thumb, 92, 0);
+    now_volume_view.value = crazypod_ui_widget_label(
+        now_volume_view.root, "0",
+        &lv_font_montserrat_10, COLOR_WHITE, LV_OPA_COVER);
+    lv_obj_set_width(
+        now_volume_view.value, NOW_VOLUME_HUD_WIDTH);
+    lv_obj_set_style_text_align(
+        now_volume_view.value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(
+        now_volume_view.value, 0,
+        NOW_VOLUME_TRACK_Y + NOW_VOLUME_TRACK_HEIGHT + 6);
     animate_now_volume_hud_in();
+}
+
+static void set_now_volume_value(
+    int volume, int minimum, int range)
+{
+    char text[8];
+    int percent = (volume - minimum) * 100 / range;
+
+    if(now_volume_view.value == NULL)
+        return;
+    if(percent < 0)
+        percent = 0;
+    if(percent > 100)
+        percent = 100;
+    snprintf(text, sizeof(text), "%d", percent);
+    if(strcmp(lv_label_get_text(now_volume_view.value),
+              text) != 0)
+        lv_label_set_text(now_volume_view.value, text);
 }
 
 static void refresh_now_volume_hud(int volume)
@@ -354,10 +386,13 @@ static void refresh_now_volume_hud(int volume)
     if(fill_height > NOW_VOLUME_TRACK_HEIGHT)
         fill_height = NOW_VOLUME_TRACK_HEIGHT;
     /* Wheel events at the volume limit, or finer than one
-     * fill pixel, change nothing on screen: keep the HUD
-     * alive without touching geometry or invalidating it. */
+     * fill pixel, leave the geometry unchanged: keep the
+     * HUD alive without touching it. The percent value
+     * can still move within one fill pixel, so refresh
+     * that (a no-op when its text is unchanged). */
     if(now_volume_view.applied_valid &&
        fill_height == now_volume_view.applied_fill_height) {
+        set_now_volume_value(volume, minimum, range);
         if(now_volume_view.hide_timer != NULL) {
             lv_timer_set_period(
                 now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
@@ -388,10 +423,11 @@ static void refresh_now_volume_hud(int volume)
         NOW_VOLUME_TRACK_HEIGHT - fill_height -
         (NOW_VOLUME_TRACK_WIDTH + 4) / 2;
     lv_obj_set_y(now_volume_view.thumb, thumb_y);
-    /* Geometry setters above already invalidate the old
-     * and new fill/thumb rects; a whole-HUD invalidate
-     * plus foreground move per wheel detent only widens
-     * the repaint to the shadow and track. */
+    set_now_volume_value(volume, minimum, range);
+    /* Geometry and label setters above already invalidate
+     * the old and new fill/thumb/value rects; a whole-HUD
+     * invalidate plus foreground move per wheel detent
+     * only widens the repaint to the shadow and track. */
     if(now_volume_view.hide_timer == NULL)
         now_volume_view.hide_timer = lv_timer_create(
             now_volume_hide_timer, NOW_VOLUME_HUD_MS, NULL);
@@ -449,6 +485,11 @@ static void begin_now_overlay(enum crazypod_now_playing_overlay overlay)
     if(overlay_host.create_modal_underlay != NULL)
         (void)overlay_host.create_modal_underlay(
             now_overlay_root, overlay_host.context);
+    if(replacing && !crazypod_ui_widget_light_mode())
+        /* Flush the preserved underlay before the next
+         * glass panel samples the framebuffer, or the
+         * previous sub-page ghosts into it. */
+        lv_refr_now(NULL);
 }
 
 static const char *now_playback_mode_label_for(
@@ -686,7 +727,13 @@ static void refresh_now_actions_popup(void)
             now_actions_view.queue_icon,
             lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            now_actions_view.queue_icon, queue_selected ? 224 : 20, 0);
+            now_actions_view.queue_icon, queue_selected ? 224 : 45, 0);
+        /* Dark glyph on the light selected disc, white
+         * otherwise; only flips with the selection. */
+        if(now_actions_view.queue_icon_glyph != NULL)
+            crazypod_ui_widget_icon_set_color(
+                now_actions_view.queue_icon_glyph,
+                queue_selected ? 0x2A2A31 : COLOR_WHITE);
         lv_obj_set_style_text_color(
             now_actions_view.queue_label, lv_color_hex(COLOR_WHITE), 0);
         lv_obj_set_style_text_opa(
@@ -830,9 +877,10 @@ static void show_now_actions_popup(void)
     now_actions_view.queue_icon = crazypod_ui_widget_box(
         now_actions_view.queue_row, 10, 7, 23, 23,
         LV_RADIUS_CIRCLE, COLOR_WHITE, 20);
-    crazypod_ui_widget_icon(
-        now_actions_view.queue_icon, 4, 4,
-        CRAZYPOD_UI_ICON_LIST, COLOR_DETAIL, 220);
+    now_actions_view.queue_icon_glyph =
+        crazypod_ui_widget_icon(
+            now_actions_view.queue_icon, 4, 4,
+            CRAZYPOD_UI_ICON_LIST, COLOR_WHITE, 235);
     now_actions_view.queue_label = crazypod_ui_widget_label(
         now_actions_view.queue_row, CP_TR("View Playback Queue"),
         &lv_font_montserrat_10, COLOR_WHITE, 215);

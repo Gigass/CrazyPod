@@ -205,13 +205,34 @@ bool crazypod_organizer_feature_item_detail(
     *detail = NULL;
     switch(state->route) {
     case CLOCK_ROUTE_MENU:
-        *detail = index == 0
-            ? CP_TR("Device local time")
-            : index == 1
-            ? (get_sleep_timer_active()
-                ? CP_TR("Timer is running")
-                : CP_TR("Power off after playback"))
-            : CP_TR("Precise elapsed time");
+        if(index == 1 && get_sleep_timer_active()) {
+            int remaining = get_sleep_timer();
+
+            if(remaining < 0)
+                remaining = 0;
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d:%02d remaining"),
+                     remaining / 60, remaining % 60);
+            *detail = buffer;
+        }
+        else
+            *detail = index == 0
+                ? CP_TR("Device local time")
+                : index == 1
+                ? CP_TR("Power off after playback")
+                : CP_TR("Precise elapsed time");
+        break;
+    case CLOCK_ROUTE_SLEEP_TIMER:
+        if(get_sleep_timer_active()) {
+            int remaining = get_sleep_timer();
+
+            if(remaining < 0)
+                remaining = 0;
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d:%02d remaining"),
+                     remaining / 60, remaining % 60);
+            *detail = buffer;
+        }
         break;
     case WORKOUT_ROUTE_MENU:
         *detail = index == 0

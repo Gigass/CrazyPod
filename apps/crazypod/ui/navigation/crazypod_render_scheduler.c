@@ -45,8 +45,11 @@ void crazypod_render_scheduler_refresh_rows(void)
     if(scheduler.host.route_available()) {
         struct route_state *state = scheduler.host.current_route();
 
-        if(crazypod_menu_list_matches(state->route))
-            scheduler.host.refresh_menu_rows(state);
+        if(crazypod_menu_list_matches(state->route) &&
+           !scheduler.host.refresh_menu_rows(state))
+            /* Structural change (empty, grew, shrank):
+             * incremental rows cannot represent it. */
+            scheduler.host.render_route(false);
     }
 }
 

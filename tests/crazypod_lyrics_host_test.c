@@ -91,7 +91,7 @@ static void test_plain_lyrics(void)
     unlink(lyrics);
 }
 
-static void test_capacity_failure_is_not_partial(void)
+static void test_capacity_keeps_partial_lyrics(void)
 {
     char track[256];
     char lyrics[256];
@@ -112,10 +112,15 @@ static void test_capacity_failure_is_not_partial(void)
     }
     assert(close(fd) == 0);
 
-    assert(!crazypod_lyrics_load(track));
-    assert(crazypod_lyrics_get_status() == CRAZYPOD_LYRICS_CAPACITY);
-    assert(!crazypod_lyrics_available());
-    assert(crazypod_lyrics_line_count() == 0);
+    /* Over the 192-line cap the first lines stay
+     * available instead of the whole song vanishing. */
+    assert(crazypod_lyrics_load(track));
+    assert(crazypod_lyrics_get_status() == CRAZYPOD_LYRICS_SYNCED);
+    assert(crazypod_lyrics_available());
+    assert(crazypod_lyrics_truncated());
+    assert(crazypod_lyrics_line_count() == 192);
+    assert(strcmp(crazypod_lyrics_line_text(191),
+                  "line 191") == 0);
 
     unlink(lyrics);
 }
@@ -139,7 +144,7 @@ int main(void)
 {
     test_synced_long_utf8_and_offset();
     test_plain_lyrics();
-    test_capacity_failure_is_not_partial();
+    test_capacity_keeps_partial_lyrics();
     test_invalid_utf8_is_rejected();
     puts("crazypod lyrics host tests passed");
     return 0;

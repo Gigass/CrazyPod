@@ -9,6 +9,7 @@
 
 #include "../../../crazypod_book_image.h"
 #include "../../../crazypod_books.h"
+#include "../../../crazypod_epub.h"
 #include "crazypod_book_session.h"
 #include "crazypod_book_reader_input.h"
 #include "crazypod_books_actions.h"
@@ -131,8 +132,16 @@ const char *crazypod_books_feature_title(
         return CP_TR("CHAPTERS");
     case BOOKS_ROUTE_BOOKMARKS:
         return CP_TR("BOOKMARKS");
-    case BOOKS_ROUTE_DELETE_CONFIRM:
-        return CP_TR("DELETE BOOK");
+    case BOOKS_ROUTE_DELETE_CONFIRM: {
+        static char delete_title[128];
+        const struct crazypod_book *book =
+            crazypod_book_get(state->group);
+
+        snprintf(delete_title, sizeof(delete_title),
+                 "%s: %s", CP_TR("DELETE"),
+                 book != NULL ? book->title : CP_TR("BOOK"));
+        return delete_title;
+    }
     case BOOKS_ROUTE_STATS:
         return CP_TR("READING STATS");
     case BOOKS_ROUTE_READING_SETTINGS:
@@ -239,11 +248,28 @@ bool crazypod_books_feature_item_detail(
         if(book == NULL ||
            book->bookmark == CRAZYPOD_BOOKMARK_NONE)
             return true;
-        snprintf(books_detail_buffer,
-                 sizeof(books_detail_buffer),
-                 "%d%%",
-                 crazypod_book_progress_percent(
-                     state->group, book->bookmark));
+        {
+            char chapter[64];
+            uint32_t chapter_offset;
+            int percent = crazypod_book_progress_percent(
+                state->group, book->bookmark);
+
+            if(book->format == CRAZYPOD_BOOK_EPUB &&
+               crazypod_book_chapter_get(
+                   state->group,
+                   (int)(book->bookmark /
+                         CRAZYPOD_EPUB_CHAPTER_STRIDE),
+                   chapter, sizeof(chapter),
+                   &chapter_offset) &&
+               chapter[0] != '\0')
+                snprintf(books_detail_buffer,
+                         sizeof(books_detail_buffer),
+                         "%s · %d%%", chapter, percent);
+            else
+                snprintf(books_detail_buffer,
+                         sizeof(books_detail_buffer),
+                         "%d%%", percent);
+        }
         *detail = books_detail_buffer;
         return true;
     }
@@ -406,6 +432,21 @@ enum crazypod_menu_icon crazypod_books_feature_item_icon(
     default:
         return CRAZYPOD_MENU_ICON_NONE;
     }
+}
+
+bool crazypod_books_feature_item_is_current(
+    const struct route_state *state, int index)
+{
+    const struct crazypod_book *book;
+
+    if(state == NULL || index < 0 ||
+       state->route != BOOKS_ROUTE_CHAPTERS)
+        return false;
+    book = crazypod_book_get(state->group);
+    if(book == NULL || book->format != CRAZYPOD_BOOK_EPUB)
+        return false;
+    return index == (int)(book->progress /
+                          CRAZYPOD_EPUB_CHAPTER_STRIDE);
 }
 
 bool crazypod_books_feature_activate(
@@ -773,6 +814,30 @@ static void refresh_reader(void)
     book_input_context.render(false);
 }
 
+static bool turn_reader_page(int direction)
+{
+    bool turned = crazypod_book_session_turn(direction);
+
+    if(turned) {
+        /* Page turns do not resurrect the toolbar. */
+        reader_view.toolbar_visible = false;
+        reader_view.toolbar_hide_tick = 0;
+    }
+    return turned;
+}
+
+static bool turn_reader_pages(int direction, int count)
+{
+    bool turned =
+        crazypod_book_session_turn_pages(direction, count);
+
+    if(turned) {
+        reader_view.toolbar_visible = false;
+        reader_view.toolbar_hide_tick = 0;
+    }
+    return turned;
+}
+
 static void toggle_bookmark(void)
 {
     bool bookmarked =
@@ -820,8 +885,8 @@ bool crazypod_books_feature_handle_input(
     const struct crazypod_feature_input_context *context)
 {
     const struct crazypod_book_reader_input_actions actions = {
-        .turn_page = crazypod_book_session_turn,
-        .turn_pages = crazypod_book_session_turn_pages,
+        .turn_page = turn_reader_page,
+        .turn_pages = turn_reader_pages,
         .refresh = refresh_reader,
         .show_actions = show_reader_actions,
         .toggle_bookmark = toggle_bookmark,
@@ -865,9 +930,9 @@ void crazypod_books_feature_invalidate_metadata(void)
     crazypod_books_workflow_invalidate_metadata();
 }
 
-void crazypod_books_feature_apply_font_size(int value)
+bool crazypod_books_feature_apply_font_size(int value)
 {
-    crazypod_books_workflow_apply_font_size(value);
+    return crazypod_books_workflow_apply_font_size(value);
 }
 
 void crazypod_books_feature_begin_reader(
