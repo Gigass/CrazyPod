@@ -7,6 +7,7 @@
 #include "kernel.h"
 #include <stdio.h>
 
+#include "../../../crazypod_book_image.h"
 #include "../../../crazypod_books.h"
 #include "crazypod_book_session.h"
 #include "crazypod_book_reader_input.h"
@@ -49,6 +50,16 @@ static struct {
  * is probed; probing inside row/preview rendering used
  * to unzip and copy on the UI thread mid-scroll. */
 #define PROBE_SETTLE_TICKS ((HZ * 2 / 5) > 0 ? (HZ * 2 / 5) : 1)
+
+/* Reader illustration decode settles briefly after
+ * the last input, so fast page flipping only ever
+ * draws the placeholder box and never queues a decode
+ * per page; neighbor images wait for the longer
+ * input-quiet period the workflow already defines. */
+#define IMAGE_CURRENT_SETTLE_TICKS \
+    ((HZ / 8) > 0 ? (HZ / 8) : 1)
+static long image_input_tick;
+static bool image_input_seen;
 
 static int probe_pending_index = -1;
 static int probe_seen_index = -1;
@@ -453,11 +464,21 @@ bool crazypod_books_feature_render(
 {
     if(state->route == BOOKS_ROUTE_READER) {
         int theme = crazypod_books_theme();
+        const struct crazypod_book_page_image *image =
+            crazypod_book_session_image();
 
+        /* Cache-only: a miss draws the placeholder box
+         * and the background service decodes the image
+         * and re-renders, like covers. */
+        reader_image_retain();
         crazypod_books_screen_render_reader(
             parent, state->group,
             crazypod_book_session_offset(),
-            crazypod_book_session_text(),
+            crazypod_book_session_text(), image,
+            image != NULL && image->present
+                ? crazypod_book_image_get(
+                      state->group, image->offset)
+                : NULL,
             page_colors[theme], ink_colors[theme],
             reader_view.toolbar_visible);
         return true;
@@ -533,6 +554,83 @@ bool crazypod_books_feature_service_reader(
     return true;
 }
 
+/* Pin the current/next/previous page images in the
+ * three-slot cache. Cheap stores only; safe in render
+ * and in the background service. */
+static void reader_image_retain(void)
+{
+    const struct crazypod_book_page_image *images[3];
+    uint32_t offsets[3];
+    int count = 0;
+    int i;
+
+    images[0] = crazypod_book_session_image();
+    images[1] = crazypod_book_session_next_image();
+    images[2] = crazypod_book_session_last_image();
+    for(i = 0; i < 3; ++i) {
+        if(images[i] != NULL && images[i]->present)
+            offsets[count++] = images[i]->offset;
+    }
+    crazypod_book_image_retain(
+        crazypod_book_session_index(), offsets, count);
+}
+
+static bool reader_image_needs_load(
+    const struct crazypod_book_page_image *image)
+{
+    return image != NULL && image->present &&
+        crazypod_book_image_needs_load(
+            crazypod_book_session_index(), image->offset);
+}
+
+static bool reader_image_pending(void)
+{
+    return reader_image_needs_load(
+               crazypod_book_session_image()) ||
+        reader_image_needs_load(
+            crazypod_book_session_next_image()) ||
+        reader_image_needs_load(
+            crazypod_book_session_last_image());
+}
+
+/* One illustration decode slice. The current page
+ * loads after the short settle and asks for a
+ * re-render; neighbors load only once input is quiet
+ * and never re-render. True when the slice is spent
+ * (including waiting out the settle, so lower
+ * priorities do not queue disk work ahead of it). */
+static bool reader_image_service(long now, bool *rerender)
+{
+    const struct crazypod_book_page_image *current =
+        crazypod_book_session_image();
+    const struct crazypod_book_page_image *neighbor;
+    int index = crazypod_book_session_index();
+
+    *rerender = false;
+    if(index < 0)
+        return false;
+    reader_image_retain();
+    if(reader_image_needs_load(current)) {
+        if(image_input_seen &&
+           now - image_input_tick <
+               IMAGE_CURRENT_SETTLE_TICKS)
+            return true;
+        *rerender = crazypod_book_image_load(index, current);
+        reader_image_retain();
+        return true;
+    }
+    if(!crazypod_books_workflow_input_quiet(now))
+        return false;
+    neighbor = crazypod_book_session_next_image();
+    if(!reader_image_needs_load(neighbor))
+        neighbor = crazypod_book_session_last_image();
+    if(!reader_image_needs_load(neighbor))
+        return false;
+    (void)crazypod_book_image_load(index, neighbor);
+    reader_image_retain();
+    return true;
+}
+
 bool crazypod_books_feature_service_background(long now)
 {
     enum crazypod_books_cover_service_result cover;
@@ -585,14 +683,20 @@ bool crazypod_books_feature_service_background(long now)
         return false;
     if(crazypod_books_cover_service_catalog(now))
         return false;
-    if(crazypod_books_background_pending()) {
-        if(crazypod_books_workflow_background_due())
-            (void)crazypod_books_background_step();
-        return false;
+    {
+        bool rerender = false;
+
+        if(reader_image_service(now, &rerender))
+            return rerender;
     }
     if(crazypod_book_session_prefetch_pending() &&
-       crazypod_books_workflow_input_quiet(now))
+       crazypod_books_workflow_input_quiet(now)) {
         (void)crazypod_book_session_prefetch_next();
+        return false;
+    }
+    if(crazypod_books_background_pending() &&
+       crazypod_books_workflow_background_due())
+        (void)crazypod_books_background_step();
     return false;
 }
 
@@ -607,6 +711,7 @@ bool crazypod_books_feature_background_pending(void)
         probe_pending_index >= 0 ||
         crazypod_books_cover_service_pending() ||
         crazypod_books_background_pending() ||
+        reader_image_pending() ||
         crazypod_book_session_prefetch_pending();
 }
 
@@ -625,6 +730,18 @@ int crazypod_books_feature_background_wait_ticks(
         if(cover_wait < wait)
             wait = cover_wait;
     }
+    if(reader_image_needs_load(
+           crazypod_book_session_image())) {
+        long remaining = image_input_seen
+            ? image_input_tick +
+                  IMAGE_CURRENT_SETTLE_TICKS - now
+            : 1;
+
+        if(remaining < 1)
+            remaining = 1;
+        if(remaining < wait)
+            wait = (int)remaining;
+    }
     if(probe_pending_index >= 0) {
         long remaining = probe_seen_index ==
                 probe_pending_index
@@ -640,6 +757,8 @@ int crazypod_books_feature_background_wait_ticks(
 
 void crazypod_books_feature_note_input(long now)
 {
+    image_input_tick = now;
+    image_input_seen = true;
     crazypod_books_workflow_note_input(now);
     crazypod_books_cover_service_note_input(now);
 }

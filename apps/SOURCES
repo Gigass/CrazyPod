@@ -101,6 +101,8 @@ crazypod/crazypod_miniapp_input.c
 crazypod/crazypod_notes.c
 crazypod/crazypod_time_sync.c
 crazypod/crazypod_books.c
+crazypod/crazypod_book_image.c
+crazypod/crazypod_png.c
 crazypod/epub/crazypod_epub_html.c
 crazypod/epub/crazypod_epub_navigation.c
 crazypod/epub/crazypod_epub_parser.c

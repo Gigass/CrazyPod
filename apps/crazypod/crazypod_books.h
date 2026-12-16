@@ -20,6 +20,32 @@
 /* Small font renders at 224/256 scale, so its unscaled label
  * height grows by the inverse to cover the same area. */
 #define CRAZYPOD_READER_SMALL_TEXT_HEIGHT 194
+/* Visual line height per font size (small, default,
+ * large): the text area holds 11/10/8 lines. An
+ * illustration reserves a fixed block of lines (image
+ * plus its one-line caption) so pagination never
+ * depends on the decoded image's aspect ratio; the
+ * image is fitted into the block's pixel box. */
+static inline int crazypod_reader_line_height(int font_size)
+{
+    static const int heights[] = { 15, 17, 21 };
+
+    return heights[font_size < 0 ? 0 :
+                   font_size > 2 ? 2 : font_size];
+}
+static inline int crazypod_reader_image_block_lines(
+    int font_size)
+{
+    static const int lines[] = { 9, 8, 6 };
+
+    return lines[font_size < 0 ? 0 :
+                 font_size > 2 ? 2 : font_size];
+}
+/* Decoded illustration box: fits the widest block
+ * (default font, 7 image lines * 17 px = 119) with a
+ * small margin, inside the 300 px text column. */
+#define CRAZYPOD_READER_IMAGE_MAX_WIDTH 288
+#define CRAZYPOD_READER_IMAGE_MAX_HEIGHT 120
 
 enum crazypod_book_format {
     CRAZYPOD_BOOK_TXT,
@@ -58,9 +84,34 @@ int crazypod_books_recent_count(void);
 int crazypod_books_recent_at(int position);
 int crazypod_books_favorite_count(void);
 int crazypod_books_favorite_at(int position);
+/* The one illustration a page carries, if any. The
+ * placeholder text stays inside the page text at
+ * [text_before, text_before + placeholder_len) so it
+ * doubles as the caption and the decode-failure
+ * fallback; the renderer splits the page around it.
+ * `offset` is the placeholder's virtual book offset
+ * (the image cache key), `chapter`/`image_index`
+ * locate the image file in the EPUB layer, and
+ * `pre_lines`/`block_lines` are the text lines before
+ * the image block and the lines the block (image plus
+ * caption) reserves in this page's line budget. */
+struct crazypod_book_page_image {
+    bool present;
+    int chapter;
+    int image_index;
+    uint32_t offset;
+    uint16_t placeholder_len;
+    uint16_t text_before;
+    uint8_t pre_lines;
+    uint8_t block_lines;
+};
 bool crazypod_book_read_page(int index, uint32_t offset,
                              char *text, size_t size,
                              uint32_t *next_offset);
+bool crazypod_book_read_page_ex(
+    int index, uint32_t offset, char *text, size_t size,
+    uint32_t *next_offset,
+    struct crazypod_book_page_image *image);
 /* Page starts immediately before offset, ascending, at
  * most capacity of them, found by paginating forward
  * from the chapter (or book) start. Lets the reader

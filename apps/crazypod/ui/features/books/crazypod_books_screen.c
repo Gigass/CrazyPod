@@ -18,9 +18,70 @@
 #define CRAZYPOD_BOOKS_PANEL 0xF2F2F5
 #define CRAZYPOD_BOOKS_PANEL_BORDER 0xD9D9DE
 
+/* One reader text label at a visual y/height inside
+ * the text column, with the small font's inverse
+ * scale so its unscaled box covers the same area. */
+static void reader_label(
+    lv_obj_t *page, const char *text,
+    const lv_font_t *reader_font, uint32_t ink_color,
+    int font_size, int y, int height, bool caption)
+{
+    static const int scales[] = { 224, 256, 256 };
+    lv_obj_t *label = crazypod_ui_widget_label(
+        page, text, reader_font, ink_color, LV_OPA_COVER);
+
+    lv_obj_set_pos(label, 10, y);
+    lv_obj_set_width(label, font_size == 0 ? 343 : 300);
+    lv_obj_set_height(label, font_size == 0
+        ? height * 256 / 224 : height);
+    lv_label_set_long_mode(label, caption
+        ? LV_LABEL_LONG_MODE_DOTS
+        : LV_LABEL_LONG_MODE_WRAP);
+    if(caption)
+        lv_obj_set_style_text_align(
+            label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_transform_scale_x(
+        label, scales[font_size], 0);
+    lv_obj_set_style_transform_scale_y(
+        label, scales[font_size], 0);
+    lv_obj_set_style_transform_pivot_x(label, 0, 0);
+    lv_obj_set_style_transform_pivot_y(label, 0, 0);
+}
+
+/* Split page text around the illustration placeholder
+ * into the static segment buffers. Returns false when
+ * the placeholder does not line up with the text, in
+ * which case the caller renders the plain page. */
+static char reader_before[2048];
+static char reader_caption[128];
+static char reader_after[2048];
+
+static bool reader_split_image_text(
+    const char *page_text,
+    const struct crazypod_book_page_image *image)
+{
+    size_t length = strlen(page_text);
+    size_t before = image->text_before;
+    size_t caption = image->placeholder_len;
+
+    if(before + caption > length ||
+       caption >= sizeof(reader_caption))
+        return false;
+    memcpy(reader_before, page_text, before);
+    reader_before[before] = '\0';
+    memcpy(reader_caption, page_text + before, caption);
+    reader_caption[caption] = '\0';
+    memcpy(reader_after, page_text + before + caption,
+           length - before - caption + 1);
+    return true;
+}
+
 void crazypod_books_screen_render_reader(
     lv_obj_t *content, int book_index, uint32_t page_offset,
-    const char *page_text, uint32_t page_color, uint32_t ink_color,
+    const char *page_text,
+    const struct crazypod_book_page_image *image,
+    const lv_image_dsc_t *image_pixels,
+    uint32_t page_color, uint32_t ink_color,
     bool toolbar_visible)
 {
     int theme = crazypod_books_theme();
@@ -37,34 +98,83 @@ void crazypod_books_screen_render_reader(
     unsigned percent = (unsigned)
         crazypod_book_progress_percent(
             book_index, page_offset);
+    bool has_image = image != NULL && image->present &&
+        page_text[0] != '\0' &&
+        reader_split_image_text(page_text, image);
 
     page = crazypod_ui_widget_box(content, 0, 0, 320, 240, 0,
                     page_color, LV_OPA_COVER);
-    label = crazypod_ui_widget_label(
-        page,
-        page_text[0] != '\0'
-            ? page_text : CP_TR("This book could not be decoded."),
-        reader_font, ink_color,
-        LV_OPA_COVER);
-    lv_obj_set_pos(label, 10, CRAZYPOD_READER_TEXT_Y);
-    lv_obj_set_width(label, 300);
-    lv_obj_set_height(label, toolbar_visible
-        ? CRAZYPOD_READER_TEXT_HEIGHT : 196);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    {
-        static const int scales[] = { 224, 256, 256 };
+    if(!has_image) {
+        /* Plain text page: the original single label. */
+        reader_label(
+            page,
+            page_text[0] != '\0'
+                ? page_text
+                : CP_TR("This book could not be decoded."),
+            reader_font, ink_color, font_size,
+            CRAZYPOD_READER_TEXT_Y,
+            toolbar_visible
+                ? CRAZYPOD_READER_TEXT_HEIGHT : 196,
+            false);
+    }
+    else {
+        int line_height =
+            crazypod_reader_line_height(font_size);
+        int block_height = image->block_lines * line_height;
+        int image_box_height = block_height - line_height;
+        int image_y = CRAZYPOD_READER_TEXT_Y +
+            image->pre_lines * line_height;
+        int caption_y = image_y + image_box_height;
+        int after_y = caption_y + line_height;
+        int after_height = (toolbar_visible
+                ? CRAZYPOD_READER_TOOLBAR_Y : 232) - after_y;
 
-        lv_obj_set_style_transform_scale_x(
-            label, scales[font_size], 0);
-        lv_obj_set_style_transform_scale_y(
-            label, scales[font_size], 0);
-        lv_obj_set_style_transform_pivot_x(label, 0, 0);
-        lv_obj_set_style_transform_pivot_y(label, 0, 0);
-        if(font_size == 0) {
-            lv_obj_set_width(label, 343);
-            lv_obj_set_height(label, toolbar_visible
-                ? CRAZYPOD_READER_SMALL_TEXT_HEIGHT : 224);
+        if(reader_before[0] != '\0')
+            reader_label(
+                page, reader_before, reader_font,
+                ink_color, font_size,
+                CRAZYPOD_READER_TEXT_Y,
+                image->pre_lines * line_height, false);
+        if(image_pixels != NULL) {
+            lv_obj_t *picture = lv_image_create(page);
+            int width = image_pixels->header.w;
+            int height = image_pixels->header.h;
+            int scale = 256;
+
+            /* The large font's block is shorter than
+             * the decode box; scale down to fit. */
+            if(height > image_box_height)
+                scale = image_box_height * 256 / height;
+            lv_image_set_src(picture, image_pixels);
+            lv_image_set_pivot(picture, 0, 0);
+            lv_image_set_scale(picture, scale);
+            lv_obj_set_pos(
+                picture,
+                (320 - width * scale / 256) / 2,
+                image_y + (image_box_height -
+                           height * scale / 256) / 2);
         }
+        else {
+            /* Loading or failed: hold the exact box so
+             * the caption and following text do not
+             * move when the image lands. */
+            lv_obj_t *box = crazypod_ui_widget_box(
+                page, 16, image_y,
+                CRAZYPOD_READER_IMAGE_MAX_WIDTH,
+                image_box_height, 4, ink_color, 10);
+
+            lv_obj_set_style_border_width(box, 1, 0);
+            lv_obj_set_style_border_color(
+                box, lv_color_hex(ink_color), 0);
+            lv_obj_set_style_border_opa(box, 70, 0);
+        }
+        reader_label(page, reader_caption, reader_font,
+                     ink_color, font_size, caption_y,
+                     line_height, true);
+        if(reader_after[0] != '\0' && after_height > 0)
+            reader_label(page, reader_after, reader_font,
+                         ink_color, font_size, after_y,
+                         after_height, false);
     }
 
     if(!toolbar_visible)

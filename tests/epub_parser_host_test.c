@@ -228,6 +228,118 @@ static bool test_html_content(const char *root)
     return true;
 }
 
+struct collected_image {
+    uint32_t offset;
+    char href[256];
+    char alt[96];
+};
+
+static struct collected_image collected_images[8];
+static int collected_image_count;
+
+static void collect_image(uint32_t offset, const char *href,
+                          const char *alt, void *context)
+{
+    (void)context;
+    if(collected_image_count >= 8)
+        return;
+    collected_images[collected_image_count].offset = offset;
+    snprintf(collected_images[collected_image_count].href,
+             sizeof(collected_images[0].href), "%s", href);
+    snprintf(collected_images[collected_image_count].alt,
+             sizeof(collected_images[0].alt), "%s", alt);
+    ++collected_image_count;
+}
+
+/* Embedded illustrations: the placeholder text is
+ * unchanged, and each image reports the placeholder's
+ * exact byte offset plus its href/alt -- including
+ * SVG-wrapped <image> (xlink:href and href), whose
+ * other SVG text must not leak into the chapter. */
+static bool test_html_images(const char *root)
+{
+    char input_path[MAX_PATH];
+    char output_path[MAX_PATH];
+    char output[1024];
+    const char *source =
+        "<p>Before.</p>"
+        "<p><img src=\"images/map.jpg\" alt=\"A map\"/></p>"
+        "<p>see <img src='../shared/icon.png'/> here</p>"
+        "<svg><title>Hidden title</title>"
+        "<image xlink:href=\"images/plate.jpg\" "
+        "width=\"100\"/></svg>"
+        "<svg><image href=\"images/plate2.png\"/></svg>"
+        "<p><img src=\"https://example.com/x.jpg\" "
+        "alt=\"External\"/></p>"
+        "<p>After.</p>";
+    int input;
+    int result;
+    ssize_t count;
+    int i;
+
+    if(snprintf(input_path, sizeof(input_path),
+                "%s/.image-test.xhtml", root) >=
+           (int)sizeof(input_path) ||
+       snprintf(output_path, sizeof(output_path),
+                "%s/.image-test.txt", root) >=
+           (int)sizeof(output_path))
+        return false;
+    input = open(input_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(input < 0 ||
+       !write_exact(input, source, strlen(source))) {
+        if(input >= 0)
+            close(input);
+        return false;
+    }
+    close(input);
+    result = open(output_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    collected_image_count = 0;
+    if(result < 0 ||
+       !crazypod_epub_html_append_text_ex(
+           input_path, result, false, NULL,
+           collect_image, NULL)) {
+        if(result >= 0)
+            close(result);
+        return false;
+    }
+    close(result);
+    result = open(output_path, O_RDONLY);
+    if(result < 0)
+        return false;
+    count = read(result, output, sizeof(output) - 1);
+    close(result);
+    remove(input_path);
+    remove(output_path);
+    if(count <= 0)
+        return false;
+    output[count] = '\0';
+    if(strstr(output, "Hidden") != NULL ||
+       collected_image_count != 5)
+        return false;
+    {
+        static const char *const hrefs[5] = {
+            "images/map.jpg", "../shared/icon.png",
+            "images/plate.jpg", "images/plate2.png",
+            "https://example.com/x.jpg"
+        };
+        static const char *const alts[5] = {
+            "A map", "", "", "", "External"
+        };
+
+        for(i = 0; i < 5; ++i) {
+            uint32_t offset = collected_images[i].offset;
+
+            if(strcmp(collected_images[i].href, hrefs[i]) != 0 ||
+               strcmp(collected_images[i].alt, alts[i]) != 0 ||
+               offset + 4 > (uint32_t)count ||
+               memcmp(output + offset,
+                      "[\xe5\x9b\xbe", 4) != 0)
+                return false;
+        }
+    }
+    return true;
+}
+
 static bool test_directory_book(const char *root, const char *book)
 {
     char title[96];
@@ -287,6 +399,24 @@ static bool test_directory_book(const char *root, const char *book)
         ;
     if(crazypod_epub_background_pending())
         return false;
+    {
+        /* The chapter illustration landed in the
+         * sidecar with its package-relative path, and
+         * resolves to the file inside the directory
+         * book (read in place, never copied). */
+        const struct crazypod_epub_image *images = NULL;
+        char image_path[MAX_PATH];
+        int image_count = crazypod_epub_chapter_images(
+            0, &images);
+
+        if(image_count != 1 ||
+           strcmp(images[0].path, "OEBPS/pic.png") != 0 ||
+           !crazypod_epub_image_file(
+               images[0].path, image_path,
+               sizeof(image_path)) ||
+           !file_exists(image_path))
+            return false;
+    }
     /* Reading must never delete the user's book folder. */
     return file_exists(chapter) &&
         crazypod_epub_directory_is_book(book);
@@ -374,6 +504,10 @@ int main(int argc, char **argv)
     }
     if(!test_html_content(argv[1])) {
         fprintf(stderr, "HTML content extraction failed\n");
+        return 1;
+    }
+    if(!test_html_images(argv[1])) {
+        fprintf(stderr, "HTML image extraction failed\n");
         return 1;
     }
     if(snprintf(output_path, sizeof(output_path),
@@ -491,6 +625,47 @@ int main(int argc, char **argv)
         crazypod_epub_set_progress_callback(NULL, NULL);
         printf("cached_text_bytes=%lu\n",
                (unsigned long)cached_text_size);
+        {
+            /* Every reported illustration resolves to a
+             * real file, extracted from the archive on
+             * demand for zip books. */
+            int chapter;
+            int total_images = 0;
+
+            for(chapter = 0;
+                chapter < crazypod_epub_chapter_count();
+                ++chapter) {
+                const struct crazypod_epub_image *images =
+                    NULL;
+                int image_count =
+                    crazypod_epub_chapter_images(
+                        chapter, &images);
+                int i;
+
+                for(i = 0; i < image_count; ++i) {
+                    char image_path[MAX_PATH];
+
+                    ++total_images;
+                    if(!crazypod_epub_image_file(
+                           images[i].path, image_path,
+                           sizeof(image_path)) ||
+                       !file_exists(image_path)) {
+                        fprintf(stderr,
+                                "image file missing: %s\n",
+                                images[i].path);
+                        return 1;
+                    }
+                }
+            }
+            printf("chapter_images=%d\n", total_images);
+            if(strstr(probe_title, "Fixture") != NULL &&
+               total_images != 1) {
+                fprintf(stderr,
+                        "fixture image count %d != 1\n",
+                        total_images);
+                return 1;
+            }
+        }
     }
     if(argc == 4) {
         if(!test_directory_book(argv[1], argv[3])) {

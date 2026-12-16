@@ -13,12 +13,13 @@
 
 #define EPUB_CACHE_MAGIC 0x43504550u
 #define EPUB_INFO_MAGIC 0x43504549u
-/* Version 7: richer HTML text extraction (named
- * entities, list/table markers, image placeholders,
- * paragraph indent); version 6 text must be
- * re-extracted. Reading progress keeps its format;
- * byte offsets shift slightly with the new markers. */
-#define EPUB_CACHE_VERSION 7u
+/* Version 8: chapter extraction also writes an image
+ * sidecar (chNNN.img) beside each chapter text, so
+ * embedded illustrations can be shown in the reader.
+ * Chapter text is byte-identical to version 7 and
+ * reading progress keeps its format and offsets; a
+ * chapter without a sidecar is simply re-extracted. */
+#define EPUB_CACHE_VERSION 8u
 
 struct epub_cache_disk {
     uint32_t magic;

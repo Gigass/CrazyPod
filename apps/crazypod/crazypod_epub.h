@@ -61,6 +61,28 @@ void crazypod_epub_book_info(char *title, size_t title_size,
                              char *author, size_t author_size,
                              char *cover_path, size_t cover_path_size);
 void crazypod_epub_remove_cache(const char *epub_path);
+/* One embedded illustration in an extracted chapter.
+ * `offset` is the placeholder's byte offset inside the
+ * chapter text, `placeholder_len` its byte length there,
+ * and `path` the package-relative image file. At most
+ * CRAZYPOD_EPUB_IMAGE_MAX_PER_CHAPTER are reported;
+ * further placeholders stay plain text. */
+#define CRAZYPOD_EPUB_IMAGE_MAX_PER_CHAPTER 128
+struct crazypod_epub_image {
+    uint32_t offset;
+    uint16_t placeholder_len;
+    char path[160];
+};
+/* Images of an ensured chapter, ascending by offset.
+ * The array is cached and stays valid until another
+ * chapter (or book) is queried. Returns the count. */
+int crazypod_epub_chapter_images(
+    int chapter, const struct crazypod_epub_image **images);
+/* Filesystem path for a package-relative image of the
+ * prepared book, extracting it from the archive first
+ * for zip books. Directory books read in place. */
+bool crazypod_epub_image_file(
+    const char *package_path, char *path, size_t path_size);
 /* Drop in-memory directory/prepared caches (after USB). */
 void crazypod_epub_forget_cached_state(void);
 bool crazypod_epub_directory_is_book(const char *epub_path);

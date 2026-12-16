@@ -352,6 +352,24 @@ bool crazypod_epub_directory_is_book(const char *path)
     return strcmp(path, "/Books/Series.epub") == 0;
 }
 
+int crazypod_epub_chapter_images(
+    int chapter, const struct crazypod_epub_image **images)
+{
+    (void)chapter;
+    if(images != NULL)
+        *images = NULL;
+    return 0;
+}
+
+bool crazypod_epub_image_file(
+    const char *package_path, char *path, size_t path_size)
+{
+    (void)package_path;
+    (void)path;
+    (void)path_size;
+    return false;
+}
+
 bool crazypod_epub_remove_directory_book(const char *path)
 {
     return crazypod_epub_directory_is_book(path);

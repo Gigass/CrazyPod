@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../../../crazypod_books.h"
+
 void crazypod_book_session_reset(void);
 void crazypod_book_session_begin(int book_index);
 bool crazypod_book_session_load(int book_index, uint32_t offset);
@@ -23,6 +25,17 @@ bool crazypod_book_session_turn_pages(
  * background extraction slice is due. */
 bool crazypod_book_session_prefetch_pending(void);
 bool crazypod_book_session_prefetch_next(void);
+/* Illustration on the current page (present=false
+ * for a plain text page), on the prefetched next
+ * page, and on the page last left. The background
+ * service decodes them in that order into the
+ * three-slot image cache. */
+const struct crazypod_book_page_image *
+crazypod_book_session_image(void);
+const struct crazypod_book_page_image *
+crazypod_book_session_next_image(void);
+const struct crazypod_book_page_image *
+crazypod_book_session_last_image(void);
 int crazypod_book_session_index(void);
 uint32_t crazypod_book_session_offset(void);
 const char *crazypod_book_session_text(void);

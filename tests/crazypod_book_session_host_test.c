@@ -42,6 +42,17 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     return true;
 }
 
+bool crazypod_book_read_page_ex(
+    int index, uint32_t offset, char *text, size_t size,
+    uint32_t *next_offset,
+    struct crazypod_book_page_image *image)
+{
+    if(image != NULL)
+        memset(image, 0, sizeof(*image));
+    return crazypod_book_read_page(
+        index, offset, text, size, next_offset);
+}
+
 bool crazypod_book_previous_pages(int index, uint32_t offset,
                                   uint32_t *starts,
                                   int capacity, int *count)

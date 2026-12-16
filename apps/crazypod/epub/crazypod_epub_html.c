@@ -162,9 +162,33 @@ static bool writer_text(struct html_text_writer *writer,
     return writer_raw(writer, text, size);
 }
 
+/* Byte offset the next writer_text call will start at,
+ * counting the pending breaks/space/prefix it emits
+ * first. Image placeholders report this so the sidecar
+ * points exactly at the placeholder in the text. */
+static uint32_t writer_next_offset(
+    const struct html_text_writer *writer)
+{
+    size_t offset = writer->written + writer->used;
+
+    if(writer->has_text) {
+        offset += (size_t)writer->pending_breaks;
+        if(writer->pending_prefix_size == 0 &&
+           writer->pending_breaks == 0 &&
+           writer->pending_space)
+            offset += 1;
+    }
+    offset += writer->pending_prefix_size;
+    return (uint32_t)offset;
+}
+
 static const char *tag_name(const char *tag)
 {
-    return tag[0] == '/' ? tag + 1 : tag;
+    const char *name = tag[0] == '/' ? tag + 1 : tag;
+    const char *colon = strchr(name, ':');
+
+    /* Namespaced tags (<svg:image>) match by local name. */
+    return colon != NULL ? colon + 1 : name;
 }
 
 static bool tag_matches(const char *tag, const char *name)
@@ -191,7 +215,6 @@ static bool tag_ignored(const char *tag)
     return tag_matches(tag, "head") ||
            tag_matches(tag, "script") ||
            tag_matches(tag, "style") ||
-           tag_matches(tag, "svg") ||
            tag_matches(tag, "math") ||
            tag_matches(tag, "rt") ||
            tag_matches(tag, "rp") ||
@@ -695,6 +718,9 @@ static bool attr_int(const char *attrs, const char *name,
 
 struct html_state {
     int ignore_depth;
+    int svg_depth;
+    crazypod_epub_html_image_callback image_callback;
+    void *image_context;
     int blockquote_depth;
     int list_depth;
     struct {
@@ -738,6 +764,18 @@ static bool handle_tag(struct html_text_writer *writer,
         return true;
     }
     if(state->ignore_depth > 0)
+        return true;
+    if(tag_is(tag, "svg")) {
+        if(closing) {
+            if(state->svg_depth > 0)
+                --state->svg_depth;
+        }
+        else if(!self_closing)
+            ++state->svg_depth;
+        return true;
+    }
+    if(state->svg_depth > 0 && !tag_is(tag, "image") &&
+       !tag_is(tag, "img"))
         return true;
     if(tag_break(tag) &&
        !(state->cell_depth > 0 &&
@@ -791,10 +829,28 @@ static bool handle_tag(struct html_text_writer *writer,
         char alt[96];
         char placeholder[128];
         size_t used = 0;
+        bool has_alt = attr_text(attrs, "alt", alt,
+                                 sizeof(alt));
 
-        /* The picture itself cannot be shown in the
-         * reading text; keep its place and caption. */
-        if(attr_text(attrs, "alt", alt, sizeof(alt))) {
+        if(state->image_callback != NULL) {
+            char href[256];
+
+            /* SVG <image> references its file through
+             * xlink:href (EPUB 2) or href (EPUB 3);
+             * <img> uses src. */
+            if(attr_text(attrs, "src", href, sizeof(href)) ||
+               attr_text(attrs, "xlink:href", href,
+                         sizeof(href)) ||
+               attr_text(attrs, "href", href, sizeof(href)))
+                state->image_callback(
+                    writer_next_offset(writer), href,
+                    has_alt ? alt : "",
+                    state->image_context);
+        }
+        /* Keep the picture's place and caption in the
+         * text; the reader swaps the placeholder for
+         * the decoded image when it can. */
+        if(has_alt) {
             const char *open = "[\xe5\x9b\xbe\xef\xbc\x9a";
             size_t alt_size = strlen(alt);
 
@@ -913,9 +969,11 @@ static bool handle_tag(struct html_text_writer *writer,
     return true;
 }
 
-bool crazypod_epub_html_append_text(
+bool crazypod_epub_html_append_text_ex(
     const char *path, int output_fd, bool separator_before,
-    uint32_t *written)
+    uint32_t *written,
+    crazypod_epub_html_image_callback image_callback,
+    void *image_context)
 {
     /* Static: an 8 KB read buffer plus the writer's 8 KB
      * output buffer would strain the UI thread stack, and
@@ -947,6 +1005,8 @@ bool crazypod_epub_html_append_text(
         return false;
     memset(&writer, 0, sizeof(writer));
     memset(&state, 0, sizeof(state));
+    state.image_callback = image_callback;
+    state.image_context = image_context;
     writer.fd = output_fd;
     if(separator_before) {
         /* Emit the chapter separator through the writer
@@ -1030,7 +1090,8 @@ bool crazypod_epub_html_append_text(
                     continue;
                 }
             }
-            if(state.ignore_depth > 0) {
+            if(state.ignore_depth > 0 ||
+               state.svg_depth > 0) {
                 if(in_entity) {
                     /* Cannot normally happen (entities
                      * flush before a tag opens), but never
@@ -1167,6 +1228,16 @@ bool crazypod_epub_html_append_text(
     if(written != NULL)
         *written = (uint32_t)writer.written;
     return true;
+}
+
+
+bool crazypod_epub_html_append_text(
+    const char *path, int output_fd, bool separator_before,
+    uint32_t *written)
+{
+    return crazypod_epub_html_append_text_ex(
+        path, output_fd, separator_before, written,
+        NULL, NULL);
 }
 
 #endif

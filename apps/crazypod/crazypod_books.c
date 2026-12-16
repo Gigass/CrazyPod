@@ -439,21 +439,138 @@ static size_t complete_gbk_bytes(const unsigned char *data, size_t count)
     return i;
 }
 
+/* Chapter illustrations for paginate_text (EPUB only;
+ * NULL/0 for plain text). `page_offset` is the local
+ * chapter offset the input window starts at, so image
+ * offsets compare directly. */
+struct paginate_images {
+    const struct crazypod_epub_image *images;
+    int count;
+    int chapter;
+    uint32_t page_offset;
+    uint32_t chapter_base;
+    int block_lines;
+    struct crazypod_book_page_image *result;
+};
+
 static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                             const unsigned char *source, size_t source_count,
                             bool source_is_gbk, bool markdown,
                             char *text, size_t size,
-                            int max_lines, int max_line_units)
+                            int max_lines, int max_line_units,
+                            const struct paginate_images *page_images)
 {
     size_t input = 0;
     size_t source_input = 0;
     size_t output = 0;
     int visual_lines = 1;
     int line_units = 0;
+    int image_index = 0;
+    bool image_placed = false;
+
+    if(page_images != NULL && page_images->result != NULL)
+        memset(page_images->result, 0,
+               sizeof(*page_images->result));
 
     while(input < utf8_count && source_input < source_count &&
           output + 1 < size) {
-        unsigned char value = utf8[input];
+        unsigned char value;
+
+        if(page_images != NULL && page_images->count > 0) {
+            uint32_t absolute = page_images->page_offset +
+                (uint32_t)source_input;
+            const struct crazypod_epub_image *image;
+
+            while(image_index < page_images->count &&
+                  page_images->images[image_index].offset <
+                      absolute)
+                ++image_index;
+            image = image_index < page_images->count
+                ? &page_images->images[image_index] : NULL;
+            if(image != NULL && image->offset == absolute) {
+                size_t placeholder = image->placeholder_len;
+                int pre_lines = output == 0 ? 0 :
+                    text[output - 1] == '\n'
+                        ? visual_lines - 1 : visual_lines;
+
+                /* One image block per page, and only
+                 * when the whole block fits: otherwise
+                 * the placeholder starts the next page,
+                 * so text and image never overlap and
+                 * back-pagination (which replays this
+                 * same function) lands on the same
+                 * boundaries. */
+                if(image_placed)
+                    break;
+                if(placeholder > utf8_count - input ||
+                   output + placeholder >= size) {
+                    if(output > 0)
+                        break;
+                    /* Truncated placeholder at the very
+                     * end of the chapter: plain text. */
+                    ++image_index;
+                }
+                else if(memcmp(utf8 + input,
+                               "[\xe5\x9b\xbe", 4) != 0 ||
+                        utf8[input + placeholder - 1] !=
+                            ']') {
+                    /* Sidecar disagrees with the text
+                     * (stale cache): plain text. */
+                    ++image_index;
+                }
+                else if(pre_lines +
+                            page_images->block_lines >
+                        max_lines && output > 0)
+                    break;
+                else {
+                    /* Copy the placeholder into the page
+                     * text: it is the caption, and the
+                     * fallback when decoding fails. */
+                    memcpy(text + output, utf8 + input,
+                           placeholder);
+                    if(page_images->result != NULL) {
+                        struct crazypod_book_page_image
+                            *result = page_images->result;
+
+                        result->present = true;
+                        result->chapter =
+                            page_images->chapter;
+                        result->image_index = image_index;
+                        result->offset =
+                            page_images->chapter_base +
+                            image->offset;
+                        result->placeholder_len =
+                            image->placeholder_len;
+                        result->text_before =
+                            (uint16_t)output;
+                        result->pre_lines =
+                            (uint8_t)pre_lines;
+                        result->block_lines =
+                            (uint8_t)page_images->block_lines;
+                    }
+                    output += placeholder;
+                    input += placeholder;
+                    source_input += placeholder;
+                    ++image_index;
+                    image_placed = true;
+                    visual_lines = pre_lines +
+                        page_images->block_lines;
+                    /* Following text starts below the
+                     * block; the paragraph break that
+                     * ended the placeholder's line is
+                     * swallowed instead of counting as
+                     * a blank line. */
+                    line_units = max_line_units + 1;
+                    if(input < utf8_count &&
+                       utf8[input] == '\n') {
+                        ++input;
+                        ++source_input;
+                    }
+                    continue;
+                }
+            }
+        }
+        value = utf8[input];
         size_t character_bytes =
             utf8_character_bytes(utf8, utf8_count, input);
         size_t source_bytes = character_bytes;
@@ -1211,9 +1328,10 @@ static struct book_progress_disk *progress_entry(int index)
     return &persisted.entries[i];
 }
 
-bool crazypod_book_read_page(int index, uint32_t offset,
-                             char *text, size_t size,
-                             uint32_t *next_offset)
+bool crazypod_book_read_page_ex(
+    int index, uint32_t offset, char *text, size_t size,
+    uint32_t *next_offset,
+    struct crazypod_book_page_image *image)
 {
     struct crazypod_book *book =
         index >= 0 && index < book_count ? &books[index] : NULL;
@@ -1227,6 +1345,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     uint32_t epub_local_offset = 0;
     uint32_t epub_chapter_base = 0;
     uint32_t epub_chapter_size = 0;
+    int epub_chapter = -1;
     ssize_t count;
     int max_lines;
     int max_line_units;
@@ -1287,6 +1406,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
         /* The ensured chapter's real text size weights
          * the progress percent; chapters not read yet
          * are approximated from the known ones. */
+        epub_chapter = chapter;
         learn_chapter_weight(index, chapter, chapter_size);
         crazypod_epub_background_anchor(offset);
         source_path = epub_path;
@@ -1354,10 +1474,35 @@ bool crazypod_book_read_page(int index, uint32_t offset,
     } else {
         utf8_count = source_count;
     }
-    consumed = paginate_text(
-        utf8, utf8_count, page_input, source_count, source_is_gbk,
-        book->format == CRAZYPOD_BOOK_MARKDOWN, text, size,
-        max_lines, max_line_units);
+    {
+        struct paginate_images page_images;
+        const struct paginate_images *images = NULL;
+
+        if(book->format == CRAZYPOD_BOOK_EPUB &&
+           epub_chapter >= 0) {
+            memset(&page_images, 0, sizeof(page_images));
+            page_images.count = crazypod_epub_chapter_images(
+                epub_chapter, &page_images.images);
+            page_images.chapter = epub_chapter;
+            page_images.page_offset = epub_local_offset;
+            page_images.chapter_base = epub_chapter_base;
+            page_images.block_lines =
+                crazypod_reader_image_block_lines(
+                    crazypod_books_font_size());
+            page_images.result = image;
+            if(page_images.count > 0)
+                images = &page_images;
+            else if(image != NULL)
+                memset(image, 0, sizeof(*image));
+        }
+        else if(image != NULL)
+            memset(image, 0, sizeof(*image));
+        consumed = paginate_text(
+            utf8, utf8_count, page_input, source_count,
+            source_is_gbk,
+            book->format == CRAZYPOD_BOOK_MARKDOWN, text,
+            size, max_lines, max_line_units, images);
+    }
     if(next_offset != NULL) {
         if(book->format == CRAZYPOD_BOOK_EPUB) {
             uint32_t local_next = epub_local_offset +
@@ -1372,6 +1517,14 @@ bool crazypod_book_read_page(int index, uint32_t offset,
             *next_offset = offset + (uint32_t)consumed;
     }
     return true;
+}
+
+bool crazypod_book_read_page(int index, uint32_t offset,
+                             char *text, size_t size,
+                             uint32_t *next_offset)
+{
+    return crazypod_book_read_page_ex(
+        index, offset, text, size, next_offset, NULL);
 }
 
 bool crazypod_book_previous_pages(int index, uint32_t offset,
