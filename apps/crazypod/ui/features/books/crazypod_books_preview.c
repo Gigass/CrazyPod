@@ -425,12 +425,11 @@ void crazypod_books_preview_render(
         crazypod_book_preview_cover_create(parent, book, 204, 55, 72, 101);
         if(book != NULL &&
            (book->content_size > 0 || book->size > 0)) {
-            uint32_t total = book->content_size > 0
-                ? book->content_size : book->size;
             snprintf(detail_text, sizeof(detail_text),
                      CP_FMT("%lu%% read%s"),
-                     (unsigned long)(
-                         (uint32_t)((uint64_t)book->progress * 100u / total)),
+                     (unsigned long)
+                         crazypod_book_progress_percent(
+                             index, book->progress),
                      book->favorite ? CP_FMT(" · Favorite") : "");
             detail = detail_text;
         }

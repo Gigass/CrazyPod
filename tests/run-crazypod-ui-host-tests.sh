@@ -114,6 +114,13 @@ cc -std=c99 -Wall -Wextra -Werror \
 
 "$test_root/crazypod_book_session_host_test"
 
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_book_progress_host_test.c" \
+    -o "$test_root/crazypod_book_progress_host_test"
+
+"$test_root/crazypod_book_progress_host_test"
+
 # Rendering must never probe a book (unzip/copy on the UI
 # thread mid-scroll); the only probe call in the feature
 # is the deferred background service.

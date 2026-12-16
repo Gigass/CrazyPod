@@ -368,6 +368,13 @@ static void opening_finish(void)
     opening_log("first-frame-done", opening_index);
 }
 
+bool crazypod_books_workflow_input_quiet(long now)
+{
+    return !input_seen ||
+        now - last_input_tick >=
+            BACKGROUND_INPUT_QUIET_TICKS;
+}
+
 bool crazypod_books_workflow_background_due(void)
 {
     long now;
@@ -375,9 +382,7 @@ bool crazypod_books_workflow_background_due(void)
     if(workflow_host.now == NULL)
         return true;
     now = workflow_host.now();
-    if(input_seen &&
-       now - last_input_tick <
-           BACKGROUND_INPUT_QUIET_TICKS)
+    if(!crazypod_books_workflow_input_quiet(now))
         return false;
     /* One chapter slice can take a noticeable fraction
      * of a second on the mechanical disk. Pace slices

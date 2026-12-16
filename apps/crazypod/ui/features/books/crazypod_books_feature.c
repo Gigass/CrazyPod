@@ -175,9 +175,8 @@ bool crazypod_books_feature_item_detail(
             snprintf(books_detail_buffer,
                      sizeof(books_detail_buffer),
                      "%s · %d%%", book->title,
-                     book->content_size == 0 ? 0
-                         : (int)((uint32_t)((uint64_t)book->progress * 100u /
-                                 book->content_size)));
+                     crazypod_book_progress_percent(
+                         position, book->progress));
             *detail = books_detail_buffer;
             return true;
         }
@@ -220,18 +219,14 @@ bool crazypod_books_feature_item_detail(
             snprintf(books_detail_buffer,
                      sizeof(books_detail_buffer),
                      "%d%%",
-                     book->content_size == 0 ? 0
-                         : (int)((uint32_t)(
-                               (uint64_t)book->progress * 100u /
-                               book->content_size)));
+                     crazypod_book_progress_percent(
+                         resolved_index, book->progress));
         else
             snprintf(books_detail_buffer,
                      sizeof(books_detail_buffer),
                      "%s · %d%%", book->author,
-                     book->content_size == 0 ? 0
-                         : (int)((uint32_t)(
-                               (uint64_t)book->progress * 100u /
-                               book->content_size)));
+                     crazypod_book_progress_percent(
+                         resolved_index, book->progress));
         *detail = books_detail_buffer;
         return true;
     }
@@ -244,10 +239,8 @@ bool crazypod_books_feature_item_detail(
         snprintf(books_detail_buffer,
                  sizeof(books_detail_buffer),
                  "%d%%",
-                 book->content_size == 0 ? 0
-                     : (int)((uint32_t)(
-                           (uint64_t)book->bookmark * 100u /
-                           book->content_size)));
+                 crazypod_book_progress_percent(
+                     state->group, book->bookmark));
         *detail = books_detail_buffer;
         return true;
     }
@@ -572,8 +565,21 @@ bool crazypod_books_feature_service_background(long now)
             return true;
         }
     }
-    if(crazypod_books_workflow_background_due())
-        (void)crazypod_books_background_step();
+    /* One disk job per service tick, in priority order:
+     * the deferred cover/metadata probe above, then
+     * background chapter extraction, then the next-page
+     * prefetch. Prefetch therefore never queues ahead of
+     * extraction or a cover probe, and it additionally
+     * waits for input to go quiet so it cannot compete
+     * with the flip it is preparing for. */
+    if(crazypod_books_background_pending()) {
+        if(crazypod_books_workflow_background_due())
+            (void)crazypod_books_background_step();
+        return false;
+    }
+    if(crazypod_book_session_prefetch_pending() &&
+       crazypod_books_workflow_input_quiet(now))
+        (void)crazypod_book_session_prefetch_next();
     return false;
 }
 
@@ -586,7 +592,8 @@ bool crazypod_books_feature_background_pending(void)
 {
     return crazypod_books_workflow_opening_pending() ||
         probe_pending_index >= 0 ||
-        crazypod_books_background_pending();
+        crazypod_books_background_pending() ||
+        crazypod_book_session_prefetch_pending();
 }
 
 int crazypod_books_feature_background_wait_ticks(

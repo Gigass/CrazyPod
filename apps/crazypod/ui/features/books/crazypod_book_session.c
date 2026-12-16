@@ -17,6 +17,26 @@ static uint32_t next_offset;
 static uint32_t history[HISTORY_CAPACITY];
 static int history_count;
 static char page_text[2048];
+/* Prefetched next page. Keyed by book index + page
+ * offset; any load that is not an exact hit drops it,
+ * so a font-size reflow or a jump can never serve text
+ * paginated for another position. */
+static char prefetch_text[2048];
+static int prefetch_index = -1;
+static uint32_t prefetch_offset;
+static uint32_t prefetch_next;
+static bool prefetch_valid;
+/* A failed prefetch is not retried until the page
+ * changes: the flip itself retries the read then. */
+static int prefetch_failed_index = -1;
+static uint32_t prefetch_failed_offset;
+
+static void prefetch_drop(void)
+{
+    prefetch_valid = false;
+    prefetch_index = -1;
+    prefetch_text[0] = '\0';
+}
 
 void crazypod_book_session_reset(void)
 {
@@ -25,12 +45,16 @@ void crazypod_book_session_reset(void)
     next_offset = 0;
     history_count = 0;
     page_text[0] = '\0';
+    prefetch_drop();
+    prefetch_failed_index = -1;
 }
 
 void crazypod_book_session_begin(int book_index)
 {
     selected_index = book_index;
     history_count = 0;
+    prefetch_drop();
+    prefetch_failed_index = -1;
 }
 
 bool crazypod_book_session_load(int book_index, uint32_t offset)
@@ -41,6 +65,24 @@ bool crazypod_book_session_load(int book_index, uint32_t offset)
     static char scratch[2048];
     uint32_t loaded_next = offset;
 
+    if(prefetch_valid && prefetch_index == book_index &&
+       prefetch_offset == offset) {
+        /* Idle prefetch hit: the flip needs no disk
+         * read at all. */
+        memcpy(page_text, prefetch_text,
+               sizeof(page_text));
+        selected_index = book_index;
+        page_offset = offset;
+        next_offset = prefetch_next;
+        prefetch_drop();
+        prefetch_failed_index = -1;
+        return true;
+    }
+    /* Any other load invalidates the buffer: its text
+     * was paginated for a different position (or font
+     * size, after a reflow reloads the same offset
+     * through begin + load). */
+    prefetch_drop();
     scratch[0] = '\0';
     if(!crazypod_book_read_page(
            book_index, offset, scratch, sizeof(scratch),
@@ -50,6 +92,50 @@ bool crazypod_book_session_load(int book_index, uint32_t offset)
     selected_index = book_index;
     page_offset = offset;
     next_offset = loaded_next;
+    prefetch_failed_index = -1;
+    return true;
+}
+
+bool crazypod_book_session_prefetch_pending(void)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(selected_index);
+
+    if(book == NULL || page_text[0] == '\0')
+        return false;
+    if(next_offset <= page_offset ||
+       (book->content_size > 0 &&
+        next_offset >= book->content_size))
+        return false;
+    if(prefetch_valid && prefetch_index == selected_index &&
+       prefetch_offset == next_offset)
+        return false;
+    if(prefetch_failed_index == selected_index &&
+       prefetch_failed_offset == next_offset)
+        return false;
+    return true;
+}
+
+bool crazypod_book_session_prefetch_next(void)
+{
+    uint32_t loaded_next = next_offset;
+
+    if(!crazypod_book_session_prefetch_pending())
+        return false;
+    prefetch_text[0] = '\0';
+    if(!crazypod_book_read_page(
+           selected_index, next_offset, prefetch_text,
+           sizeof(prefetch_text), &loaded_next) ||
+       loaded_next <= next_offset) {
+        prefetch_drop();
+        prefetch_failed_index = selected_index;
+        prefetch_failed_offset = next_offset;
+        return false;
+    }
+    prefetch_index = selected_index;
+    prefetch_offset = next_offset;
+    prefetch_next = loaded_next;
+    prefetch_valid = true;
     return true;
 }
 
@@ -57,6 +143,7 @@ void crazypod_book_session_set_error(const char *message)
 {
     snprintf(page_text, sizeof(page_text), "%s",
              message != NULL ? message : "");
+    prefetch_drop();
 }
 
 static void history_push(uint32_t offset)
@@ -121,7 +208,12 @@ bool crazypod_book_session_turn(int direction)
      * back nor records a page never shown. */
     {
         uint32_t leaving = page_offset;
+        uint32_t leaving_next = next_offset;
+        static char leaving_text[2048];
 
+        if(direction < 0)
+            memcpy(leaving_text, page_text,
+                   sizeof(leaving_text));
         if(!crazypod_book_session_load(selected_index,
                                        target))
             return false;
@@ -129,6 +221,18 @@ bool crazypod_book_session_turn(int direction)
             history_push(leaving);
         else if(from_history)
             --history_count;
+        if(direction < 0 && next_offset == leaving &&
+           leaving_next > leaving) {
+            /* The page just left is the next page again:
+             * keep it buffered so flipping straight back
+             * forward needs no disk read. */
+            memcpy(prefetch_text, leaving_text,
+                   sizeof(prefetch_text));
+            prefetch_index = selected_index;
+            prefetch_offset = leaving;
+            prefetch_next = leaving_next;
+            prefetch_valid = true;
+        }
     }
     crazypod_book_set_progress(selected_index, target);
     crazypod_state_mark_dirty();
@@ -170,10 +274,17 @@ bool crazypod_book_session_turn_pages(int direction, int count)
             target = next;
             if(steps >= count)
                 break;
-            if(!crazypod_book_read_page(
-                   selected_index, target, scratch,
-                   sizeof(scratch), &probe_next) ||
-               probe_next <= target)
+            if(prefetch_valid &&
+               prefetch_index == selected_index &&
+               prefetch_offset == target) {
+                /* The idle prefetch already paginated
+                 * this step; skip its disk read. */
+                probe_next = prefetch_next;
+            }
+            else if(!crazypod_book_read_page(
+                        selected_index, target, scratch,
+                        sizeof(scratch), &probe_next) ||
+                    probe_next <= target)
                 break;
             current = target;
             next = probe_next;

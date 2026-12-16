@@ -11,6 +11,7 @@
 #include "file.h"
 #include "rbunicode.h"
 
+#include "crazypod_book_progress.h"
 #include "crazypod_books.h"
 #include "crazypod_epub.h"
 
@@ -97,6 +98,33 @@ static bool books_state_directory_ready;
 static int page_fd = -1;
 static int page_fd_index = -1;
 static char page_fd_path[MAX_PATH];
+/* Extracted chapter text sizes learned while reading the
+ * active EPUB, for the weighted progress percent. 0 =
+ * chapter not read yet; those are approximated from the
+ * known chapters (see crazypod_book_progress.h). Only
+ * the active book's table is kept, and it is in-memory
+ * only: stored progress offsets do not change. The cap
+ * matches the EPUB chapter table limit. */
+#define BOOK_CHAPTER_WEIGHT_MAX 384
+static uint32_t chapter_weights[BOOK_CHAPTER_WEIGHT_MAX];
+static int chapter_weights_index = -1;
+
+static void reset_chapter_weights(int index)
+{
+    memset(chapter_weights, 0, sizeof(chapter_weights));
+    chapter_weights_index = index;
+}
+
+static void learn_chapter_weight(int index, int chapter,
+                                 uint32_t size)
+{
+    if(chapter < 0 || chapter >= BOOK_CHAPTER_WEIGHT_MAX ||
+       size == 0)
+        return;
+    if(chapter_weights_index != index)
+        reset_chapter_weights(index);
+    chapter_weights[chapter] = size;
+}
 /* content_size snapshot across a rescan, keyed by path. */
 static uint32_t scan_snapshot_hash[BOOKS_MAX];
 static uint32_t scan_snapshot_size[BOOKS_MAX];
@@ -982,6 +1010,9 @@ void crazypod_books_scan(void)
     int i;
 
     close_page_fd();
+    /* Book indexes are rebuilt below; learned chapter
+     * weights keyed by index would point at other books. */
+    reset_chapter_weights(-1);
     scan_snapshot_count = 0;
     for(i = 0; i < book_count && i < BOOKS_MAX; ++i) {
         if(books[i].format != CRAZYPOD_BOOK_EPUB ||
@@ -1028,6 +1059,7 @@ void crazypod_books_invalidate_scan(void)
      * and in-memory EPUB state before it does. */
     (void)crazypod_books_flush_progress();
     close_page_fd();
+    reset_chapter_weights(-1);
     crazypod_epub_forget_cached_state();
     books_state_directory_ready = false;
     books_scan_dirty = true;
@@ -1224,6 +1256,10 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                    &chapter_size))
                 return false;
         }
+        /* The ensured chapter's real text size weights
+         * the progress percent; chapters not read yet
+         * are approximated from the known ones. */
+        learn_chapter_weight(index, chapter, chapter_size);
         crazypod_epub_background_anchor(offset);
         source_path = epub_path;
         /* Read at the local offset; next_offset is
@@ -1385,6 +1421,39 @@ bool crazypod_book_set_progress(int index, uint32_t offset)
     return true;
 }
 
+int crazypod_book_progress_percent(int index,
+                                   uint32_t offset)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(index);
+    uint32_t total;
+
+    if(book == NULL || offset == CRAZYPOD_BOOKMARK_NONE)
+        return 0;
+    if(book->format == CRAZYPOD_BOOK_EPUB) {
+        /* content_size is chapters * stride; weighting
+         * by extracted chapter sizes is what makes the
+         * percent move inside a chapter instead of only
+         * jumping at chapter boundaries. Weights belong
+         * to the active book only; other books use the
+         * source-size approximation until opened. */
+        if(book->content_size == 0)
+            return 0;
+        return (int)(crazypod_book_progress_permille(
+            offset, book->content_size, book->size,
+            index == chapter_weights_index
+                ? chapter_weights : NULL,
+            BOOK_CHAPTER_WEIGHT_MAX) / 10u);
+    }
+    total = book->content_size > 0
+        ? book->content_size : book->size;
+    if(total == 0)
+        return 0;
+    if(offset >= total)
+        return 100;
+    return (int)((uint64_t)offset * 100u / total);
+}
+
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
 {
     struct book_progress_disk *entry = progress_entry(index);
@@ -1421,6 +1490,8 @@ static bool prepare_epub_book(int index)
     if(active_epub_index == index && book->content_size > 0 &&
        book->details_loaded)
         return true;
+    if(chapter_weights_index != index)
+        reset_chapter_weights(index);
     previous_content_size = book->content_size;
     if(!crazypod_epub_prepare(
            book->path, book->size, book->mtime,
