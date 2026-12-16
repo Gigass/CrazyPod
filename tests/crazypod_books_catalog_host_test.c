@@ -531,6 +531,24 @@ int main(void)
     assert(book->size == 1234 && book->mtime == 5678);
     assert(book->content_size == 900);
 
+    /* Recents order is cached; a progress write must
+     * invalidate it so the newest book moves to front. */
+    assert(crazypod_books_recent_count() == 1);
+    assert(crazypod_books_recent_index() == 0);
+    assert(crazypod_books_recent_at(0) == 0);
+    assert(crazypod_books_recent_at(1) == -1);
+    assert(crazypod_books_recent_at(-1) == -1);
+    assert(crazypod_books_has_continue());
+    assert(crazypod_book_set_progress(1, 10));
+    assert(crazypod_books_recent_count() == 2);
+    assert(crazypod_books_recent_index() == 1);
+    assert(crazypod_books_recent_at(0) == 1);
+    assert(crazypod_books_recent_at(1) == 0);
+    assert(crazypod_books_recent_at(2) == -1);
+    assert(crazypod_book_set_progress(0, 126));
+    assert(crazypod_books_recent_at(0) == 0);
+    assert(crazypod_books_recent_at(1) == 1);
+
     catalog.data[0] ^= 1;
     crazypod_books_init();
     assert(crazypod_books_scan_needed());

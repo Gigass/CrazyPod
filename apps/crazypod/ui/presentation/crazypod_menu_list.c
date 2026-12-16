@@ -203,6 +203,8 @@ void crazypod_menu_list_refresh_row(
 {
     lv_obj_t *box;
     struct crazypod_menu_row_state *applied;
+    struct crazypod_menu_row_state previous;
+    bool full;
 
     if(row < 0 || row >= CRAZYPOD_MENU_LIST_ROWS)
         return;
@@ -221,7 +223,12 @@ void crazypod_menu_list_refresh_row(
      * values; each one invalidates the row. Skip rows
      * whose full applied state is unchanged so moving
      * the selection only repaints the two rows whose
-     * selected flag flipped.
+     * selected flag flipped. A changed row applies only
+     * the property groups whose inputs actually moved:
+     * when the window shifts by one, every row gets a
+     * new title/detail, but its colors, opacities, bar
+     * and icon circle are already correct, so re-setting
+     * them was pure invalidation and style work.
      */
     if(row_state_matches(
            applied, visible, title, detail, selected, light,
@@ -229,6 +236,11 @@ void crazypod_menu_list_refresh_row(
            secondary_color, gradient, icon, icon_opa,
            marker_text, marker_opa))
         return;
+    previous = *applied;
+    /* A row coming back from hidden (or first use) gets
+     * every group: its marquee was parked while hidden
+     * and its text may be stale. */
+    full = !previous.valid || !previous.visible;
     row_state_store(
         applied, visible, title, detail, selected, light,
         label_opa, panel_color, primary_color,
@@ -244,36 +256,53 @@ void crazypod_menu_list_refresh_row(
         return;
     }
 
-    lv_obj_remove_flag(box, LV_OBJ_FLAG_HIDDEN);
+    if(full || !previous.visible)
+        lv_obj_remove_flag(box, LV_OBJ_FLAG_HIDDEN);
     {
         uint32_t ink = row_text_ink(
             selected, light, gradient,
             primary_color, secondary_color);
+        uint32_t previous_ink = row_text_ink(
+            previous.selected, previous.light,
+            previous.gradient, previous.primary_color,
+            previous.secondary_color);
 
-        if(view.labels[row] != NULL)
-            lv_obj_set_style_text_color(
-                view.labels[row], lv_color_hex(ink), 0);
-        if(view.details[row] != NULL)
-            lv_obj_set_style_text_color(
-                view.details[row], lv_color_hex(ink), 0);
-        if(view.markers[row] != NULL)
-            lv_obj_set_style_text_color(
-                view.markers[row], lv_color_hex(ink), 0);
-        if(view.icons[row] != NULL)
-            lv_obj_set_style_image_recolor(
-                view.icons[row], lv_color_hex(ink), 0);
+        if(full || ink != previous_ink) {
+            if(view.labels[row] != NULL)
+                lv_obj_set_style_text_color(
+                    view.labels[row], lv_color_hex(ink), 0);
+            if(view.details[row] != NULL)
+                lv_obj_set_style_text_color(
+                    view.details[row], lv_color_hex(ink), 0);
+            if(view.markers[row] != NULL)
+                lv_obj_set_style_text_color(
+                    view.markers[row], lv_color_hex(ink), 0);
+            if(view.icons[row] != NULL)
+                lv_obj_set_style_image_recolor(
+                    view.icons[row], lv_color_hex(ink), 0);
+        }
     }
     if(view.labels[row] != NULL) {
-        crazypod_marquee_set_text(
-            view.labels[row], title, selected);
-        lv_obj_set_style_text_opa(view.labels[row], label_opa, 0);
+        if(full || previous.selected != selected ||
+           strcmp(previous.title, title) != 0)
+            crazypod_marquee_set_text(
+                view.labels[row], title, selected);
+        if(full || previous.label_opa != label_opa)
+            lv_obj_set_style_text_opa(
+                view.labels[row], label_opa, 0);
     }
     if(view.details[row] != NULL) {
-        crazypod_marquee_set_text(
-            view.details[row], detail, selected);
-        lv_obj_set_style_text_opa(
-            view.details[row], selected ? 190 : 155, 0);
-        if(light && view.labels[row] != NULL)
+        if(full || previous.selected != selected ||
+           strcmp(previous.detail, detail) != 0)
+            crazypod_marquee_set_text(
+                view.details[row], detail, selected);
+        if(full || previous.selected != selected)
+            lv_obj_set_style_text_opa(
+                view.details[row], selected ? 190 : 155, 0);
+        if(light && view.labels[row] != NULL &&
+           (full || previous.light != light ||
+            (previous.detail[0] != '\0') !=
+                (detail[0] != '\0')))
             lv_obj_set_y(view.labels[row],
                          detail[0] != '\0' ? 4 : 8);
     }
@@ -281,7 +310,8 @@ void crazypod_menu_list_refresh_row(
      * (dark accent / light rule); toggle it here so it
      * follows the selection through incremental refresh
      * exactly as the full render draws it. */
-    if(view.bars[row] != NULL) {
+    if(view.bars[row] != NULL &&
+       (full || previous.selected != selected)) {
         if(selected)
             lv_obj_remove_flag(
                 view.bars[row], LV_OBJ_FLAG_HIDDEN);
@@ -290,12 +320,22 @@ void crazypod_menu_list_refresh_row(
     }
     if(light) {
         /* Light rows stay transparent; the left bar is the
-         * only selection mark, matching the full render. */
-        lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
-        lv_obj_set_style_border_width(box, 0, 0);
+         * only selection mark, matching the full render.
+         * The transparent background never changes while
+         * the row stays light, so skip re-setting it. */
+        if(full || previous.light != light) {
+            lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_bg_grad_dir(
+                box, LV_GRAD_DIR_NONE, 0);
+            lv_obj_set_style_border_width(box, 0, 0);
+        }
     }
-    else {
+    else if(full || previous.light != light ||
+            previous.selected != selected ||
+            previous.panel_color != panel_color ||
+            previous.primary_color != primary_color ||
+            previous.secondary_color != secondary_color ||
+            previous.gradient != gradient) {
         lv_obj_set_style_bg_color(
             box,
             lv_color_hex(selected ? primary_color : panel_color), 0);
@@ -315,21 +355,29 @@ void crazypod_menu_list_refresh_row(
     }
 
     if(view.circles[row] != NULL) {
-        lv_obj_set_style_bg_opa(
-            view.circles[row],
-            light ? (selected ? 20 : 12)
-                  : (selected ? 45 : 18), 0);
+        if(full || previous.light != light ||
+           previous.selected != selected)
+            lv_obj_set_style_bg_opa(
+                view.circles[row],
+                light ? (selected ? 20 : 12)
+                      : (selected ? 45 : 18), 0);
         if(view.icons[row] != NULL) {
-            lv_image_set_src(
-                view.icons[row], crazypod_menu_icon_asset(icon));
-            lv_obj_set_style_opa(view.icons[row], icon_opa, 0);
+            if(full || previous.icon != icon)
+                lv_image_set_src(
+                    view.icons[row],
+                    crazypod_menu_icon_asset(icon));
+            if(full || previous.icon_opa != icon_opa)
+                lv_obj_set_style_opa(
+                    view.icons[row], icon_opa, 0);
         }
     }
     if(view.markers[row] != NULL) {
         if(strcmp(lv_label_get_text(view.markers[row]),
                   marker_text) != 0)
             CP_LV_LABEL_SET_TEXT(view.markers[row], marker_text);
-        lv_obj_set_style_text_opa(view.markers[row], marker_opa, 0);
+        if(full || previous.marker_opa != marker_opa)
+            lv_obj_set_style_text_opa(
+                view.markers[row], marker_opa, 0);
     }
 }
 

@@ -68,6 +68,7 @@ static void reset_feature_surfaces(void)
     crazypod_photos_feature_reset_view();
     crazypod_customize_feature_reset_view();
     crazypod_books_feature_reset_view();
+    crazypod_settings_feature_reset_view();
     crazypod_music_feature_reset_view();
 }
 
@@ -394,6 +395,30 @@ void crazypod_route_renderer_render(
             1, !hide_status &&
                (state->route != MUSIC_ROUTE_NOW_PLAYING ||
                 !crazypod_now_playing_theme_owns_status_bar()));
+        crazypod_status_bar_set_palette(
+            1, foreground, background);
+        crazypod_status_bar_foreground(1);
+        crazypod_screen_corners_refresh();
+        return;
+    }
+
+    /* Persistent feature surfaces (book reader, EQ
+     * Studio) update in place: no clean, no rebuild, no
+     * full-content invalidation, so a page turn or EQ
+     * wheel step repaints only what changed. The surface
+     * can only still be attached when the previous render
+     * was this same route -- every other route goes
+     * through the full path below, which resets the
+     * surface before cleaning its parent. */
+    if(!transition &&
+       ((book_reader &&
+         crazypod_books_feature_surface_attached(content)) ||
+        (state->route == SETTINGS_ROUTE_EQ_STUDIO &&
+         crazypod_settings_feature_surface_attached(
+             content)))) {
+        render_feature(state, now);
+        crazypod_status_bar_set_visible(
+            1, !hide_status);
         crazypod_status_bar_set_palette(
             1, foreground, background);
         crazypod_status_bar_foreground(1);

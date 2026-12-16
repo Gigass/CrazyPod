@@ -363,6 +363,17 @@ bool crazypod_settings_feature_render(
     return true;
 }
 
+bool crazypod_settings_feature_surface_attached(
+    lv_obj_t *parent)
+{
+    return crazypod_eq_studio_screen_attached(parent);
+}
+
+void crazypod_settings_feature_reset_view(void)
+{
+    crazypod_eq_studio_screen_reset();
+}
+
 static struct crazypod_feature_input_context settings_input_context;
 
 static void settings_input_render(void)

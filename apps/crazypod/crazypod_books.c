@@ -87,6 +87,15 @@ struct book_catalog_entry_disk {
 
 static struct crazypod_book books[BOOKS_MAX];
 static uint32_t recent_sequences[BOOKS_MAX];
+/* Recents in display order, rebuilt lazily after the
+ * sequences or the catalog change. Row title and detail
+ * both resolve a position on every scroll step, and the
+ * rank scan this replaces cost O(position * BOOKS_MAX)
+ * each time -- about 41k iterations per step at the end
+ * of a full 64-book Recents list. */
+static int recent_order[BOOKS_MAX];
+static int recent_order_count;
+static bool recent_order_dirty = true;
 static unsigned char book_text_encodings[BOOKS_MAX];
 static bool book_utf8_bom[BOOKS_MAX];
 static int book_count;
@@ -1067,12 +1076,15 @@ static void add_book(const char *path, const struct dirinfo *info,
         recent_sequences[book_count] = saved->recent_sequence;
     }
     ++book_count;
+    recent_order_dirty = true;
 }
 
 static void reset_book_catalog(void)
 {
     memset(books, 0, sizeof(books));
     memset(recent_sequences, 0, sizeof(recent_sequences));
+    recent_order_count = 0;
+    recent_order_dirty = true;
     memset(book_text_encodings, 0, sizeof(book_text_encodings));
     memset(book_utf8_bom, 0, sizeof(book_utf8_bom));
     book_count = 0;
@@ -1224,6 +1236,7 @@ static bool books_catalog_load(void)
             recent_sequences[book_count] = saved->recent_sequence;
         }
         ++book_count;
+        recent_order_dirty = true;
     }
     close(fd);
     valid = valid && hash == header.checksum;
@@ -1485,19 +1498,41 @@ int crazypod_book_index(const struct crazypod_book *book)
     return -1;
 }
 
+/* Same order the old per-position rank scan produced:
+ * distinct sequences descending, lowest catalog index
+ * winning a tie (a book sharing another's sequence
+ * stays out, exactly as the ceiling scan left it). */
+static void recent_order_rebuild(void)
+{
+    uint32_t ceiling = UINT32_MAX;
+
+    recent_order_count = 0;
+    recent_order_dirty = false;
+    while(recent_order_count < book_count &&
+          recent_order_count < BOOKS_MAX) {
+        uint32_t best = 0;
+        int result = -1;
+        int i;
+
+        for(i = 0; i < book_count; ++i) {
+            if(recent_sequences[i] < ceiling &&
+               recent_sequences[i] > best) {
+                best = recent_sequences[i];
+                result = i;
+            }
+        }
+        if(result < 0)
+            break;
+        recent_order[recent_order_count++] = result;
+        ceiling = best;
+    }
+}
+
 int crazypod_books_recent_index(void)
 {
-    uint32_t best = 0;
-    int result = -1;
-    int i;
-
-    for(i = 0; i < book_count; ++i) {
-        if(recent_sequences[i] > best) {
-            best = recent_sequences[i];
-            result = i;
-        }
-    }
-    return result;
+    if(recent_order_dirty)
+        recent_order_rebuild();
+    return recent_order_count > 0 ? recent_order[0] : -1;
 }
 
 bool crazypod_books_has_continue(void)
@@ -1521,26 +1556,12 @@ int crazypod_books_recent_count(void)
 
 int crazypod_books_recent_at(int position)
 {
-    uint32_t ceiling = UINT32_MAX;
-    int rank;
-    int result = -1;
-
-    for(rank = 0; rank <= position; ++rank) {
-        uint32_t best = 0;
-        int i;
-        result = -1;
-        for(i = 0; i < book_count; ++i) {
-            if(recent_sequences[i] < ceiling &&
-               recent_sequences[i] > best) {
-                best = recent_sequences[i];
-                result = i;
-            }
-        }
-        if(result < 0)
-            return -1;
-        ceiling = best;
-    }
-    return result;
+    if(position < 0)
+        return -1;
+    if(recent_order_dirty)
+        recent_order_rebuild();
+    return position < recent_order_count
+        ? recent_order[position] : -1;
 }
 
 int crazypod_books_favorite_count(void)
@@ -1903,6 +1924,7 @@ bool crazypod_book_set_progress(int index, uint32_t offset)
         offset = books[index].content_size - 1;
     books[index].progress = offset;
     recent_sequences[index] = persisted.next_sequence++;
+    recent_order_dirty = true;
     entry->progress = offset;
     entry->recent_sequence = recent_sequences[index];
     /*
