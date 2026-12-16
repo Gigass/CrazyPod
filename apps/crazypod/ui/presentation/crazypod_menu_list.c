@@ -277,19 +277,23 @@ void crazypod_menu_list_refresh_row(
             lv_obj_set_y(view.labels[row],
                          detail[0] != '\0' ? 4 : 8);
     }
+    /* The left bar is the selection mark in both themes
+     * (dark accent / light rule); toggle it here so it
+     * follows the selection through incremental refresh
+     * exactly as the full render draws it. */
+    if(view.bars[row] != NULL) {
+        if(selected)
+            lv_obj_remove_flag(
+                view.bars[row], LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
+    }
     if(light) {
         /* Light rows stay transparent; the left bar is the
          * only selection mark, matching the full render. */
         lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
         lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
         lv_obj_set_style_border_width(box, 0, 0);
-        if(view.bars[row] != NULL) {
-            if(selected)
-                lv_obj_remove_flag(
-                    view.bars[row], LV_OBJ_FLAG_HIDDEN);
-            else
-                lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
-        }
     }
     else {
         lv_obj_set_style_bg_color(
@@ -297,7 +301,10 @@ void crazypod_menu_list_refresh_row(
             lv_color_hex(selected ? primary_color : panel_color), 0);
         lv_obj_set_style_bg_opa(
             box, selected ? 220 : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(box, selected ? 1 : 0, 0);
+        /* Match the full render: no border in either
+         * state. A 1px border here made the selected row
+         * gain an outline the full render never draws. */
+        lv_obj_set_style_border_width(box, 0, 0);
         if(selected && gradient) {
             lv_obj_set_style_bg_grad_color(
                 box, lv_color_hex(secondary_color), 0);

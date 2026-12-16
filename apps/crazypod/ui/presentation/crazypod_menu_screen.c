@@ -247,13 +247,21 @@ void crazypod_menu_screen_render(
                 lv_obj_add_flag(row_bar, LV_OBJ_FLAG_HIDDEN);
             crazypod_menu_list_bind_bar(row, row_bar);
         }
-        if(selected && !context->light_theme) {
+        if(!context->light_theme) {
+            /* Every dark row carries its accent bar, hidden
+             * unless selected: creating it only on the
+             * initially selected row left the bar behind on
+             * that row when the selection moved through the
+             * incremental refresh, which had no bar to show
+             * on the newly selected row. */
             lv_obj_t *accent = make_box(
                 row_box, 0, 8, 3, row_height - 16, 2,
                 0xFA233B, LV_OPA_COVER);
 
-            (void)accent;
-            if(context->gradient_highlight) {
+            if(!selected)
+                lv_obj_add_flag(accent, LV_OBJ_FLAG_HIDDEN);
+            crazypod_menu_list_bind_bar(row, accent);
+            if(selected && context->gradient_highlight) {
                 lv_obj_set_style_bg_grad_color(
                     row_box, lv_color_hex(context->secondary_color), 0);
                 lv_obj_set_style_bg_grad_dir(row_box, LV_GRAD_DIR_HOR, 0);

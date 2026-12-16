@@ -18,6 +18,10 @@
 #define STATUS_WHITE 0xFFFFFF
 #define STATUS_DARK 0x08080D
 #define STATUS_RECORDING 0xFF3B30
+/* Low battery turns the fill red (the iOS convention);
+ * charging clears it even below the threshold. */
+#define STATUS_LOW_BATTERY 0xFF3B30
+#define STATUS_LOW_BATTERY_LEVEL 20
 
 /* Battery glyph is 27px wide at BATTERY_X; the fill spans the 24px inside it */
 #define BATTERY_X 258
@@ -48,6 +52,7 @@ struct status_bar {
     int rendered_battery_percent;
     int rendered_charging;
     int rendered_playing;
+    int rendered_low_battery;
     bool visible;
     uint32_t palette_foreground;
     uint32_t palette_background;
@@ -144,12 +149,32 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     bar->battery_cap = crazypod_ui_widget_box(
         screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 165);
     bar->palette_valid = false;
+    bar->palette_foreground = STATUS_WHITE;
+    bar->palette_background = STATUS_DARK;
     bar->rendered_minute = -1;
     bar->rendered_battery_width = -1;
     bar->rendered_battery_percent = -1;
     bar->rendered_charging = -1;
     bar->rendered_playing = -1;
+    bar->rendered_low_battery = -1;
     bar->visible = true;
+}
+
+/* The fill (and the number clipped inside it) follows
+ * the low-battery state, not just the palette, so both
+ * the 1 Hz update and a palette change reapply it. */
+static void apply_battery_fill_color(struct status_bar *bar)
+{
+    bool low = bar->rendered_low_battery > 0;
+
+    lv_obj_set_style_bg_color(
+        bar->battery_fill,
+        lv_color_hex(low ? STATUS_LOW_BATTERY
+                         : bar->palette_foreground), 0);
+    lv_obj_set_style_text_color(
+        bar->battery_percent_fill,
+        lv_color_hex(low ? STATUS_WHITE
+                         : bar->palette_background), 0);
 }
 
 void crazypod_status_bars_update(void)
@@ -223,6 +248,16 @@ void crazypod_status_bars_update(void)
             lv_obj_set_width(bar->battery_fill, battery_width);
             bar->rendered_battery_width = battery_width;
         }
+        {
+            int low_battery =
+                level <= STATUS_LOW_BATTERY_LEVEL &&
+                !charging;
+
+            if(bar->rendered_low_battery != low_battery) {
+                bar->rendered_low_battery = low_battery;
+                apply_battery_fill_color(bar);
+            }
+        }
         if(bar->rendered_charging != charging) {
             if(charging)
                 lv_obj_remove_flag(
@@ -264,12 +299,9 @@ void crazypod_status_bar_set_palette(
         bar->playing, lv_color_hex(foreground), 0);
     lv_obj_set_style_text_color(
         bar->battery_percent, lv_color_hex(foreground), 0);
-    lv_obj_set_style_text_color(
-        bar->battery_percent_fill, lv_color_hex(background), 0);
     lv_obj_set_style_bg_color(
         bar->battery, lv_color_hex(foreground), 0);
-    lv_obj_set_style_bg_color(
-        bar->battery_fill, lv_color_hex(foreground), 0);
+    apply_battery_fill_color(bar);
     lv_obj_set_style_bg_color(
         bar->battery_cap, lv_color_hex(foreground), 0);
     lv_obj_set_style_text_color(

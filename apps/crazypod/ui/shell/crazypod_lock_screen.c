@@ -685,35 +685,68 @@ static void refresh_progress(void)
     int fill_width = 1 +
         (max_fill_width - 1) *
         lock_state.progress_percent / 100;
+    bool changed = false;
 
-    lv_obj_set_style_bg_opa(
-        lock_state.hint_progress,
-        active ? 226 : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_opa(
-        lock_state.hint_progress,
-        active ? 45 : LV_OPA_TRANSP, 0);
+    /* This runs on every progress percent of the unlock
+     * hold; LVGL setters invalidate even when the value
+     * is unchanged, so only write what moved. The track
+     * opacity and shackle pose are constant while active
+     * and the icon scale steps every ~8 percent. */
+    if(lv_obj_get_style_bg_opa(
+           lock_state.hint_progress, LV_PART_MAIN) !=
+       (active ? 226 : LV_OPA_TRANSP)) {
+        lv_obj_set_style_bg_opa(
+            lock_state.hint_progress,
+            active ? 226 : LV_OPA_TRANSP, 0);
+        changed = true;
+    }
+    if(lv_obj_get_style_border_opa(
+           lock_state.hint_progress, LV_PART_MAIN) !=
+       (active ? 45 : LV_OPA_TRANSP)) {
+        lv_obj_set_style_border_opa(
+            lock_state.hint_progress,
+            active ? 45 : LV_OPA_TRANSP, 0);
+        changed = true;
+    }
     set_hidden(lock_state.hint_progress_fill, !active);
-    lv_obj_set_width(lock_state.hint_progress_fill, fill_width);
+    if(lv_obj_get_width(lock_state.hint_progress_fill) !=
+       fill_width) {
+        lv_obj_set_width(
+            lock_state.hint_progress_fill, fill_width);
+        changed = true;
+    }
     if(lock_state.progress_surface != NULL) {
         set_hidden(lock_state.progress_surface, false);
         if(active)
             lv_obj_move_foreground(lock_state.progress_surface);
-        lv_obj_invalidate(lock_state.progress_surface);
+        if(changed)
+            lv_obj_invalidate(lock_state.progress_surface);
     }
     if(lock_state.hint_label == NULL)
         return;
     set_hidden(lock_state.hint_label, false);
     if(!lock_state.opening && lock_state.icon_shackle != NULL) {
-        lv_obj_set_pos(
-            lock_state.icon_shackle,
-            LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
-        lv_obj_set_style_transform_rotation(
-            lock_state.icon_shackle, 0, 0);
+        if(lv_obj_get_x(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_X ||
+           lv_obj_get_y(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_Y)
+            lv_obj_set_pos(
+                lock_state.icon_shackle,
+                LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
+        if(lv_obj_get_style_transform_rotation(
+               lock_state.icon_shackle, LV_PART_MAIN) != 0)
+            lv_obj_set_style_transform_rotation(
+                lock_state.icon_shackle, 0, 0);
     }
-    if(!lock_state.opening && lock_state.icon != NULL)
-        lv_obj_set_style_transform_scale(
-            lock_state.icon,
-            256 - lock_state.progress_percent * 12 / 100, 0);
+    if(!lock_state.opening && lock_state.icon != NULL) {
+        int scale =
+            256 - lock_state.progress_percent * 12 / 100;
+
+        if(lv_obj_get_style_transform_scale_x(
+               lock_state.icon, LV_PART_MAIN) != scale)
+            lv_obj_set_style_transform_scale(
+                lock_state.icon, scale, 0);
+    }
 }
 
 #ifdef SIMULATOR

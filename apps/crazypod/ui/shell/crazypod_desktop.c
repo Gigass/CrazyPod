@@ -5,6 +5,7 @@
 #ifdef IPOD_6G
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "button.h"
@@ -42,6 +43,18 @@ static lv_obj_t *screen;
 static lv_obj_t *wallpaper;
 static lv_obj_t *title;
 static lv_obj_t *indicators[CRAZYPOD_APP_COUNT];
+/* Last applied selection chrome, so a detent only writes
+ * the LVGL setters that actually changed. Every setter
+ * invalidates its object (indicators carry a shadow), so
+ * rewriting all sixteen indicators per detent repainted
+ * the whole strip even though moving the selection by
+ * one only changes two of them. */
+static char title_applied[64];
+static int indicator_applied_x[CRAZYPOD_APP_COUNT];
+static int indicator_applied_width[CRAZYPOD_APP_COUNT];
+static int indicator_applied_opa[CRAZYPOD_APP_COUNT];
+static bool indicator_applied_visible[CRAZYPOD_APP_COUNT];
+static bool chrome_applied_valid;
 static int selected_app;
 static int32_t position_q16;
 static int32_t spring_velocity_q16;
@@ -87,27 +100,72 @@ static void update_selection_chrome(void)
         visible_app(selected_app);
     int i;
 
-    if(title != NULL && selected != NULL)
+    if(title != NULL && selected != NULL &&
+       (!chrome_applied_valid ||
+        strcmp(title_applied, selected->name) != 0)) {
+        lv_point_t text_size;
+        int title_width;
+
         CP_LV_LABEL_SET_TEXT(title, selected->name);
+        snprintf(title_applied, sizeof(title_applied),
+                 "%s", selected->name);
+        /* Size the label to the text instead of the full
+         * screen width: the dirty area then covers the
+         * name, not a 320px strip of wallpaper, on every
+         * detent. The 2px each side keeps the outline
+         * stroke inside the label. */
+        lv_text_get_size(
+            &text_size, lv_label_get_text(title),
+            lv_obj_get_style_text_font(title, LV_PART_MAIN),
+            0, 0, LV_COORD_MAX, LV_TEXT_FLAG_EXPAND);
+        title_width = text_size.x + 4;
+        if(title_width > LCD_WIDTH)
+            title_width = LCD_WIDTH;
+        lv_obj_set_width(title, title_width);
+        lv_obj_set_pos(title, (LCD_WIDTH - title_width) / 2, 150);
+    }
     for(i = 0; i < CRAZYPOD_APP_COUNT; ++i) {
         int width = i == selected_app
             ? HOME_SELECTED_INDICATOR_WIDTH
             : HOME_INDICATOR_WIDTH;
+        int opa = i == selected_app ? LV_OPA_COVER : 140;
+        bool visible = i < visible_count;
 
         if(indicators[i] == NULL)
             continue;
-        if(i >= visible_count) {
-            lv_obj_add_flag(indicators[i], LV_OBJ_FLAG_HIDDEN);
+        if(!visible) {
+            if(!chrome_applied_valid ||
+               indicator_applied_visible[i]) {
+                lv_obj_add_flag(
+                    indicators[i], LV_OBJ_FLAG_HIDDEN);
+                indicator_applied_visible[i] = false;
+            }
             continue;
         }
-        lv_obj_remove_flag(indicators[i], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_set_pos(indicators[i], indicator_x, 169);
-        lv_obj_set_size(indicators[i], width, 4);
-        lv_obj_set_style_bg_opa(
-            indicators[i],
-            i == selected_app ? LV_OPA_COVER : 140, 0);
+        if(!chrome_applied_valid ||
+           !indicator_applied_visible[i]) {
+            lv_obj_remove_flag(
+                indicators[i], LV_OBJ_FLAG_HIDDEN);
+            indicator_applied_visible[i] = true;
+            indicator_applied_x[i] = -1;
+            indicator_applied_width[i] = -1;
+            indicator_applied_opa[i] = -1;
+        }
+        if(indicator_applied_x[i] != indicator_x) {
+            lv_obj_set_x(indicators[i], indicator_x);
+            indicator_applied_x[i] = indicator_x;
+        }
+        if(indicator_applied_width[i] != width) {
+            lv_obj_set_width(indicators[i], width);
+            indicator_applied_width[i] = width;
+        }
+        if(indicator_applied_opa[i] != opa) {
+            lv_obj_set_style_bg_opa(indicators[i], opa, 0);
+            indicator_applied_opa[i] = opa;
+        }
         indicator_x += width + HOME_INDICATOR_GAP;
     }
+    chrome_applied_valid = true;
 }
 
 static void layout(void)
@@ -281,6 +339,8 @@ lv_obj_t *crazypod_desktop_create(
     if(host != NULL)
         desktop_host = *host;
     (void)now;
+    chrome_applied_valid = false;
+    title_applied[0] = '\0';
     screen = lv_obj_create(NULL);
     crazypod_ui_widget_make_plain(screen);
     lv_obj_set_style_bg_color(
@@ -527,6 +587,10 @@ void crazypod_desktop_refresh_appearance(void)
     crazypod_now_capsule_refresh_material();
     crazypod_now_capsule_refresh_appearance();
     crazypod_desktop_native_invalidate(true);
+    /* Appearance/language changes can rename the selected
+     * app without changing its source string; force the
+     * chrome cache to reapply once. */
+    chrome_applied_valid = false;
     layout();
     if(desktop_host.refresh_corner_masks != NULL)
         desktop_host.refresh_corner_masks();

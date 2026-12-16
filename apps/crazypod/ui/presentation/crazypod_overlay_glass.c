@@ -93,6 +93,16 @@ static lv_obj_t *light_panel(
         lv_obj_set_style_border_color(
             panel, lv_color_hex(0x000000), 0);
         lv_obj_set_style_border_opa(panel, 14, 0);
+        /* Same soft shadow as the light notification
+         * toast, scaled up for the larger panel: a
+         * floating white card on a white page needs the
+         * lift to read as a popup. Static panel, so the
+         * shadow is drawn once, not per frame. */
+        lv_obj_set_style_shadow_width(panel, 16, 0);
+        lv_obj_set_style_shadow_offset_y(panel, 6, 0);
+        lv_obj_set_style_shadow_color(
+            panel, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_shadow_opa(panel, 40, 0);
     }
     return panel;
 }

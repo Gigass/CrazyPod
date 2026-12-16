@@ -38,6 +38,16 @@ static uint16_t sample_x_offset[NATIVE_MAX_ICON_SIZE];
 static uint16_t sample_x_next_offset[NATIVE_MAX_ICON_SIZE];
 static uint8_t sample_x_fraction[NATIVE_MAX_ICON_SIZE];
 static bool scaled_valid[CRAZYPOD_ICON_COUNT];
+/* Per-row fully opaque span of each scaled icon, computed
+ * once in prepare_scaled_icon(). The interior of an icon
+ * is opaque, so the per-frame draw packs those pixels
+ * directly instead of branching on alpha and occlusion
+ * for every pixel. span_last is exclusive; an empty span
+ * has span_first >= span_last. */
+static uint8_t scaled_span_first
+    [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
+static uint8_t scaled_span_last
+    [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
 static int scaled_size;
 static bool preserve_modal_underlay;
 static bool rendered_bounds_valid;
@@ -399,6 +409,44 @@ static bool prepare_scaled_icon(int app_index, int size)
         }
         source_y_q16 += source_y_step;
     }
+    for(y = 0; y < size; ++y) {
+        const uint8_t *row = scaled +
+            y * NATIVE_MAX_ICON_SIZE * 4;
+        int first = size;
+        int last = 0;
+
+        for(x = 0; x < size; ++x) {
+            if(row[x * 4 + 3] == 255) {
+                if(x < first)
+                    first = x;
+                last = x + 1;
+            }
+        }
+        /* A non-opaque hole inside the span would be
+         * packed as opaque by the fast path; shrink the
+         * span to the longest opaque run touching the
+         * row centre instead of trusting first/last. */
+        if(first < last) {
+            int centre = size / 2;
+
+            if(row[centre * 4 + 3] != 255) {
+                first = size;
+                last = 0;
+            }
+            else {
+                first = centre;
+                while(first > 0 &&
+                      row[(first - 1) * 4 + 3] == 255)
+                    --first;
+                last = centre + 1;
+                while(last < size &&
+                      row[last * 4 + 3] == 255)
+                    ++last;
+            }
+        }
+        scaled_span_first[app_index][y] = (uint8_t)first;
+        scaled_span_last[app_index][y] = (uint8_t)last;
+    }
     scaled_valid[app_index] = true;
     return true;
 }
@@ -425,22 +473,79 @@ static void draw_desktop_icon(int app_index, int center_x, int center_y,
         return;
     }
     source = scaled_icons[app_index];
+    if(overlay_active &&
+       left < overlay_right && left + size > overlay_left &&
+       top < overlay_bottom && top + size > overlay_top) {
+        /* A notification overlaps this icon: keep the
+         * exact per-pixel occlusion path. */
+        for(y = first_y; y < last_y; ++y) {
+            const uint8_t *source_pixel = source +
+                (y * NATIVE_MAX_ICON_SIZE + first_x) * 4;
+            fb_data *destination =
+                pixels + (top + y) * LCD_WIDTH + left + first_x;
+            int x;
+
+            for(x = first_x; x < last_x; ++x) {
+                int alpha = source_pixel[3];
+
+                if(alpha > 0 &&
+                   !pixel_occluded(left + x, top + y))
+                    *destination = blend_icon_premultiplied(
+                        source_pixel[2], source_pixel[1],
+                        source_pixel[0],
+                        alpha, *destination, 255);
+                source_pixel += 4;
+                ++destination;
+            }
+        }
+        return;
+    }
     for(y = first_y; y < last_y; ++y) {
-        const uint8_t *source_pixel = source +
-            (y * NATIVE_MAX_ICON_SIZE + first_x) * 4;
+        const uint8_t *row = source +
+            y * NATIVE_MAX_ICON_SIZE * 4;
         fb_data *destination =
-            pixels + (top + y) * LCD_WIDTH + left + first_x;
+            pixels + (top + y) * LCD_WIDTH + left;
+        int span_first = scaled_span_first[app_index][y];
+        int span_last = scaled_span_last[app_index][y];
         int x;
 
-        for(x = first_x; x < last_x; ++x) {
+        if(span_first < first_x)
+            span_first = first_x;
+        if(span_first > last_x)
+            span_first = last_x;
+        if(span_last < span_first)
+            span_last = span_first;
+        if(span_last > last_x)
+            span_last = last_x;
+        for(x = first_x; x < span_first; ++x) {
+            const uint8_t *source_pixel = row + x * 4;
             int alpha = source_pixel[3];
 
-            if(alpha > 0 && !pixel_occluded(left + x, top + y))
-                *destination = blend_icon_premultiplied(
-                    source_pixel[2], source_pixel[1], source_pixel[0],
-                    alpha, *destination, 255);
-            source_pixel += 4;
-            ++destination;
+            if(alpha > 0)
+                destination[x] = blend_icon_premultiplied(
+                    source_pixel[2], source_pixel[1],
+                    source_pixel[0], alpha,
+                    destination[x], 255);
+        }
+        /* Opaque interior: pack directly, no alpha load,
+         * no background read, no occlusion test. */
+        for(x = span_first; x < span_last; ++x) {
+            const uint8_t *source_pixel = row + x * 4;
+
+            destination[x] = LCD_RGBPACK(
+                source_pixel[2], source_pixel[1],
+                source_pixel[0]);
+        }
+        for(x = span_last > span_first ? span_last : span_first;
+            x < last_x; ++x) {
+            const uint8_t *source_pixel = row + x * 4;
+            int alpha = source_pixel[3];
+
+            if(alpha > 0)
+                destination[x] = blend_icon_premultiplied(
+                    source_pixel[2], source_pixel[1],
+                    source_pixel[0], alpha,
+                    destination[x], 255);
         }
     }
 }
