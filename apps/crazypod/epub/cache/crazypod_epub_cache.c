@@ -13,8 +13,12 @@
 
 #define EPUB_CACHE_MAGIC 0x43504550u
 #define EPUB_INFO_MAGIC 0x43504549u
-/* Version 6: lazy per-chapter text cache, 384 chapters. */
-#define EPUB_CACHE_VERSION 6u
+/* Version 7: richer HTML text extraction (named
+ * entities, list/table markers, image placeholders,
+ * paragraph indent); version 6 text must be
+ * re-extracted. Reading progress keeps its format;
+ * byte offsets shift slightly with the new markers. */
+#define EPUB_CACHE_VERSION 7u
 
 struct epub_cache_disk {
     uint32_t magic;

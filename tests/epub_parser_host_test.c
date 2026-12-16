@@ -82,22 +82,11 @@ static bool test_remove_tree(const char *root)
         !file_exists(directory);
 }
 
-static bool test_html_layout(const char *root)
+static bool html_extract(const char *root, const char *source,
+                         char *output, size_t size)
 {
-    static const char source[] =
-        "<html><head><title>Hidden title</title>"
-        "<style>hidden css</style></head><body>"
-        "<h1>Chapter &amp; One</h1>"
-        "<p> First   paragraph. </p>"
-        "<script>hidden script</script>"
-        "<section><p>Second<br/>line.</p>"
-        "<ul><li>Alpha</li><li>Beta</li></ul></section>"
-        "</body></html>";
-    static const char expected[] =
-        "Chapter & One\nFirst paragraph.\nSecond\nline.\nAlpha\nBeta";
     char input_path[MAX_PATH];
     char output_path[MAX_PATH];
-    char output[256];
     ssize_t count;
     int input;
     int result;
@@ -110,7 +99,8 @@ static bool test_html_layout(const char *root)
        (int)sizeof(output_path))
         return false;
     input = open(input_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if(input < 0 || !write_exact(input, source, sizeof(source) - 1)) {
+    if(input < 0 ||
+       !write_exact(input, source, strlen(source))) {
         if(input >= 0)
             close(input);
         return false;
@@ -131,14 +121,111 @@ static bool test_html_layout(const char *root)
         remove(input_path);
         return false;
     }
-    count = read(result, output, sizeof(output) - 1);
+    count = read(result, output, size - 1);
     close(result);
     remove(input_path);
     remove(output_path);
     if(count < 0)
         return false;
     output[count] = '\0';
-    return strcmp(output, expected) == 0;
+    return true;
+}
+
+#define FW "\xe3\x80\x80" /* full-width space U+3000 */
+
+static bool test_html_layout(const char *root)
+{
+    static const char source[] =
+        "<html><head><title>Hidden title</title>"
+        "<style>hidden css</style></head><body>"
+        "<h1>Chapter &amp; One</h1>"
+        "<p> First   paragraph. </p>"
+        "<script>hidden script</script>"
+        "<section><p>Second<br/>line.</p>"
+        "<ul><li>Alpha</li><li>Beta</li></ul></section>"
+        "</body></html>";
+    static const char expected[] =
+        "Chapter & One\n" FW FW "First paragraph.\n"
+        FW FW "Second\nline.\n"
+        "\xe2\x80\xa2 Alpha\n\xe2\x80\xa2 Beta";
+    char output[256];
+
+    return html_extract(root, source, output,
+                        sizeof(output)) &&
+        strcmp(output, expected) == 0;
+}
+
+/* Text-level content that used to be dropped or
+ * mangled: named entities, bare ampersands, table
+ * cells, list markers, quotes, scene breaks, image
+ * placeholders and ruby guides. */
+static bool test_html_content(const char *root)
+{
+    static const struct {
+        const char *source;
+        const char *expected;
+    } cases[] = {
+        { "<p>&ldquo;Hi&rsquo;s&rdquo; &mdash; a&middot;b"
+          " &copy; &frac12; &star; &larr;&rarr;"
+          " Tom &amp; Jerry &unknown;</p>",
+          FW FW "\xe2\x80\x9cHi\xe2\x80\x99s\xe2\x80\x9d"
+          " \xe2\x80\x94 a\xc2\xb7" "b \xc2\xa9 \xc2\xbd"
+          " \xe2\x98\x86 \xe2\x86\x90\xe2\x86\x92"
+          " Tom & Jerry ?" },
+        { "<p>Tom & Jerry; Spike &amp no semi; end &</p>"
+          "<p>R&D dept; ok</p>",
+          FW FW "Tom & Jerry; Spike &amp no semi; end &\n"
+          FW FW "R&D dept; ok" },
+        { "<table><tr><th>Name</th><th>Age</th></tr>"
+          "<tr><td>Ann</td><td>3</td></tr>"
+          "<tr><td>Bob</td><td></td><td>x</td></tr>"
+          "<tr><td>a</td><td><p>cell</p></td></tr>"
+          "</table>",
+          "Name | Age\nAnn | 3\nBob | x\na | cell" },
+        { "<ol start=\"3\"><li>three</li>"
+          "<li>four<ul><li>sub</li><li>sub2</li></ul></li>"
+          "<li value=\"9\">nine</li><li>ten</li></ol>",
+          "3. three\n4. four\n" FW "\xe2\x80\xa2 sub\n"
+          FW "\xe2\x80\xa2 sub2\n9. nine\n10. ten" },
+        { "<p>Before.</p>"
+          "<blockquote><p>Quoted.</p></blockquote><hr/>"
+          "<p><img src=\"a.jpg\""
+          " alt=\"A &quot;map&quot;\"/></p>"
+          "<p><img src=\"b.jpg\"/></p>"
+          "<p><ruby>\xe6\xbc\xa2<rt>\xe3\x81\x8b\xe3\x82\x93"
+          "</rt>\xe5\xad\x97<rp>(</rp>"
+          "<rt>\xe3\x81\x98</rt><rp>)</rp></ruby>end</p>"
+          "<h2>Next</h2><p>After.</p>",
+          FW FW "Before.\n" FW FW FW FW "Quoted.\n***\n"
+          FW FW "[\xe5\x9b\xbe\xef\xbc\x9a"
+          "A \"map\"]\n"
+          FW FW "[\xe5\x9b\xbe]\n"
+          FW FW "\xe6\xbc\xa2\xe5\xad\x97" "end\n\n"
+          "Next\n" FW FW "After." },
+        { "<p></p><ul><li></li><li>Only</li></ul>"
+          "<p>Tail</p>",
+          "\xe2\x80\xa2 Only\n" FW FW "Tail" },
+        { "<p>see <img alt=\"  a   b  \"/> here</p>"
+          "<dl><dt>Term</dt><dd>Def</dd></dl>",
+          FW FW "see [\xe5\x9b\xbe\xef\xbc\x9a" "a b]"
+          " here\nTerm\n" FW FW "Def" }
+    };
+    char output[512];
+    size_t i;
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if(!html_extract(root, cases[i].source, output,
+                         sizeof(output)) ||
+           strcmp(output, cases[i].expected) != 0) {
+            fprintf(stderr,
+                    "HTML content case %lu failed:\n"
+                    " got: %s\nwant: %s\n",
+                    (unsigned long)i, output,
+                    cases[i].expected);
+            return false;
+        }
+    }
+    return true;
 }
 
 static bool test_directory_book(const char *root, const char *book)
@@ -283,6 +370,10 @@ int main(int argc, char **argv)
     }
     if(!test_html_layout(argv[1])) {
         fprintf(stderr, "HTML reading layout failed\n");
+        return 1;
+    }
+    if(!test_html_content(argv[1])) {
+        fprintf(stderr, "HTML content extraction failed\n");
         return 1;
     }
     if(snprintf(output_path, sizeof(output_path),
