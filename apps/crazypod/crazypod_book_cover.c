@@ -3,10 +3,12 @@
 #ifdef IPOD_6G
 
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "bmp.h"
 #include "core_alloc.h"
+#include "file.h"
 #include "jpeg_load.h"
 #include "src/misc/cache/instance/lv_image_cache.h"
 
@@ -14,13 +16,36 @@
 #include "crazypod_books.h"
 #include "crazypod_image.h"
 
-#define BOOK_COVER_SLOTS 4
+/* 16 slots: scrolling a library shelf revisits covers
+ * well past the old 4-slot FIFO, which re-decoded the
+ * JPEG on almost every pass. 16 * 72 * 101 * 2 bytes of
+ * RGB565 is ~227 KiB of BSS. */
+#define BOOK_COVER_SLOTS 16
 #define BOOK_COVER_WIDTH 72
 #define BOOK_COVER_HEIGHT 101
 #define BOOK_COVER_DECODE_EXTRA (64 * 1024)
 
+/* On-disk thumbnail: canonical 72x101 RGB565 beside the
+ * persisted cover file ("<cover>.thumb"), so a cold boot
+ * reads ~14.5 KiB instead of decoding the full JPEG.
+ * Header-validated like the music artwork cache; a torn
+ * or stale entry is rebuilt from the cover. */
+#define BOOK_COVER_THUMB_MAGIC 0x43504254u
+#define BOOK_COVER_THUMB_VERSION 1u
+
+struct book_cover_thumb_header {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t key;
+    uint32_t data_size;
+    uint32_t checksum;
+    uint16_t width;
+    uint16_t height;
+};
+
 struct book_cover_slot {
     uint32_t key;
+    uint32_t last_used;
     bool valid;
     bool failed;
     lv_image_dsc_t descriptor;
@@ -28,7 +53,7 @@ struct book_cover_slot {
 };
 
 static struct book_cover_slot cover_slots[BOOK_COVER_SLOTS];
-static int next_cover_slot;
+static uint32_t cover_use_counter;
 
 static uint32_t path_hash(const char *path)
 {
@@ -39,6 +64,134 @@ static uint32_t path_hash(const char *path)
         hash *= 16777619u;
     }
     return hash;
+}
+
+static bool cover_read_exact(int fd, void *buffer, size_t size)
+{
+    unsigned char *cursor = buffer;
+
+    while(size > 0) {
+        ssize_t count = read(fd, cursor, size);
+
+        if(count <= 0)
+            return false;
+        cursor += count;
+        size -= (size_t)count;
+    }
+    return true;
+}
+
+static bool cover_write_exact(
+    int fd, const void *buffer, size_t size)
+{
+    const unsigned char *cursor = buffer;
+
+    while(size > 0) {
+        ssize_t count = write(fd, cursor, size);
+
+        if(count <= 0)
+            return false;
+        cursor += count;
+        size -= (size_t)count;
+    }
+    return true;
+}
+
+static uint32_t cover_checksum(const void *data, size_t size)
+{
+    const unsigned char *bytes = data;
+    uint32_t hash = 2166136261u;
+    size_t i;
+
+    for(i = 0; i < size; ++i) {
+        hash ^= bytes[i];
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static bool cover_thumb_path(
+    const char *cover_path, char *path, size_t size)
+{
+    int result = snprintf(path, size, "%s.thumb", cover_path);
+
+    return result >= 0 && (size_t)result < size;
+}
+
+static bool cover_thumb_load(
+    const char *cover_path, uint32_t key,
+    struct book_cover_slot *slot)
+{
+    struct book_cover_thumb_header header;
+    char path[MAX_PATH];
+    int fd;
+    bool valid;
+
+    if(!cover_thumb_path(cover_path, path, sizeof(path)))
+        return false;
+    fd = open(path, O_RDONLY);
+    if(fd < 0)
+        return false;
+    valid = cover_read_exact(fd, &header, sizeof(header)) &&
+        header.magic == BOOK_COVER_THUMB_MAGIC &&
+        header.version == BOOK_COVER_THUMB_VERSION &&
+        header.key == key &&
+        header.width > 0 &&
+        header.width <= BOOK_COVER_WIDTH &&
+        header.height > 0 &&
+        header.height <= BOOK_COVER_HEIGHT &&
+        header.data_size ==
+            (uint32_t)header.width * header.height *
+                sizeof(fb_data) &&
+        filesize(fd) ==
+            (off_t)(sizeof(header) + header.data_size) &&
+        cover_read_exact(
+            fd, slot->pixels, header.data_size) &&
+        cover_checksum(slot->pixels, header.data_size) ==
+            header.checksum;
+    close(fd);
+    if(!valid)
+        return false;
+    return crazypod_image_configure_rgb565(
+        &slot->descriptor, slot->pixels,
+        header.width, header.height);
+}
+
+static void cover_thumb_store(
+    const char *cover_path, uint32_t key,
+    const struct book_cover_slot *slot)
+{
+    struct book_cover_thumb_header header;
+    char path[MAX_PATH];
+    char temporary[MAX_PATH];
+    int fd;
+    bool complete;
+
+    if(!cover_thumb_path(cover_path, path, sizeof(path)) ||
+       snprintf(temporary, sizeof(temporary),
+                "%s.tmp", path) >= (int)sizeof(temporary))
+        return;
+    memset(&header, 0, sizeof(header));
+    header.magic = BOOK_COVER_THUMB_MAGIC;
+    header.version = BOOK_COVER_THUMB_VERSION;
+    header.key = key;
+    header.width = (uint16_t)slot->descriptor.header.w;
+    header.height = (uint16_t)slot->descriptor.header.h;
+    header.data_size =
+        (uint32_t)header.width * header.height *
+            sizeof(fb_data);
+    header.checksum =
+        cover_checksum(slot->pixels, header.data_size);
+    fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if(fd < 0)
+        return;
+    /* No fsync: rebuildable cache, header checksum
+     * rejects a torn write and the cover is re-decoded. */
+    complete = cover_write_exact(fd, &header, sizeof(header)) &&
+        cover_write_exact(fd, slot->pixels, header.data_size);
+    close(fd);
+    if(!complete || rename(temporary, path) < 0)
+        remove(temporary);
 }
 
 static int ascii_lower(int value)
@@ -63,8 +216,7 @@ static bool extension_is(const char *path, const char *wanted)
     return *dot == '\0' && *wanted == '\0';
 }
 
-static bool decode_cover(const char *path, struct book_cover_slot *slot,
-                         int max_width, int max_height)
+static bool decode_cover(const char *path, struct book_cover_slot *slot)
 {
     struct bitmap bitmap;
     fb_data *decode_buffer;
@@ -85,8 +237,12 @@ static bool decode_cover(const char *path, struct book_cover_slot *slot,
         return false;
     decode_buffer = core_get_data(decode_handle);
     memset(&bitmap, 0, sizeof(bitmap));
-    bitmap.width = max_width;
-    bitmap.height = max_height;
+    /* Always decode the canonical thumbnail size; the
+     * preview scales down for smaller boxes. Keying the
+     * cache by requested size decoded the same cover
+     * twice (70x86 shelf and 72x101 preview). */
+    bitmap.width = BOOK_COVER_WIDTH;
+    bitmap.height = BOOK_COVER_HEIGHT;
     bitmap.data = (unsigned char *)decode_buffer;
 
     crazypod_image_decode_lock();
@@ -126,46 +282,61 @@ const lv_image_dsc_t *crazypod_book_cover_get(
 {
     const struct crazypod_book *book;
     uint32_t key;
-    struct book_cover_slot *slot;
+    struct book_cover_slot *slot = NULL;
     int i;
 
-    if(max_width <= 0 || max_width > BOOK_COVER_WIDTH ||
-       max_height <= 0 || max_height > BOOK_COVER_HEIGHT ||
-       !crazypod_book_probe(book_index))
-        return NULL;
+    (void)max_width;
+    (void)max_height;
+    /* No probe here: this runs inside list/preview
+     * rendering. The deferred probe fills cover_path and
+     * triggers a re-render; until then the placeholder
+     * cover is shown instead of blocking the scroll. */
     book = crazypod_book_get(book_index);
     if(book == NULL || book->cover_path[0] == '\0')
         return NULL;
 
     key = path_hash(book->cover_path) ^
-        book->size ^ (book->mtime * 16777619u) ^
-        ((uint32_t)max_width << 16) ^ (uint32_t)max_height;
+        book->size ^ (book->mtime * 16777619u);
     for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
-        if(cover_slots[i].key == key && cover_slots[i].valid)
+        if(cover_slots[i].key != key)
+            continue;
+        cover_slots[i].last_used = ++cover_use_counter;
+        if(cover_slots[i].valid)
             return &cover_slots[i].descriptor;
         /* A cover that failed to decode (including PNG,
          * which the decoder does not support) must not be
          * retried on every list render. */
-        if(cover_slots[i].key == key && cover_slots[i].failed)
+        if(cover_slots[i].failed)
             return NULL;
     }
 
-    slot = &cover_slots[next_cover_slot];
-    next_cover_slot =
-        (next_cover_slot + 1) % BOOK_COVER_SLOTS;
+    /* LRU eviction, preferring a never-used slot. */
+    for(i = 0; i < BOOK_COVER_SLOTS; ++i) {
+        if(!cover_slots[i].valid && !cover_slots[i].failed) {
+            slot = &cover_slots[i];
+            break;
+        }
+        if(slot == NULL ||
+           cover_slots[i].last_used < slot->last_used)
+            slot = &cover_slots[i];
+    }
     if(slot->valid)
         lv_image_cache_drop(&slot->descriptor);
     slot->valid = false;
     slot->failed = false;
     slot->key = key;
-    if(!decode_cover(
-           book->cover_path, slot, max_width, max_height)) {
+    slot->last_used = ++cover_use_counter;
+    if(cover_thumb_load(book->cover_path, key, slot)) {
+        slot->valid = true;
+        return &slot->descriptor;
+    }
+    if(!decode_cover(book->cover_path, slot)) {
         slot->failed = true;
         return NULL;
     }
     slot->valid = true;
+    cover_thumb_store(book->cover_path, key, slot);
     return &slot->descriptor;
 }
-
 
 #endif

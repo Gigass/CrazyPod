@@ -405,7 +405,7 @@ void crazypod_books_preview_render(
     char detail_text[64];
 
     if(index >= 0 && state->route != BOOKS_ROUTE_MENU)
-        crazypod_book_probe(index);
+        crazypod_books_feature_request_probe(index);
     book = crazypod_book_get(index);
     crazypod_books_feature_item_title(
         state, state->selected, &title);

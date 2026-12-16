@@ -257,9 +257,11 @@ bool crazypod_epub_cache_load_info(
         info_disk.source_size == source_size &&
         info_disk.source_mtime == source_mtime &&
         strcmp(info_disk.source_path, source_path) == 0 &&
-        info_disk.checksum == info_checksum(&info_disk) &&
-        (info_disk.cover_path[0] == '\0' ||
-         file_exists(info_disk.cover_path));
+        info_disk.checksum == info_checksum(&info_disk);
+    /* No file_exists(cover_path) stat on the probe-hit
+     * path: it ran per book while scrolling. A missing
+     * cover file degrades to the placeholder (or the
+     * thumbnail cache beside it still hits). */
     close(fd);
     if(!valid)
         return false;
@@ -294,7 +296,9 @@ void crazypod_epub_cache_remove(const char *source_path)
 {
     static const char *const suffixes[] = {
         ".txt", ".meta", ".info", ".tmp", ".cover.tmp",
-        ".cover.jpg", ".cover.jpeg", ".cover.bmp", ".cover.png"
+        ".cover.jpg", ".cover.jpeg", ".cover.bmp", ".cover.png",
+        ".cover.jpg.thumb", ".cover.jpeg.thumb",
+        ".cover.bmp.thumb", ".cover.png.thumb"
     };
     uint32_t hash;
     char path[MAX_PATH];

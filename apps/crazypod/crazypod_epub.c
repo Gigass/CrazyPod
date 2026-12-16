@@ -1126,8 +1126,20 @@ bool crazypod_epub_probe(const char *epub_path,
     crazypod_epub_cache_ensure_directory();
     crazypod_epub_cache_paths(epub_path, &paths);
     if(crazypod_epub_cache_load_info(
-           epub_path, source_size, source_mtime, paths.info, &info))
-        goto publish;
+           epub_path, source_size, source_mtime, paths.info, &info)) {
+        /* Cache hit: publish directly. The old path fell
+         * through to remove_tree(probe_root) below, a FAT
+         * directory walk on every probe even when nothing
+         * was extracted. */
+        if(title != NULL && title_size > 0)
+            snprintf(title, title_size, "%s", info.title);
+        if(author != NULL && author_size > 0)
+            snprintf(author, author_size, "%s", info.author);
+        if(cover_path != NULL && cover_path_size > 0)
+            snprintf(cover_path, cover_path_size,
+                     "%s", info.cover_path);
+        return true;
+    }
 
     if(!directory_book) {
         crazypod_epub_extraction_remove_tree(paths.probe_root);
@@ -1310,7 +1322,6 @@ bool crazypod_epub_prepare(const char *epub_path,
              epub_path, source_size, source_mtime,
              paths.info, &info) &&
          info.cover_path[0] != '\0' &&
-         file_exists(info.cover_path) &&
          snprintf(cache_book.cover_path,
                   sizeof(cache_book.cover_path),
                   "%s", info.cover_path) > 0))

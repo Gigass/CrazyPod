@@ -298,8 +298,10 @@ void crazypod_runtime_services_tick(
      * pass waits out the ~340 ms transition. */
     if(!locked &&
        (crazypod_books_feature_opening_pending() ||
-        !crazypod_scene_transition_active()))
-        crazypod_books_feature_service_background();
+        !crazypod_scene_transition_active()) &&
+       crazypod_books_feature_service_background(now) &&
+       routed && !crazypod_choice_coordinator_visible())
+        render_route(false);
     if(!locked && routed && crazypod_organizer_feature_service(
            state->route, now, HZ) &&
        !crazypod_choice_coordinator_visible())
