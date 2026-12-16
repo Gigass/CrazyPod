@@ -58,6 +58,7 @@ static struct {
  * input-quiet period the workflow already defines. */
 #define IMAGE_CURRENT_SETTLE_TICKS \
     ((HZ / 8) > 0 ? (HZ / 8) : 1)
+static void reader_image_retain(void);
 static long image_input_tick;
 static bool image_input_seen;
 
