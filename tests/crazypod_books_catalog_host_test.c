@@ -286,6 +286,11 @@ bool crazypod_epub_first_pages_step(
     return true;
 }
 
+void crazypod_epub_background_anchor(uint32_t offset)
+{
+    (void)offset;
+}
+
 bool crazypod_epub_background_step(void)
 {
     return false;
@@ -416,14 +421,21 @@ int main(void)
     assert(crazypod_book_get(0)->content_size == 900);
     assert(crazypod_book_prepare(0));
 
-    /* Page turns only mark progress dirty; flush persists. */
+    /* Page turns only mark progress dirty; the periodic
+     * checkpoint rotates records without fsync, and the
+     * durable flush afterwards still syncs once. */
     fsync_call_count = 0;
     assert(crazypod_book_set_progress(0, 42));
     assert(crazypod_books_progress_dirty());
     assert(!library.exists && fsync_call_count == 0);
-    assert(crazypod_books_flush_progress());
+    assert(crazypod_books_checkpoint_progress());
     assert(!crazypod_books_progress_dirty());
-    assert(library.exists && fsync_call_count == 1);
+    assert(library.exists && fsync_call_count == 0);
+    assert(crazypod_books_flush_progress());
+    assert(fsync_call_count == 1);
+    /* A second flush with nothing pending is a no-op. */
+    assert(crazypod_books_flush_progress());
+    assert(fsync_call_count == 1);
 
     /* The previous record is kept as a backup: a torn main
      * file falls back to it instead of losing progress. */

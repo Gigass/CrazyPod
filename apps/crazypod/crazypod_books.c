@@ -82,6 +82,7 @@ static bool books_scan_loaded;
 static bool books_scan_dirty;
 static int active_epub_index = -1;
 static bool progress_dirty;
+static bool progress_unsynced;
 static bool books_state_directory_ready;
 /* One open page file, reused across page turns instead of
  * an open/close (FAT directory walk) for every page. */
@@ -485,7 +486,7 @@ static int open_state_temp(const char *path)
     return fd;
 }
 
-static bool state_save(void)
+static bool state_save_ex(bool sync)
 {
     int fd;
     bool success;
@@ -498,7 +499,13 @@ static bool state_save(void)
     if(fd < 0)
         return false;
     success = write_exact(fd, &persisted, sizeof(persisted));
-    if(fsync(fd) < 0)
+    /* The periodic reader checkpoint skips the fsync: the
+     * temp/backup/main rotation still leaves a valid record
+     * (newest checksum-valid wins on load), and lock,
+     * shutdown and leaving the reader re-save with fsync
+     * before the latest position must be durable. Every
+     * other save (bookmark, favorite, settings) syncs. */
+    if(sync && fsync(fd) < 0)
         success = false;
     close(fd);
     if(!success) {
@@ -515,7 +522,13 @@ static bool state_save(void)
         return false;
     }
     progress_dirty = false;
+    progress_unsynced = !sync;
     return true;
+}
+
+static bool state_save(void)
+{
+    return state_save_ex(true);
 }
 
 bool crazypod_books_progress_dirty(void)
@@ -525,7 +538,17 @@ bool crazypod_books_progress_dirty(void)
 
 bool crazypod_books_flush_progress(void)
 {
-    return !progress_dirty || state_save();
+    /* Durable flush (lock, screen-off, shutdown, leaving
+     * the reader, USB): also re-save a checkpoint that was
+     * written without fsync, so the latest position is on
+     * stable storage, not just in the disk cache. */
+    return (!progress_dirty && !progress_unsynced) ||
+        state_save_ex(true);
+}
+
+bool crazypod_books_checkpoint_progress(void)
+{
+    return !progress_dirty || state_save_ex(false);
 }
 
 static const char *extension(const char *path)
@@ -847,6 +870,7 @@ void crazypod_books_init(void)
 
     close_page_fd();
     progress_dirty = false;
+    progress_unsynced = false;
     scan_snapshot_count = 0;
     mkdir(BOOKS_DIRECTORY);
     reset_book_catalog();
@@ -1137,6 +1161,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
                    &chapter_size))
                 return false;
         }
+        crazypod_epub_background_anchor(offset);
         source_path = epub_path;
         /* Read at the local offset; next_offset is
          * translated back below. */

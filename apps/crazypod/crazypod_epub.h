@@ -44,8 +44,11 @@ bool crazypod_epub_ensure_range(
 bool crazypod_epub_first_pages_step(
     uint32_t offset, uint32_t byte_count,
     uint32_t *ready_bytes, bool *done);
-/* One background slice: extract the next pending chapter.
- * Returns true while more chapters remain. */
+/* Point the background pass at the reading position: it
+ * only pre-extracts that chapter and the next eight. */
+void crazypod_epub_background_anchor(uint32_t offset);
+/* One background slice: extract the next pending chapter
+ * inside the anchored window. True while more remain. */
 bool crazypod_epub_background_step(void);
 bool crazypod_epub_background_pending(void);
 void crazypod_epub_text_path(const char *epub_path,

@@ -118,6 +118,16 @@ static char prepared_extract_root[MAX_PATH];
 static bool chapter_extracted[EPUB_CHAPTER_MAX];
 static uint32_t chapter_text_sizes[EPUB_CHAPTER_MAX];
 static int background_cursor;
+static int background_anchor;
+/* Background extraction only pre-reads the chapters just
+ * ahead of the reading position (current chapter plus the
+ * next eight). Scanning from chapter 0 to the end of a
+ * complete-series book kept the mechanical disk busy for
+ * minutes on every route, competing with page turns and
+ * list scrolling for the same HDD. Chapters beyond the
+ * window extract on demand (priority path) or when the
+ * anchor advances into them. */
+#define BACKGROUND_WINDOW_CHAPTERS 9
 
 static bool source_is_directory_book(const char *epub_path)
 {
@@ -139,6 +149,7 @@ void crazypod_epub_forget_cached_state(void)
     cached_fingerprint_valid = false;
     prepared_valid = false;
     background_cursor = 0;
+    background_anchor = 0;
     memset(chapter_extracted, 0, sizeof(chapter_extracted));
     crazypod_epub_cache_reset_directory();
 }
@@ -638,6 +649,7 @@ static bool parse_spine(const char *root, const char *opf_path)
     memset(chapter_extracted, 0, sizeof(chapter_extracted));
     memset(chapter_text_sizes, 0, sizeof(chapter_text_sizes));
     background_cursor = 0;
+    background_anchor = 0;
     navigation_chapter_hint = 0;
     if(!read_text_file(opf_path))
         return false;
@@ -819,6 +831,34 @@ bool crazypod_epub_ensure_chapter(
     return true;
 }
 
+static int background_window_end(void)
+{
+    int end = background_anchor + BACKGROUND_WINDOW_CHAPTERS;
+
+    return end < epub_chapter_count ? end : epub_chapter_count;
+}
+
+void crazypod_epub_background_anchor(uint32_t offset)
+{
+    int chapter = (int)(offset /
+        CRAZYPOD_EPUB_CHAPTER_STRIDE);
+
+    if(epub_chapter_count > 0 &&
+       chapter >= epub_chapter_count)
+        chapter = epub_chapter_count - 1;
+    if(chapter < 0)
+        chapter = 0;
+    if(chapter == background_anchor)
+        return;
+    background_anchor = chapter;
+    /* Keep an in-window cursor (it is ahead of the reader
+     * and still useful); restart at the anchor when the
+     * reader jumped outside the window being prepared. */
+    if(background_cursor < background_anchor ||
+       background_cursor >= background_window_end())
+        background_cursor = background_anchor;
+}
+
 bool crazypod_epub_ensure_range(
     uint32_t offset, uint32_t byte_count)
 {
@@ -830,6 +870,7 @@ bool crazypod_epub_ensure_range(
 
     if(!prepared_valid || epub_chapter_count == 0)
         return false;
+    crazypod_epub_background_anchor(offset);
     if(chapter >= epub_chapter_count)
         chapter = epub_chapter_count - 1;
     while(chapter < epub_chapter_count &&
@@ -871,6 +912,7 @@ bool crazypod_epub_first_pages_step(
         return false;
     }
     if(!slice_active || slice_offset != offset) {
+        crazypod_epub_background_anchor(offset);
         slice_offset = offset;
         slice_chapter = (int)(offset /
             CRAZYPOD_EPUB_CHAPTER_STRIDE);
@@ -913,18 +955,19 @@ bool crazypod_epub_first_pages_step(
 bool crazypod_epub_background_pending(void)
 {
     return prepared_valid &&
-        background_cursor < epub_chapter_count;
+        background_cursor < background_window_end();
 }
 
 bool crazypod_epub_background_step(void)
 {
     int checks = 0;
+    int window_end = background_window_end();
 
     if(!crazypod_epub_background_pending())
         return false;
     /* Skip chapters an earlier session already cached,
      * but bound the stat burst per slice. */
-    while(background_cursor < epub_chapter_count &&
+    while(background_cursor < window_end &&
           checks < 16) {
         char path[MAX_PATH];
         uint32_t size;
@@ -944,7 +987,7 @@ bool crazypod_epub_background_step(void)
         chapter_text_sizes[background_cursor] = size;
         ++background_cursor;
     }
-    if(background_cursor >= epub_chapter_count)
+    if(background_cursor >= window_end)
         return false;
     if(checks >= 16)
         return true;
@@ -956,7 +999,7 @@ bool crazypod_epub_background_step(void)
         background_cursor, NULL, 0, NULL);
     chapter_extracted[background_cursor] = true;
     ++background_cursor;
-    return background_cursor < epub_chapter_count;
+    return background_cursor < window_end;
 }
 
 static bool save_chapter_paths(const char *metadata_path)
@@ -1002,6 +1045,7 @@ static bool load_chapter_paths(
     memset(chapter_extracted, 0, sizeof(chapter_extracted));
     memset(chapter_text_sizes, 0, sizeof(chapter_text_sizes));
     background_cursor = 0;
+    background_anchor = 0;
     while((read_count = read(
                fd, buffer + used,
                sizeof(buffer) - used)) > 0) {

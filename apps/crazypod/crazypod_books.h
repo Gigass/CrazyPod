@@ -73,6 +73,9 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
 bool crazypod_book_set_progress(int index, uint32_t offset);
 bool crazypod_books_progress_dirty(void);
 bool crazypod_books_flush_progress(void);
+/* Periodic checkpoint: same rotation, no fsync. The
+ * durable flush above still syncs the latest position. */
+bool crazypod_books_checkpoint_progress(void);
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset);
 bool crazypod_book_toggle_favorite(int index);
 bool crazypod_book_probe(int index);

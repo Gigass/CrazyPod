@@ -19,8 +19,9 @@ void crazypod_book_reader_input_handle(
             event->base == BUTTON_SCROLL_FWD ? 1 : -1;
 
         count = crazypod_input_wheel_steps(event, 12);
-        while(count-- > 0)
-            changed = actions->turn_page(direction) || changed;
+        /* One merged jump: only the final page is loaded
+         * into the session, progress is written once. */
+        changed = actions->turn_pages(direction, count);
     }
     else if(event->base == BUTTON_RIGHT)
         changed = actions->turn_page(1);

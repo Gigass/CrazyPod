@@ -59,6 +59,8 @@ int crazypod_books_feature_reader_wait_ticks(
 bool crazypod_books_feature_service_reader(
     const struct route_state *state, long now);
 void crazypod_books_feature_flush_progress(void);
+/* Page-turn/scroll input: background extraction yields. */
+void crazypod_books_feature_note_input(long now);
 /* Background chapter extraction slice (main loop). */
 void crazypod_books_feature_service_background(void);
 bool crazypod_books_feature_opening_pending(void);

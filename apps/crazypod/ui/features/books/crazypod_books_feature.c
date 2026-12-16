@@ -494,15 +494,16 @@ bool crazypod_books_feature_service_reader(
 {
     if(state == NULL || state->route != BOOKS_ROUTE_READER)
         return false;
-    /* Page turns only mark progress dirty; checkpoint it here
-     * instead of fsyncing on every page. */
+    /* Page turns only mark progress dirty; checkpoint it
+     * here (rotation without fsync) instead of syncing on
+     * every page. Lock/shutdown/exit flush durably. */
     if(!crazypod_books_progress_dirty())
         reader_view.progress_flush_tick = 0;
     else if(reader_view.progress_flush_tick == 0)
         reader_view.progress_flush_tick =
             now + READER_PROGRESS_FLUSH_TICKS;
     else if(!TIME_BEFORE(now, reader_view.progress_flush_tick)) {
-        (void)crazypod_books_flush_progress();
+        (void)crazypod_books_checkpoint_progress();
         reader_view.progress_flush_tick =
             crazypod_books_progress_dirty()
                 ? now + READER_PROGRESS_FLUSH_TICKS : 0;
@@ -543,6 +544,11 @@ int crazypod_books_feature_background_wait_ticks(
     if(crazypod_books_workflow_opening_pending())
         return opening_wait_ticks;
     return crazypod_books_workflow_background_wait_ticks(now);
+}
+
+void crazypod_books_feature_note_input(long now)
+{
+    crazypod_books_workflow_note_input(now);
 }
 
 void crazypod_books_feature_flush_progress(void)
@@ -621,6 +627,7 @@ bool crazypod_books_feature_handle_input(
 {
     const struct crazypod_book_reader_input_actions actions = {
         .turn_page = crazypod_book_session_turn,
+        .turn_pages = crazypod_book_session_turn_pages,
         .refresh = refresh_reader,
         .show_actions = show_reader_actions,
         .toggle_bookmark = toggle_bookmark,

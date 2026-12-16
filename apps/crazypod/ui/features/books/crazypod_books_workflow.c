@@ -264,11 +264,25 @@ static uint32_t opening_offset;
 static bool opening_ready;
 static long opening_started_tick;
 static long background_last_tick;
+static long last_input_tick;
+static bool input_seen;
 
 /* Background chapter slices are paced half a second apart;
  * the main loop sleeps until the next slice is due. */
 #define BACKGROUND_SLICE_INTERVAL_TICKS \
     ((HZ / 2) > 0 ? (HZ / 2) : 1)
+
+/* After a page turn or list scroll the reader owns the
+ * disk: background slices wait out this quiet period so
+ * extraction never queues ahead of the next flip. */
+#define BACKGROUND_INPUT_QUIET_TICKS \
+    ((HZ * 3 / 2) > 0 ? (HZ * 3 / 2) : 1)
+
+void crazypod_books_workflow_note_input(long now)
+{
+    last_input_tick = now;
+    input_seen = true;
+}
 
 /* Opening diagnostics write one line per slice to the
  * mechanical disk; that is useful while debugging the
@@ -361,6 +375,10 @@ bool crazypod_books_workflow_background_due(void)
     if(workflow_host.now == NULL)
         return true;
     now = workflow_host.now();
+    if(input_seen &&
+       now - last_input_tick <
+           BACKGROUND_INPUT_QUIET_TICKS)
+        return false;
     /* One chapter slice can take a noticeable fraction
      * of a second on the mechanical disk. Pace slices
      * half a second apart so page turns and wheel input
@@ -377,16 +395,23 @@ bool crazypod_books_workflow_background_due(void)
 
 int crazypod_books_workflow_background_wait_ticks(long now)
 {
-    long remaining;
+    long remaining = 1;
+    long quiet;
 
-    if(background_last_tick == 0)
-        return 1;
-    remaining = background_last_tick +
-        BACKGROUND_SLICE_INTERVAL_TICKS - now;
-    if(remaining < 1)
-        return 1;
-    if(remaining > BACKGROUND_SLICE_INTERVAL_TICKS)
-        return BACKGROUND_SLICE_INTERVAL_TICKS;
+    if(background_last_tick != 0) {
+        remaining = background_last_tick +
+            BACKGROUND_SLICE_INTERVAL_TICKS - now;
+        if(remaining < 1)
+            remaining = 1;
+        if(remaining > BACKGROUND_SLICE_INTERVAL_TICKS)
+            remaining = BACKGROUND_SLICE_INTERVAL_TICKS;
+    }
+    if(input_seen) {
+        quiet = last_input_tick +
+            BACKGROUND_INPUT_QUIET_TICKS - now;
+        if(quiet > remaining)
+            remaining = quiet;
+    }
     return (int)remaining;
 }
 

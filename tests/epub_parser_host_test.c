@@ -205,6 +205,60 @@ static bool test_directory_book(const char *root, const char *book)
         crazypod_epub_directory_is_book(book);
 }
 
+/* Background extraction must stay inside the anchored
+ * window (current chapter + 8), not scan a 301-chapter
+ * book end to end competing with page turns. */
+static bool test_background_window(const char *root)
+{
+    int slices = 0;
+
+    snprintf(prepared_chapter_dir,
+             sizeof(prepared_chapter_dir),
+             "%s/.crazypod-window-chapters", root);
+    mkdir(prepared_chapter_dir);
+    epub_chapter_count = 301;
+    memset(chapter_extracted, 0, sizeof(chapter_extracted));
+    memset(chapter_text_sizes, 0, sizeof(chapter_text_sizes));
+    background_cursor = 0;
+    background_anchor = 0;
+    prepared_is_directory = true;
+    prepared_valid = true;
+    crazypod_epub_background_anchor(
+        100u * CRAZYPOD_EPUB_CHAPTER_STRIDE);
+    if(background_cursor != 100 ||
+       !crazypod_epub_background_pending())
+        return false;
+    while(crazypod_epub_background_pending()) {
+        (void)crazypod_epub_background_step();
+        if(++slices > 301)
+            return false;
+    }
+    /* Exactly the 9 window chapters were touched. */
+    if(slices != 9 || background_cursor != 109 ||
+       chapter_extracted[109] || chapter_extracted[200] ||
+       chapter_extracted[0])
+        return false;
+    printf("background_window_slices=%d cursor=%d\n",
+           slices, background_cursor);
+    /* Advancing the anchor reopens a fresh window. */
+    crazypod_epub_background_anchor(
+        200u * CRAZYPOD_EPUB_CHAPTER_STRIDE);
+    slices = 0;
+    while(crazypod_epub_background_pending()) {
+        (void)crazypod_epub_background_step();
+        if(++slices > 301)
+            return false;
+    }
+    if(slices != 9 || background_cursor != 209)
+        return false;
+    prepared_valid = false;
+    epub_chapter_count = 0;
+    background_cursor = 0;
+    background_anchor = 0;
+    memset(chapter_extracted, 0, sizeof(chapter_extracted));
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     char opf_path[MAX_PATH];
@@ -218,6 +272,10 @@ int main(int argc, char **argv)
                 " [DIRECTORY_BOOK.epub]\n",
                 argv[0]);
         return 2;
+    }
+    if(!test_background_window(argv[1])) {
+        fprintf(stderr, "background window failed\n");
+        return 1;
     }
     if(!test_remove_tree(argv[1])) {
         fprintf(stderr, "safe temporary tree cleanup failed\n");

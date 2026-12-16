@@ -135,6 +135,91 @@ bool crazypod_book_session_turn(int direction)
     return true;
 }
 
+bool crazypod_book_session_turn_pages(int direction, int count)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(selected_index);
+    uint32_t target;
+    int steps = 0;
+
+    if(book == NULL || count <= 0)
+        return false;
+    if(count == 1)
+        return crazypod_book_session_turn(direction);
+    if(count > HISTORY_CAPACITY)
+        count = HISTORY_CAPACITY;
+    if(direction > 0) {
+        /* Exact page boundaries need each intermediate
+         * page's pagination, but only the final page is
+         * loaded into the session and progress is written
+         * once, instead of a full turn per wheel step. */
+        static char scratch[2048];
+        uint32_t leaving[HISTORY_CAPACITY];
+        uint32_t current = page_offset;
+        uint32_t next = next_offset;
+
+        target = page_offset;
+        while(steps < count) {
+            uint32_t probe_next = next;
+
+            if(next <= current ||
+               (book->content_size > 0 &&
+                next >= book->content_size))
+                break;
+            leaving[steps++] = current;
+            target = next;
+            if(steps >= count)
+                break;
+            if(!crazypod_book_read_page(
+                   selected_index, target, scratch,
+                   sizeof(scratch), &probe_next) ||
+               probe_next <= target)
+                break;
+            current = target;
+            next = probe_next;
+        }
+        if(steps == 0 ||
+           !crazypod_book_session_load(
+               selected_index, target))
+            return false;
+        {
+            int i;
+
+            for(i = 0; i < steps; ++i)
+                history_push(leaving[i]);
+        }
+    }
+    else {
+        if(page_offset == 0)
+            return false;
+        if(history_count < count) {
+            int found = 0;
+
+            /* Rebuild a full history window so the merged
+             * jump can pop several pages at once; fall
+             * back to whatever history already exists. */
+            if(crazypod_book_previous_pages(
+                   selected_index, page_offset, history,
+                   HISTORY_CAPACITY, &found) &&
+               found > history_count)
+                history_count = found;
+        }
+        if(history_count == 0)
+            return false;
+        steps = count < history_count
+            ? count : history_count;
+        target = history[history_count - steps];
+        if(target >= page_offset ||
+           !crazypod_book_session_load(
+               selected_index, target))
+            return false;
+        history_count -= steps;
+    }
+    crazypod_book_set_progress(selected_index, target);
+    crazypod_state_mark_dirty();
+    return true;
+}
+
 int crazypod_book_session_index(void)
 {
     return selected_index;

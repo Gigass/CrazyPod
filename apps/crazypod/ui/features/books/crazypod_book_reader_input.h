@@ -5,6 +5,7 @@
 
 struct crazypod_book_reader_input_actions {
     bool (*turn_page)(int direction);
+    bool (*turn_pages)(int direction, int count);
     void (*refresh)(void);
     void (*show_actions)(void);
     void (*toggle_bookmark)(void);

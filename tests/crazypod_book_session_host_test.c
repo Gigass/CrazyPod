@@ -18,6 +18,8 @@ static struct crazypod_book test_book = {
 };
 static bool fail_next_read;
 static uint32_t saved_progress;
+static int progress_writes;
+static int page_reads;
 
 const struct crazypod_book *crazypod_book_get(int index)
 {
@@ -30,6 +32,7 @@ bool crazypod_book_read_page(int index, uint32_t offset,
 {
     if(index != 0 || offset >= CONTENT_SIZE)
         return false;
+    ++page_reads;
     if(fail_next_read) {
         fail_next_read = false;
         return false;
@@ -65,6 +68,7 @@ bool crazypod_book_set_progress(int index, uint32_t offset)
 {
     (void)index;
     saved_progress = offset;
+    ++progress_writes;
     return true;
 }
 
@@ -123,6 +127,38 @@ int main(void)
     assert(!crazypod_book_session_turn(-1));
     assert(crazypod_book_session_offset() == 50000);
     turn(-1, 49900);
+
+    /* Merged wheel jump: 12 steps land 12 pages ahead
+     * with one progress write; stepping back one page at
+     * a time still retraces every intermediate page. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    progress_writes = 0;
+    page_reads = 0;
+    assert(crazypod_book_session_turn_pages(1, 12));
+    assert(crazypod_book_session_offset() == 1200);
+    assert(saved_progress == 1200);
+    assert(progress_writes == 1);
+    /* 11 pagination probes + 1 final page load. */
+    assert(page_reads == 12);
+    for(i = 11; i >= 0; --i)
+        turn(-1, (uint32_t)i * PAGE_SIZE);
+    /* Merged jump back pops history in one load. */
+    assert(crazypod_book_session_turn_pages(1, 12));
+    progress_writes = 0;
+    page_reads = 0;
+    assert(crazypod_book_session_turn_pages(-1, 12));
+    assert(crazypod_book_session_offset() == 0);
+    assert(progress_writes == 1);
+    assert(page_reads == 1);
+    /* Merged jump back with empty history (resume). */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 50000));
+    assert(crazypod_book_session_turn_pages(-1, 5));
+    assert(crazypod_book_session_offset() == 49500);
+    turn(-1, 49400);
 
     puts("Book session: fast paging never skips a page");
     return 0;

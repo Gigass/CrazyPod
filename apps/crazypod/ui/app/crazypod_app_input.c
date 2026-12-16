@@ -16,6 +16,7 @@
 #include "../../crazypod_apps.h"
 #include "../../crazypod_screen_recording.h"
 #include "../../crazypod_screenshot.h"
+#include "../features/books/crazypod_books_feature.h"
 #include "../features/music/crazypod_music_feature.h"
 #include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
@@ -882,6 +883,13 @@ void crazypod_app_input_handle(
     if(button == BUTTON_NONE)
         return;
     base = button_base(button);
+    /* Background chapter extraction shares the HDD with
+     * page turns and list scrolling; tell it to yield. */
+    if((base == BUTTON_SCROLL_FWD ||
+        base == BUTTON_SCROLL_BACK ||
+        base == BUTTON_RIGHT || base == BUTTON_LEFT) &&
+       (button & BUTTON_REL) == 0)
+        crazypod_books_feature_note_input(now);
     if(home_menu_gesture_owned && base != BUTTON_MENU) {
         home_menu_gesture_owned = false;
         home_menu_release_seen = false;

@@ -21,6 +21,19 @@ static bool turn_page(int direction)
     return true;
 }
 
+static int merged_calls;
+static int merged_count;
+
+static bool turn_pages(int direction, int count)
+{
+    ++merged_calls;
+    merged_count = count;
+    if(!page_can_change)
+        return false;
+    page_delta += direction * count;
+    return true;
+}
+
 static void refresh(void)
 {
     ++refresh_calls;
@@ -45,6 +58,7 @@ static void send(long button, intptr_t data)
 {
     static const struct crazypod_book_reader_input_actions actions = {
         .turn_page = turn_page,
+        .turn_pages = turn_pages,
         .refresh = refresh,
         .show_actions = show_actions,
         .toggle_bookmark = toggle_bookmark,
@@ -68,15 +82,18 @@ int main(void)
     assert(page_turns == 2);
     assert(refresh_calls == 2);
 
+    /* A 3-step wheel event is one merged jump, not three
+     * page loads; refresh still happens once. */
     send(BUTTON_SCROLL_FWD, 3);
     assert(page_delta == 3);
-    assert(page_turns == 5);
+    assert(page_turns == 2);
+    assert(merged_calls == 1 && merged_count == 3);
     assert(refresh_calls == 3);
 
     page_can_change = false;
     send(BUTTON_RIGHT, 0);
     assert(page_delta == 3);
-    assert(page_turns == 6);
+    assert(page_turns == 3);
     assert(refresh_calls == 3);
 
     send(BUTTON_SELECT, 0);
