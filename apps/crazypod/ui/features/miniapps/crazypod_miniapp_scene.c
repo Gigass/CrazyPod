@@ -27,6 +27,7 @@ static struct {
     lv_obj_t *parent;
     uint32_t accent;
     uint32_t focused_handle;
+    uint32_t alive_count;
     uint32_t handle_high_water;
     uint16_t focus_ordinal;
     bool focus_dirty;
@@ -538,19 +539,14 @@ void crazypod_miniapp_scene_reset(void)
     }
     scene.parent = NULL;
     scene.focused_handle = CP_UI_HANDLE_NONE;
+    scene.alive_count = 0;
     scene.focus_ordinal = 0;
     scene.focus_dirty = false;
 }
 
 bool crazypod_miniapp_scene_has_content(void)
 {
-    uint32_t index;
-
-    for(index = 0; index < CP_UI_HANDLE_MAX; ++index)
-        if(scene.nodes[index].state ==
-           CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE)
-            return true;
-    return false;
+    return scene.alive_count > 0;
 }
 
 bool crazypod_miniapp_scene_modal_visible(void)
@@ -644,6 +640,8 @@ static void remove_node(uint32_t handle)
     node->object = NULL;
     node->parent = CP_UI_HANDLE_NONE;
     node->state = CRAZYPOD_MINIAPP_SCENE_SLOT_FREE;
+    if(scene.alive_count > 0)
+        --scene.alive_count;
     scene.focus_dirty = true;
     if(removes_screen) {
         scene.focused_handle = CP_UI_HANDLE_NONE;
@@ -678,12 +676,12 @@ uint32_t crazypod_miniapp_scene_create(uint8_t object_type)
     if(node == NULL)
         return CP_UI_HANDLE_NONE;
     node->state = CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE;
-    {
-        uint32_t count = crazypod_miniapp_scene_handle_count();
-
-        if(count > scene.handle_high_water)
-            scene.handle_high_water = count;
-    }
+    /* Keep the alive count incrementally: recounting
+     * scanned all 512 slots on every node creation, so
+     * building an N-node scene cost N x 512 checks. */
+    ++scene.alive_count;
+    if(scene.alive_count > scene.handle_high_water)
+        scene.handle_high_water = scene.alive_count;
     if(node->type == CP_UI_OBJECT_SCREEN)
         materialize_node(node);
     return handle;
@@ -691,14 +689,7 @@ uint32_t crazypod_miniapp_scene_create(uint8_t object_type)
 
 uint32_t crazypod_miniapp_scene_handle_count(void)
 {
-    uint32_t count = 0;
-    uint32_t index;
-
-    for(index = 0; index < CP_UI_HANDLE_MAX; ++index)
-        if(scene.nodes[index].state ==
-           CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE)
-            ++count;
-    return count;
+    return scene.alive_count;
 }
 
 uint32_t crazypod_miniapp_scene_handle_high_water(void)

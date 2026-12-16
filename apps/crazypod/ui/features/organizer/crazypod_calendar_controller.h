@@ -29,6 +29,8 @@ int crazypod_calendar_controller_event_index_on_date(
     int date, int position);
 int crazypod_calendar_controller_upcoming_event_index(
     int today, int position);
+int crazypod_calendar_controller_event_count_on_date(int date);
+int crazypod_calendar_controller_upcoming_event_count(int today);
 
 void crazypod_calendar_controller_begin_editor(
     uint32_t id, int fallback_date);
