@@ -39,5 +39,19 @@ bool crazypod_epub_image_name_supported(const char *path);
  * classified hidden instead of failing at display. */
 bool crazypod_epub_png_header_interlaced(
     const uint8_t *header, size_t size);
+/* Decorative-image classification for reader
+ * illustrations: chapter-title banners, volume title
+ * art, divider rules, publisher logos and tiny icons
+ * hide so only real illustrations (body art, maps,
+ * plates) reach the page. Combines the file name, alt
+ * text, position in the chapter text (placeholder
+ * offset; near zero is the chapter head) and the
+ * probed pixel size (0 when unknown). Conservative:
+ * an image that looks like an illustration shows
+ * unless its geometry is a rule/icon, and unknown
+ * cases show. */
+bool crazypod_epub_image_decorative(
+    const char *path, const char *alt,
+    uint32_t offset, int width, int height);
 
 #endif

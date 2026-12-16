@@ -671,33 +671,124 @@ static bool write_test_file(
     return ok;
 }
 
+/* Minimal header fixture with a real pixel size, so
+ * the decorative filter sees the geometry a book
+ * file would carry. */
+static bool write_image_fixture(
+    const char *path, int width, int height)
+{
+    uint8_t header[64];
+    const char *dot = strrchr(path, '.');
+
+    memset(header, 0, sizeof(header));
+    if(dot != NULL &&
+       crazypod_epub_ascii_equal(dot, ".png")) {
+        static const uint8_t signature[8] = {
+            137, 80, 78, 71, 13, 10, 26, 10
+        };
+
+        memcpy(header, signature, sizeof(signature));
+        header[11] = 13;
+        memcpy(header + 12, "IHDR", 4);
+        header[16] = (uint8_t)(width >> 24);
+        header[17] = (uint8_t)(width >> 16);
+        header[18] = (uint8_t)(width >> 8);
+        header[19] = (uint8_t)width;
+        header[20] = (uint8_t)(height >> 24);
+        header[21] = (uint8_t)(height >> 16);
+        header[22] = (uint8_t)(height >> 8);
+        header[23] = (uint8_t)height;
+        header[24] = 8;
+        header[25] = 2;
+        return write_test_file(path, header, 29);
+    }
+    if(dot != NULL &&
+       crazypod_epub_ascii_equal(dot, ".bmp")) {
+        header[0] = 'B';
+        header[1] = 'M';
+        header[18] = (uint8_t)width;
+        header[19] = (uint8_t)(width >> 8);
+        header[22] = (uint8_t)height;
+        header[23] = (uint8_t)(height >> 8);
+        return write_test_file(path, header, 26);
+    }
+    /* JPEG: SOI, one APP0 segment, then SOF0. */
+    header[0] = 0xff;
+    header[1] = 0xd8;
+    header[2] = 0xff;
+    header[3] = 0xe0;
+    header[5] = 16;
+    header[20] = 0xff;
+    header[21] = 0xc0;
+    header[23] = 17;
+    header[24] = 8;
+    header[25] = (uint8_t)(height >> 8);
+    header[26] = (uint8_t)height;
+    header[27] = (uint8_t)(width >> 8);
+    header[28] = (uint8_t)width;
+    return write_test_file(path, header, 29);
+}
+
 static bool test_image_classification(const char *root)
 {
-    static const char *const names[] = {
-        "map.jpg", "anim.gif", "vec.svg", "photo.webp",
-        "plate.png", "adam.png", "scan.bmp", "upper.JPG",
-        "noext", "odd.tiff"
-    };
+    /* Harry Potter-shaped cases included: a chapter
+     * title banner and publisher logo hide, a body
+     * illustration and the map show. Offsets are the
+     * placeholder position in the chapter text; near
+     * zero is the chapter head. */
     static const struct {
         const char *href;
         const char *alt;
+        uint32_t offset;
+        int width;
+        int height;
         int hidden;
     } cases[] = {
-        { "images/map.jpg", "Map", 0 },
-        { "images/anim.gif", "Anim", 1 },
-        { "images/vec.svg", "Vec", 1 },
-        { "images/photo.webp", "Web", 1 },
-        { "images/plate.png", "Plate", 0 },
-        { "images/adam.png", "Adam", 1 },
-        { "images/scan.bmp", "Scan", 0 },
-        { "images/upper.JPG", "Upper", 0 },
-        { "images/noext", "Noext", 1 },
-        { "images/odd.tiff", "Odd", 1 },
-        { "https://example.com/x.jpg", "Ext", 1 },
-        { "//example.com/y.jpg", "Proto", 1 },
-        { "", "Nosrc", 1 },
-        { "data:image/png;base64,xx", "Data", 1 },
-        { "../../escape.jpg", "Escape", 1 },
+        { "images/map.jpg", "Map", 5000, 900, 600, 0 },
+        { "images/anim.gif", "Anim", 5000, 900, 600, 1 },
+        { "images/vec.svg", "Vec", 5000, 900, 600, 1 },
+        { "images/photo.webp", "Web", 5000, 900, 600, 1 },
+        { "images/plate.png", "Plate", 5000, 800, 600, 0 },
+        { "images/adam.png", "Adam", 5000, 800, 600, 1 },
+        { "images/scan.bmp", "Scan", 5000, 800, 600, 0 },
+        { "images/upper.JPG", "Upper", 5000, 900, 600, 0 },
+        { "images/noext", "Noext", 5000, 900, 600, 1 },
+        { "images/odd.tiff", "Odd", 5000, 900, 600, 1 },
+        { "https://example.com/x.jpg", "Ext", 5000,
+          900, 600, 1 },
+        { "//example.com/y.jpg", "Proto", 5000,
+          900, 600, 1 },
+        { "", "Nosrc", 5000, 900, 600, 1 },
+        { "data:image/png;base64,xx", "Data", 5000,
+          900, 600, 1 },
+        { "../../escape.jpg", "Escape", 5000,
+          900, 600, 1 },
+        /* Decorative filter. */
+        { "images/chapter01-title.jpg",
+          "\xe7\xac\xac\xe4\xb8\x80\xe7\xab\xa0",
+          0, 1440, 300, 1 },
+        { "images/head.jpg", "", 20, 1200, 400, 1 },
+        { "images/title.jpg",
+          "\xe5\x93\x88\xe5\x88\xa9\xe6\xb3\xa2\xe7\x89\xb9",
+          0, 1000, 250, 1 },
+        { "images/publisher-logo.png", "", 100,
+          400, 120, 1 },
+        { "images/icon.png", "", 5000, 32, 32, 1 },
+        { "images/rule.png", "", 5000, 800, 12, 1 },
+        { "images/illus-hagrid.jpg",
+          "\xe6\xb5\xb7\xe6\xa0\xbc\xe6\x8f\x92\xe5\x9b\xbe",
+          5000, 900, 700, 0 },
+        { "images/hogwarts-map.jpg",
+          "\xe9\x9c\x8d\xe6\xa0\xbc\xe6\xb2\x83\xe8\x8c\xa8"
+          "\xe5\x9c\xb0\xe5\x9b\xbe",
+          5000, 3600, 1200, 0 },
+        { "images/chapter-illus.jpg",
+          "Chapter illustration", 20, 800, 600, 0 },
+        { "images/scene.jpg", "", 6000, 1600, 500, 0 },
+        { "images/ornament.png", "", 5000, 300, 300, 1 },
+        { "images/banner.jpg",
+          "\xe7\xab\xa0\xe9\xa6\x96\xe6\xa8\xaa\xe5\xb9\x85",
+          100, 1440, 525, 1 },
     };
     char book_root[MAX_PATH];
     char directory[MAX_PATH];
@@ -709,7 +800,7 @@ static bool test_image_classification(const char *root)
     ssize_t count;
     int fd;
     size_t i;
-    int flags[16];
+    int flags[32];
     int flag_count = 0;
     const char *cursor;
 
@@ -755,22 +846,27 @@ static bool test_image_classification(const char *root)
                 directory) >= (int)sizeof(path))
         return false;
     mkdir(path);
-    for(i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        uint8_t png_header[29] = {
-            137, 80, 78, 71, 13, 10, 26, 10,
-            0, 0, 0, 13, 'I', 'H', 'D', 'R',
-            0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0
-        };
-
-        if(strcmp(names[i], "adam.png") == 0)
-            png_header[28] = 1;
-        if(snprintf(path, sizeof(path), "%s/images/%s",
-                    directory, names[i]) >=
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        if(strncmp(cases[i].href, "images/", 7) != 0)
+            continue;
+        if(snprintf(path, sizeof(path), "%s/%s",
+                    directory, cases[i].href) >=
            (int)sizeof(path))
             return false;
-        if(!write_test_file(path, png_header,
-                            sizeof(png_header)))
+        if(!write_image_fixture(path, cases[i].width,
+                                cases[i].height))
             return false;
+        if(strcmp(cases[i].href, "images/adam.png") == 0) {
+            /* Flip the IHDR interlace byte. */
+            int adam_fd = open(path, O_RDWR);
+            uint8_t one = 1;
+
+            if(adam_fd < 0 || lseek(adam_fd, 28,
+                                    SEEK_SET) < 0 ||
+               write(adam_fd, &one, 1) != 1)
+                return false;
+            close(adam_fd);
+        }
     }
     if(snprintf(sidecar_path, sizeof(sidecar_path),
                 "%s/sidecar.txt", book_root) >=
@@ -794,7 +890,7 @@ static bool test_image_classification(const char *root)
         return false;
     prepared_is_directory = true;
     for(i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-        sidecar_write_image((uint32_t)(i * 10),
+        sidecar_write_image(cases[i].offset,
                             cases[i].href, cases[i].alt,
                             &writer);
     close(fd);
@@ -811,7 +907,7 @@ static bool test_image_classification(const char *root)
     for(cursor = buffer; *cursor != '\0'; ++cursor) {
         if(*cursor == '\t' &&
            (cursor[1] == '0' || cursor[1] == '1') &&
-           cursor[2] == '\n' && flag_count < 16)
+           cursor[2] == '\n' && flag_count < 32)
             flags[flag_count++] = cursor[1] - '0';
     }
     if(flag_count !=
@@ -839,7 +935,7 @@ static bool test_image_classification(const char *root)
        (int)sizeof(prepared_chapter_dir))
         return false;
     mkdir(prepared_chapter_dir);
-    if(snprintf(path, sizeof(path), "%s/ch000.img9",
+    if(snprintf(path, sizeof(path), "%s/ch000.img10",
                 prepared_chapter_dir) >=
        (int)sizeof(path))
         return false;
