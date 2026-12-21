@@ -89,6 +89,9 @@ static void crazypod_platform_init(void)
 #endif
 
     storage_init();
+#ifdef HAVE_DISK_STORAGE
+    storage_spindown(5);
+#endif
     init_battery_tables();
     pcm_init();
     dsp_init();
@@ -201,6 +204,11 @@ static void crazypod_platform_init(void)
 
     if(storage_init() != 0)
         panicf("storage init failed");
+#ifdef HAVE_DISK_STORAGE
+    /* settings_apply() never runs in CrazyPod; apply the intended
+     * 5 s HDD spindown explicitly (driver power-on default is 7 s). */
+    storage_spindown(5);
+#endif
 
     mount_count = disk_mount_all();
     if(mount_count <= 0)

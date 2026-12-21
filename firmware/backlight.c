@@ -513,15 +513,22 @@ static inline void do_backlight_off(void)
     backlight_lcd_sleep_countdown(true);
 #endif
 #endif
-    /* Accelerate SSD sleep when backlight turns off — the deep sleep
-     * timer in the storage driver uses backlight state as a gate. */
-    if (storage_get_ssd_mode()
+    /* Accelerate storage sleep when the backlight turns off instead of
+     * idling out the full spindown timeout with nobody looking: for SSD
+     * the deep-sleep timer uses backlight state as a gate, and for an HDD
+     * this saves most of the idle spin after a lock press. Pending
+     * storage-idle writes still run first, in the storage thread, so
+     * they piggyback this wake instead of causing their own. While music
+     * is playing the buffering fill already requests sleep as soon as a
+     * refill completes, so do not cut in ahead of an imminent refill. */
 #if defined(IPOD_6G) && !defined(BOOTLOADER)
-        && !((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
-             (audio_status() & AUDIO_STATUS_PAUSE) == 0)
-#endif
-       )
+    if (!((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
+          (audio_status() & AUDIO_STATUS_PAUSE) == 0))
         storage_sleep();
+#else
+    if (storage_get_ssd_mode())
+        storage_sleep();
+#endif
 }
 
 /* Update state of backlight according to timeout setting */
