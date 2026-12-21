@@ -11,6 +11,8 @@ static bool ui_refresh_requested;
 static bool refresh_on_event;
 static bool refresh_on_tick;
 static bool close_on_event;
+static bool scheduled_work;
+static bool tick_changed;
 static int event_count;
 static int tick_count;
 static int push_count;
@@ -84,7 +86,7 @@ bool crazypod_miniapps_tick(void)
     ++tick_count;
     if(refresh_on_tick)
         ui_refresh_requested = true;
-    return false;
+    return tick_changed;
 }
 
 bool crazypod_miniapps_take_ui_refresh(void)
@@ -97,7 +99,7 @@ bool crazypod_miniapps_take_ui_refresh(void)
 
 bool crazypod_miniapps_has_scheduled_work(void)
 {
-    return false;
+    return scheduled_work;
 }
 
 struct crazypod_miniapp_activation_result
@@ -134,6 +136,8 @@ static void reset_test(void)
     refresh_on_event = false;
     refresh_on_tick = false;
     close_on_event = false;
+    scheduled_work = false;
+    tick_changed = false;
     event_count = 0;
     tick_count = 0;
     push_count = 0;
@@ -232,6 +236,39 @@ int main(void)
     assert(crazypod_miniapp_runtime_service(
         true, true, 30, 100));
     assert(!app_open);
+
+    /* Scheduled work with unchanged ticks backs off
+     * from frame rate to 10 Hz; a changed tick or new
+     * input restores frame rate at once. */
+    reset_test();
+    scheduled_work = true;
+    assert(crazypod_miniapp_runtime_motion_active());
+    assert(crazypod_miniapp_runtime_wait_ticks(100) == 2);
+    for(int i = 0; i < 24; ++i)
+        assert(crazypod_miniapp_runtime_service(
+            true, true, 100 + i, 100) == false);
+    assert(crazypod_miniapp_runtime_motion_active());
+    assert(crazypod_miniapp_runtime_service(
+        true, true, 200, 100) == false);
+    assert(tick_count == 25);
+    assert(!crazypod_miniapp_runtime_motion_active());
+    assert(crazypod_miniapp_runtime_wait_ticks(100) == 10);
+    tick_changed = true;
+    assert(crazypod_miniapp_runtime_service(
+        true, true, 210, 100) == false);
+    assert(crazypod_miniapp_runtime_motion_active());
+    assert(crazypod_miniapp_runtime_wait_ticks(100) == 2);
+    tick_changed = false;
+    for(int i = 0; i < 25; ++i)
+        assert(crazypod_miniapp_runtime_service(
+            true, true, 300 + i, 100) == false);
+    assert(!crazypod_miniapp_runtime_motion_active());
+    crazypod_miniapp_runtime_push_wheel(&wheel);
+    assert(crazypod_miniapp_runtime_motion_active());
+    scheduled_work = false;
+    reset_test();
+    assert(!crazypod_miniapp_runtime_motion_active());
+    assert(crazypod_miniapp_runtime_wait_ticks(100) == 100);
 
     assert(crazypod_miniapp_runtime_activate(&route, &host));
     assert(push_count == 0);

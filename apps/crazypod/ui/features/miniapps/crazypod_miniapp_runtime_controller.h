@@ -37,6 +37,11 @@ bool crazypod_miniapp_runtime_next_input(
 void crazypod_miniapp_runtime_request_render(void);
 bool crazypod_miniapp_runtime_take_render(void);
 bool crazypod_miniapp_runtime_motion_active(void);
+/* Main-loop sleep cap for the open app: frame rate
+ * while it is changing, 10 Hz once its scheduled ticks
+ * have been unchanged for a while, one second when it
+ * has no scheduled work. */
+int crazypod_miniapp_runtime_wait_ticks(long ticks_per_second);
 bool crazypod_miniapp_runtime_service(
     bool active, bool frame_due, long tick, long ticks_per_second);
 bool crazypod_miniapp_runtime_activate(

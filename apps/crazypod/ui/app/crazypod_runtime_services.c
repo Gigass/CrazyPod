@@ -127,7 +127,13 @@ static int runtime_wait_ticks(long now)
 
     if(crazypod_music_catalog_load_pending())
         return 1;
-    if(crazypod_miniapps_feature_rescan_pending())
+    /* The stepped package scan pauses while a mini app
+     * is open; pinning the loop to media cadence then
+     * woke it 20 times a second for the whole session
+     * without the scan advancing. Closing the app is an
+     * input event, which wakes the loop and resumes it. */
+    if(crazypod_miniapps_feature_rescan_pending() &&
+       !crazypod_miniapps_feature_is_open())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
     if(crazypod_lock_screen_is_locked()) {
         if(crazypod_lock_screen_motion_active())
@@ -146,8 +152,7 @@ static int runtime_wait_ticks(long now)
     /* Only animations that can actually move pin the
      * loop to frame rate; delayed or paused ones are
      * woken at their deadline by the main loop instead. */
-    if(crazypod_miniapps_feature_motion_active() ||
-       lv_anim_activity(NULL) ||
+    if(lv_anim_activity(NULL) ||
        crazypod_desktop_motion_active() ||
        crazypod_coverflow_motion_active())
         return CRAZYPOD_FRAME_WAIT_TICKS;
@@ -155,6 +160,18 @@ static int runtime_wait_ticks(long now)
        crazypod_videos_busy())
         return CRAZYPOD_MEDIA_WAIT_TICKS;
     wait = active_route_wait_ticks(now);
+    {
+        /* Frame rate while the open app is changing;
+         * 10 Hz once its scheduled ticks stay unchanged
+         * (a paused now-playing theme), instead of the
+         * frame-rate pin its unconditional scheduled-work
+         * report used to impose. */
+        int miniapp_wait =
+            crazypod_miniapps_feature_wait_ticks(HZ);
+
+        if(miniapp_wait < wait)
+            wait = miniapp_wait;
+    }
     if(crazypod_music_is_scanning() ||
        crazypod_music_catalog_validation() ==
            CRAZYPOD_MUSIC_VALIDATION_RUNNING) {
@@ -290,8 +307,26 @@ void crazypod_runtime_services_tick(
          * and list entry still completes it at once. */
         bool rescan_pending =
             crazypod_miniapps_feature_rescan_pending();
+        long slice_start = current_tick;
+        int steps = 0;
 
-        crazypod_miniapps_feature_service_rescan();
+        /* One package per wake made the boot scan wake
+         * the whole loop 20 times a second for as many
+         * 50 ms slices as there are packages, although
+         * an unchanged package's step is a cheap index
+         * check. Spend a small tick budget per wake
+         * instead (the lock-screen prewarm uses the same
+         * budget); a changed package's CRC/extract step
+         * still runs alone, and input queued during the
+         * slice is handled on the next loop pass, at
+         * most a budget later. */
+        do {
+            crazypod_miniapps_feature_service_rescan();
+            ++steps;
+        } while(steps < 32 &&
+                current_tick - slice_start < 2 &&
+                crazypod_miniapps_feature_rescan_pending() &&
+                !crazypod_miniapps_feature_is_open());
         if(rescan_pending &&
            !crazypod_miniapps_feature_rescan_pending()) {
             crazypod_now_playing_theme_catalog_changed();

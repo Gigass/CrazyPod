@@ -398,6 +398,21 @@ bool crazypod_books_workflow_input_quiet(long now)
             BACKGROUND_INPUT_QUIET_TICKS;
 }
 
+int crazypod_books_workflow_input_quiet_wait_ticks(long now)
+{
+    long remaining;
+
+    if(!input_seen)
+        return 0;
+    remaining = last_input_tick +
+        BACKGROUND_INPUT_QUIET_TICKS - now;
+    if(remaining <= 0)
+        return 0;
+    if(remaining > BACKGROUND_INPUT_QUIET_TICKS)
+        remaining = BACKGROUND_INPUT_QUIET_TICKS;
+    return (int)remaining;
+}
+
 bool crazypod_books_workflow_background_due(void)
 {
     long now;
