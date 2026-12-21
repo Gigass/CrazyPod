@@ -453,11 +453,16 @@ uint16_t lv_anim_count_running(void);
  * paused nor still in its start, repeat or reverse
  * delay, so a main loop need not stay at frame rate (or
  * keep a CPU boosted) for animations that cannot move.
+ * A linear animation whose integer value moves at most
+ * 50 units a second (a label marquee) likewise reports
+ * its next value step as a wake instead of advancing.
  * @param next_wake_ms  if not NULL, set to the time in
  *                      milliseconds until the next delayed
  *                      or timed-paused animation starts
- *                      advancing, 0 if one is already due,
- *                      or LV_ANIM_NO_WAKE if there is none
+ *                      advancing, or a slow animation's
+ *                      value next changes, 0 if one is
+ *                      already due, or LV_ANIM_NO_WAKE if
+ *                      there is none
  * @return              true if at least one animation is
  *                      advancing now
  */

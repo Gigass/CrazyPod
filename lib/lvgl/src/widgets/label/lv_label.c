@@ -1392,6 +1392,12 @@ static void lv_label_set_dots(lv_obj_t * obj, uint32_t dot_begin)
 static void set_ofs_x_anim(void * obj, int32_t v)
 {
     lv_label_t * label = (lv_label_t *)obj;
+
+    /* A slow scroll (30 px/s) sampled at frame rate lands
+     * on the same integer offset for roughly two frames in
+     * five; invalidating then repaints and re-presents a
+     * pixel-identical label. Only a moved offset is dirt. */
+    if(label->offset.x == v) return;
     label->offset.x    = v;
     lv_obj_invalidate(obj);
 }
@@ -1399,6 +1405,8 @@ static void set_ofs_x_anim(void * obj, int32_t v)
 static void set_ofs_y_anim(void * obj, int32_t v)
 {
     lv_label_t * label = (lv_label_t *)obj;
+
+    if(label->offset.y == v) return;
     label->offset.y    = v;
     lv_obj_invalidate(obj);
 }

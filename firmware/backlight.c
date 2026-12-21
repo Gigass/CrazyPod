@@ -107,6 +107,10 @@ enum {
 #ifdef BACKLIGHT_DRIVER_CLOSE
     BACKLIGHT_QUIT,
 #endif
+    /* No action: wakes the thread so it re-evaluates how
+     * long to sleep after another thread armed a timer
+     * directly instead of posting an event. */
+    BACKLIGHT_WAKE,
 };
 
 static void backlight_thread(void);
@@ -179,6 +183,8 @@ void buttonlight_on_ignore(bool value, int timeout)
 {
     ignore_buttonlight_on = value;
     buttonlight_ignored_timer = timeout;
+    if (timeout > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 
 void buttonlight_off(void)
@@ -590,6 +596,32 @@ static void remote_backlight_update_state(void)
 }
 #endif /* HAVE_REMOTE_LCD */
 
+/* The 1 Hz timeout exists only to count these timers
+ * down. With none armed -- backlight off and the LCD
+ * already slept, or backlight set always on -- waking
+ * once a second forever only to find every timer at
+ * zero is pure idle cost, so block until an event
+ * (button, charger, USB, a timer armed through
+ * BACKLIGHT_WAKE) arrives instead. */
+static bool backlight_timers_armed(void)
+{
+    if (backlight_timer > 0 || backlight_ignored_timer > 0)
+        return true;
+#ifdef HAVE_LCD_SLEEP
+    if (lcd_sleep_timer > 0)
+        return true;
+#endif
+#ifdef HAVE_REMOTE_LCD
+    if (remote_backlight_timer > 0)
+        return true;
+#endif
+#ifdef HAVE_BUTTON_LIGHT
+    if (buttonlight_timer > 0 || buttonlight_ignored_timer > 0)
+        return true;
+#endif
+    return false;
+}
+
 static void backlight_queue_wait(struct queue_event *ev)
 {
 #if  (CONFIG_BACKLIGHT_FADING == BACKLIGHT_FADING_SW_SETTING) \
@@ -598,7 +630,10 @@ static void backlight_queue_wait(struct queue_event *ev)
         queue_wait_w_tmo(&backlight_queue, ev, FADE_DELAY);
     else
 #endif
+    if (backlight_timers_armed())
         queue_wait_w_tmo(&backlight_queue, ev, BACKLIGHT_THREAD_TIMEOUT);
+    else
+        queue_wait(&backlight_queue, ev);
 }
 
 void backlight_thread(void)
@@ -880,6 +915,8 @@ void backlight_on_ignore(bool value, int timeout)
 {
     ignore_backlight_on = value;
     backlight_ignored_timer = timeout;
+    if (timeout > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 
 void backlight_off(void)
@@ -979,6 +1016,8 @@ void lcd_set_sleep_after_backlight_off(int timeout_seconds)
         lcd_sleep_timer = 1; /* Always - sleep next tick */
     else
         lcd_sleep_timer = lcd_sleep_timeout; /* other */
+    if (lcd_sleep_timer > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 #endif /* HAVE_LCD_SLEEP_SETTING */
 

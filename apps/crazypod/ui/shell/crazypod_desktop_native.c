@@ -63,6 +63,23 @@ static int overlay_left;
 static int overlay_top;
 static int overlay_right;
 static int overlay_bottom;
+/* Last frame actually drawn into the band. The spring
+ * tail moves the icons by less than a pixel a frame, so
+ * consecutive frames often share every integer centre;
+ * redrawing and re-presenting the band then is a
+ * pixel-identical frame. Anything that can change the
+ * pixels without moving a centre (backdrop capture,
+ * icon theme, modal restore, snapshot) clears this. */
+static bool frame_cache_valid;
+static int frame_cache_indices[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+static int frame_cache_centers[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+static int frame_cache_count;
+static int frame_cache_size;
+static bool frame_cache_overlay_active;
+static int frame_cache_overlay_left;
+static int frame_cache_overlay_top;
+static int frame_cache_overlay_right;
+static int frame_cache_overlay_bottom;
 
 static bool pixel_occluded(int x, int y)
 {
@@ -125,6 +142,7 @@ static void restore_backdrop_rect(
 void crazypod_desktop_native_reset(void)
 {
     dirty = true;
+    frame_cache_valid = false;
     backdrop_ready = false;
     modal_restore_full_present = false;
     scaled_size = 0;
@@ -138,6 +156,7 @@ void crazypod_desktop_native_invalidate(bool discard_backdrop)
     if(discard_backdrop) {
         backdrop_ready = false;
         rendered_bounds_valid = false;
+        frame_cache_valid = false;
     }
 }
 
@@ -146,6 +165,7 @@ void crazypod_desktop_native_invalidate_icons(void)
     scaled_size = 0;
     invalidate_scaled_icons();
     dirty = true;
+    frame_cache_valid = false;
 }
 
 void crazypod_desktop_native_prepare_modal(void)
@@ -158,6 +178,7 @@ void crazypod_desktop_native_restore_after_modal(void)
 {
     dirty = true;
     modal_restore_full_present = true;
+    frame_cache_valid = false;
 }
 
 lv_obj_t *crazypod_desktop_native_create_modal_underlay(
@@ -236,6 +257,7 @@ void crazypod_desktop_native_capture_flush(const lv_area_t *area)
                 (size_t)width * sizeof(fb_data));
         }
         rendered_bounds_valid = false;
+        frame_cache_valid = false;
     }
     dirty = true;
 }
@@ -610,6 +632,31 @@ static bool render_desktop(
         &overlay_left, &overlay_top,
         &overlay_right, &overlay_bottom);
     icon_size = clamp_icon_size(icon_size);
+    if(queue_present && frame_cache_valid &&
+       backdrop_ready && rendered_bounds_valid &&
+       !modal_restore_full_present &&
+       frame_cache_count == icon_count &&
+       frame_cache_size == icon_size &&
+       frame_cache_overlay_active == overlay_active &&
+       (!overlay_active ||
+        (frame_cache_overlay_left == overlay_left &&
+         frame_cache_overlay_top == overlay_top &&
+         frame_cache_overlay_right == overlay_right &&
+         frame_cache_overlay_bottom == overlay_bottom))) {
+        bool identical = true;
+
+        for(slot = 0; slot < icon_count; ++slot) {
+            if(frame_cache_indices[slot] != app_indices[slot] ||
+               frame_cache_centers[slot] != centers_x[slot]) {
+                identical = false;
+                break;
+            }
+        }
+        if(identical) {
+            dirty = false;
+            return false;
+        }
+    }
     if(scaled_size != icon_size) {
         scaled_size = icon_size;
         invalidate_scaled_icons();
@@ -666,6 +713,18 @@ static bool render_desktop(
     rendered_top = dirty_top;
     rendered_width = dirty_right - dirty_left;
     rendered_height = dirty_bottom - dirty_top;
+    frame_cache_valid = true;
+    frame_cache_count = icon_count;
+    frame_cache_size = icon_size;
+    frame_cache_overlay_active = overlay_active;
+    frame_cache_overlay_left = overlay_left;
+    frame_cache_overlay_top = overlay_top;
+    frame_cache_overlay_right = overlay_right;
+    frame_cache_overlay_bottom = overlay_bottom;
+    for(slot = 0; slot < icon_count; ++slot) {
+        frame_cache_indices[slot] = app_indices[slot];
+        frame_cache_centers[slot] = centers_x[slot];
+    }
     if(queue_present) {
         if(modal_restore_full_present) {
             crazypod_present_take_fullscreen_ownership();
@@ -700,8 +759,13 @@ bool crazypod_desktop_native_render_snapshot(
         app_indices, centers_x, icon_count,
         icon_size, false, false);
 
-    if(rendered)
+    if(rendered) {
         dirty = true;
+        /* The snapshot fed a transition capture, not the
+         * panel; the next ordinary render must still
+         * present the band even at the same centres. */
+        frame_cache_valid = false;
+    }
     return rendered;
 }
 
