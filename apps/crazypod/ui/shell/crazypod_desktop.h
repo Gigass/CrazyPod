@@ -32,5 +32,8 @@ void crazypod_desktop_refresh_appearance(void);
 void crazypod_desktop_render_icon(
     int tile_size, bool blocked);
 void crazypod_desktop_render_icon_snapshot(int tile_size);
+/* Prewarm one desktop icon (nearest to the selection
+ * first); returns true while more remain. */
+bool crazypod_desktop_prewarm_step(int tile_size);
 
 #endif

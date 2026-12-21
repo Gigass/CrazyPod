@@ -298,6 +298,12 @@ static void lock_screen_unlocked(bool transition_started)
         crazypod_desktop_screen());
 }
 
+static bool prewarm_desktop(void)
+{
+    return crazypod_desktop_prewarm_step(
+        appearance_tile_size());
+}
+
 static void create_lock_screen(void)
 {
     const struct crazypod_lock_screen_callbacks callbacks = {
@@ -312,6 +318,7 @@ static void create_lock_screen(void)
         .unlocked = lock_screen_unlocked,
         .lock_inhibited =
             crazypod_music_library_preparing_artwork,
+        .prewarm_desktop = prewarm_desktop,
     };
     lv_obj_t *root = crazypod_lock_screen_create(
         crazypod_desktop_screen(), &callbacks);

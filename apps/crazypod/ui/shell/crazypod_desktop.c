@@ -68,6 +68,7 @@ static bool wheel_tracking;
 static bool springing;
 static lv_obj_t *hold_feedback_root;
 static bool hold_feedback_teardown_pending;
+static int prewarm_cursor;
 static struct crazypod_hold_feedback hold_feedback;
 
 static void hold_feedback_teardown_ready(lv_event_t *event)
@@ -396,6 +397,7 @@ lv_obj_t *crazypod_desktop_create(
 #ifdef HAVE_WHEEL_POSITION
     wheel_send_events(false);
 #endif
+    prewarm_cursor = 0;
     crazypod_desktop_native_reset();
     layout();
     if(desktop_host.create_corner_masks != NULL)
@@ -579,6 +581,7 @@ void crazypod_desktop_refresh_appearance(void)
     }
     crazypod_icons_load_theme(crazypod_appearance_get()->icon_theme);
     crazypod_desktop_native_invalidate_icons();
+    prewarm_cursor = 0;
     crazypod_now_capsule_refresh_material();
     crazypod_now_capsule_refresh_appearance();
     crazypod_desktop_native_invalidate(true);
@@ -651,6 +654,38 @@ void crazypod_desktop_render_icon(
 void crazypod_desktop_render_icon_snapshot(int tile_size)
 {
     render_desktop_icons(tile_size, false, true);
+}
+
+bool crazypod_desktop_prewarm_step(int tile_size)
+{
+    int count = crazypod_apps_visible_count();
+    int distance;
+    int index;
+
+    if(screen == NULL || count <= 0)
+        return false;
+    if(prewarm_cursor >= count)
+        return false;
+    /* Nearest to the selection first: the selected icon
+     * and its visible neighbours are what the unlock
+     * transition and the first scroll need; the rest
+     * follow while the lock screen stays up. */
+    do {
+        distance = (prewarm_cursor + 1) / 2;
+        index = (prewarm_cursor % 2 == 0)
+            ? selected_app + distance
+            : selected_app - distance;
+        ++prewarm_cursor;
+    } while((index < 0 || index >= count) &&
+            prewarm_cursor < count);
+    if(index >= 0 && index < count) {
+        int app_index = crazypod_app_catalog_index(
+            crazypod_apps_visible_id(index));
+
+        (void)crazypod_desktop_native_prewarm_icon(
+            app_index, tile_size);
+    }
+    return prewarm_cursor < count;
 }
 
 #endif
