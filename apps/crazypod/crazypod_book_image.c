@@ -96,6 +96,15 @@ const lv_image_dsc_t *crazypod_book_image_get(
     return &slot->descriptor;
 }
 
+bool crazypod_book_image_failed(
+    int book_index, uint32_t offset)
+{
+    struct book_image_slot *slot =
+        slot_for(image_key(book_index, offset));
+
+    return slot != NULL && slot->failed;
+}
+
 bool crazypod_book_image_needs_load(
     int book_index, uint32_t offset)
 {

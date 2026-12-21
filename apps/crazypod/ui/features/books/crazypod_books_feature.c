@@ -511,6 +511,9 @@ bool crazypod_books_feature_render(
                 ? crazypod_book_image_get(
                       state->group, image->offset)
                 : NULL,
+            image != NULL && image->present &&
+                crazypod_book_image_failed(
+                    state->group, image->offset),
             page_colors[theme], ink_colors[theme],
             reader_view.toolbar_visible);
         return true;

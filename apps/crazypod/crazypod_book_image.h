@@ -17,8 +17,8 @@
  * per slice after input settles, so page turns never
  * wait on a decode. A failed decode is remembered in
  * its slot and not retried while the page is
- * retained; the placeholder caption shows in the
- * same box instead.
+ * retained; the renderer then shows no image and no
+ * placeholder box, just the surrounding text.
  *
  * JPEG and BMP go through the existing resize
  * decoders (IDCT downsampling for JPEG), PNG through
@@ -34,6 +34,12 @@ const lv_image_dsc_t *crazypod_book_image_get(
 /* True when this page image is neither cached nor
  * known to fail, so a background load would help. */
 bool crazypod_book_image_needs_load(
+    int book_index, uint32_t offset);
+
+/* True when this page image is a remembered decode
+ * failure, so the renderer drops the image block
+ * instead of holding a loading placeholder box. */
+bool crazypod_book_image_failed(
     int book_index, uint32_t offset);
 
 /* Background service only: resolve the image file

@@ -19,11 +19,13 @@
 #define CRAZYPOD_BOOKS_PANEL_BORDER 0xD9D9DE
 
 /* Split page text around the illustration placeholder
- * into the static segment buffers. Returns false when
- * the placeholder does not line up with the text, in
+ * into the static segment buffers. The placeholder
+ * itself ("[图：alt]") is dropped, never rendered:
+ * the page shows the image and the figcaption body
+ * text that follows it. Returns false when the
+ * placeholder does not line up with the text, in
  * which case the caller renders the plain page. */
 static char reader_before[2048];
-static char reader_caption[128];
 static char reader_after[2048];
 
 static bool reader_split_image_text(
@@ -32,17 +34,17 @@ static bool reader_split_image_text(
 {
     size_t length = strlen(page_text);
     size_t before = image->text_before;
-    size_t caption = image->placeholder_len;
+    size_t placeholder = image->placeholder_len;
 
-    if(before + caption > length ||
-       caption >= sizeof(reader_caption))
+    if(before + placeholder > length ||
+       before >= sizeof(reader_before) ||
+       length - before - placeholder >=
+           sizeof(reader_after))
         return false;
     memcpy(reader_before, page_text, before);
     reader_before[before] = '\0';
-    memcpy(reader_caption, page_text + before, caption);
-    reader_caption[caption] = '\0';
-    memcpy(reader_after, page_text + before + caption,
-           length - before - caption + 1);
+    memcpy(reader_after, page_text + before + placeholder,
+           length - before - placeholder + 1);
     return true;
 }
 
@@ -60,7 +62,6 @@ static bool reader_split_image_text(
 struct reader_label_state {
     int y;
     int height;
-    bool caption;
     bool visible;
     bool valid;
 };
@@ -198,8 +199,7 @@ static void reader_build(
  * object only when text or geometry actually changed.
  * A NULL text hides the slot. */
 static void reader_apply_label(
-    int slot, const char *text, int y, int height,
-    bool caption)
+    int slot, const char *text, int y, int height)
 {
     lv_obj_t *label = reader_view.labels[slot];
     struct reader_label_state *state =
@@ -218,13 +218,6 @@ static void reader_apply_label(
     if(strcmp(lv_label_get_text(label),
               crazypod_l10n_text(text)) != 0)
         CP_LV_LABEL_SET_TEXT(label, text);
-    if(!state->valid || state->caption != caption) {
-        lv_label_set_long_mode(label, caption
-            ? LV_LABEL_LONG_MODE_DOTS
-            : LV_LABEL_LONG_MODE_WRAP);
-        lv_obj_set_style_text_align(label, caption
-            ? LV_TEXT_ALIGN_CENTER : LV_TEXT_ALIGN_LEFT, 0);
-    }
     if(!state->valid || state->y != y)
         lv_obj_set_y(label, y);
     if(!state->valid || state->height != height)
@@ -232,7 +225,6 @@ static void reader_apply_label(
             ? height * 256 / 224 : height);
     state->y = y;
     state->height = height;
-    state->caption = caption;
     state->visible = true;
     state->valid = true;
 }
@@ -241,7 +233,7 @@ void crazypod_books_screen_render_reader(
     lv_obj_t *content, int book_index, uint32_t page_offset,
     const char *page_text,
     const struct crazypod_book_page_image *image,
-    const lv_image_dsc_t *image_pixels,
+    const lv_image_dsc_t *image_pixels, bool image_failed,
     uint32_t page_color, uint32_t ink_color,
     bool toolbar_visible)
 {
@@ -285,10 +277,9 @@ void crazypod_books_screen_render_reader(
                 : CP_TR("Blank page"),
             CRAZYPOD_READER_TEXT_Y,
             toolbar_visible
-                ? CRAZYPOD_READER_TEXT_HEIGHT : 196,
-            false);
-        reader_apply_label(1, NULL, 0, 0, false);
-        reader_apply_label(2, NULL, 0, 0, false);
+                ? CRAZYPOD_READER_TEXT_HEIGHT : 196);
+        reader_apply_label(1, NULL, 0, 0);
+        reader_apply_label(2, NULL, 0, 0);
         if(reader_view.picture_visible) {
             lv_obj_add_flag(
                 reader_view.picture, LV_OBJ_FLAG_HIDDEN);
@@ -304,12 +295,17 @@ void crazypod_books_screen_render_reader(
     else {
         int line_height =
             crazypod_reader_line_height(font_size);
-        int block_height = image->block_lines * line_height;
-        int image_box_height = block_height - line_height;
+        /* The block is the image alone now: no
+         * "[图：alt]" line under it, so the
+         * figcaption body text starts right below
+         * the image. A decode failure drops the
+         * block entirely and that text closes up. */
+        int block_height = image_failed ? 0 :
+            image->block_lines * line_height;
+        int image_box_height = block_height;
         int image_y = CRAZYPOD_READER_TEXT_Y +
             image->pre_lines * line_height;
-        int caption_y = image_y + image_box_height;
-        int after_y = caption_y + line_height;
+        int after_y = image_y + block_height;
         int after_height = (toolbar_visible
                 ? CRAZYPOD_READER_TOOLBAR_Y : 232) - after_y;
 
@@ -317,7 +313,7 @@ void crazypod_books_screen_render_reader(
             0,
             reader_before[0] != '\0' ? reader_before : NULL,
             CRAZYPOD_READER_TEXT_Y,
-            image->pre_lines * line_height, false);
+            image->pre_lines * line_height);
         if(image_pixels != NULL) {
             int width = image_pixels->header.w;
             int height = image_pixels->header.h;
@@ -362,11 +358,26 @@ void crazypod_books_screen_render_reader(
                 reader_view.placeholder_visible = false;
             }
         }
+        else if(image_failed) {
+            /* Decode failed: no image, no placeholder
+             * box, no "[图：alt]" text. */
+            if(reader_view.placeholder_visible) {
+                lv_obj_add_flag(
+                    reader_view.placeholder,
+                    LV_OBJ_FLAG_HIDDEN);
+                reader_view.placeholder_visible = false;
+            }
+            if(reader_view.picture_visible) {
+                lv_obj_add_flag(
+                    reader_view.picture, LV_OBJ_FLAG_HIDDEN);
+                reader_view.picture_visible = false;
+                reader_view.picture_src = NULL;
+            }
+        }
         else {
-            /* Loading or failed: hold the exact
-             * centered 240x80 box so the caption and
-             * following text do not move when the
-             * image lands. */
+            /* Loading: hold the exact centered
+             * 240x80 box so the following text does
+             * not move when the image lands. */
             int y = image_y + (image_box_height -
                 CRAZYPOD_READER_IMAGE_MAX_HEIGHT) / 2;
 
@@ -387,13 +398,12 @@ void crazypod_books_screen_render_reader(
                 reader_view.picture_src = NULL;
             }
         }
-        reader_apply_label(
-            1, reader_caption, caption_y, line_height, true);
+        reader_apply_label(1, NULL, 0, 0);
         reader_apply_label(
             2,
             reader_after[0] != '\0' && after_height > 0
                 ? reader_after : NULL,
-            after_y, after_height, false);
+            after_y, after_height);
     }
 
     if(reader_view.toolbar_visible != toolbar_visible) {

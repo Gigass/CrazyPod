@@ -430,29 +430,30 @@ int main(void)
     books[0].content_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
     books[0].size = 100000;
     active_epub_index = 0;
-    persisted.font_size = 1; /* default: 10 lines, block 6 */
+    persisted.font_size = 1; /* default: 10 lines, block 5 */
 
     /* Image after two lines: fits with the block
-     * (2 + 6 = 8 of 10 lines), two following lines
-     * start below it on the same page, and the
-     * placeholder is the caption. */
+     * (2 + 5 = 7 of 10 lines; the block is the image
+     * alone, no "[图：alt]" line under it), three
+     * following lines start below it on the same
+     * page. */
     chapter_reset();
     add_lines(2, "before");
     image_offset = chapter_add_image("A map");
     chapter_add("\n");
-    add_lines(3, "after");
+    add_lines(4, "after");
     assert(read_page(0, &page));
     assert(page.image.present);
     assert(page.image.offset == image_offset);
     assert(page.image.pre_lines == 2);
-    assert(page.image.block_lines == 6);
+    assert(page.image.block_lines == 5);
     assert(strncmp(page.text + page.image.text_before,
                    "[\xe5\x9b\xbe\xef\xbc\x9a" "A map]",
                    page.image.placeholder_len) == 0);
     assert(strstr(page.text, "after") != NULL);
-    /* Placeholder + its newline + "after\nafter". */
+    /* Placeholder + its newline + three "after". */
     assert(page.next == image_offset +
-           page.image.placeholder_len + 1 + 11);
+           page.image.placeholder_len + 1 + 17);
     assert(read_page(page.next, &page));
     assert(!page.image.present);
     assert(strstr(page.text, "after") != NULL);
@@ -462,7 +463,7 @@ int main(void)
     /* Image too low on the page: pushed whole to the
      * next page, which then starts at the placeholder. */
     chapter_reset();
-    add_lines(5, "before");
+    add_lines(6, "before");
     image_offset = chapter_add_image("Late");
     chapter_add("\n");
     add_lines(1, "after");
@@ -506,7 +507,7 @@ int main(void)
     assert(page.image.present);
     assert(page.image.pre_lines == 1);
     assert(page.image.text_before == 4);
-    /* 1 + 6 block + " here" and "next" lines fit. */
+    /* 1 + 5 block + " here" and "next" lines fit. */
     assert(strstr(page.text, "here") != NULL);
     assert(strstr(page.text, "next") != NULL);
 

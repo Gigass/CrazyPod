@@ -22,10 +22,12 @@
 #define CRAZYPOD_READER_SMALL_TEXT_HEIGHT 194
 /* Visual line height per font size (small, default,
  * large): the text area holds 11/10/8 lines. An
- * illustration reserves a fixed block of lines (image
- * plus its one-line caption) so pagination never
- * depends on the decoded image's aspect ratio; the
- * image is fitted into the block's pixel box. */
+ * illustration reserves a fixed block of lines (the
+ * image alone; no "[图：alt]" line is shown under
+ * it, the figcaption body text follows the block as
+ * ordinary text) so pagination never depends on the
+ * decoded image's aspect ratio; the image is fitted
+ * into the block's pixel box. */
 static inline int crazypod_reader_line_height(int font_size)
 {
     static const int heights[] = { 15, 17, 21 };
@@ -36,7 +38,7 @@ static inline int crazypod_reader_line_height(int font_size)
 static inline int crazypod_reader_image_block_lines(
     int font_size)
 {
-    static const int lines[] = { 7, 6, 5 };
+    static const int lines[] = { 6, 5, 4 };
 
     return lines[font_size < 0 ? 0 :
                  font_size > 2 ? 2 : font_size];
@@ -44,7 +46,7 @@ static inline int crazypod_reader_image_block_lines(
 /* Decoded illustration box, centered inside the
  * 300 px text column (x = 40 on the 320 px screen).
  * The height fits the shortest image block (large
- * font, 4 image lines * 21 px = 84) so the reader
+ * font, 4 lines * 21 px = 84) so the reader
  * never transform-scales the bitmap: LVGL's image
  * transform garbles RGB565 sources in this build
  * (verified in the simulator), so every font size
@@ -100,15 +102,16 @@ int crazypod_books_favorite_count(void);
 int crazypod_books_favorite_at(int position);
 /* The one illustration a page carries, if any. The
  * placeholder text stays inside the page text at
- * [text_before, text_before + placeholder_len) so it
- * doubles as the caption and the decode-failure
- * fallback; the renderer splits the page around it.
+ * [text_before, text_before + placeholder_len) only
+ * as the split point (it is never rendered); the
+ * renderer splits the page around it and shows the
+ * image plus the following figcaption body text.
  * `offset` is the placeholder's virtual book offset
  * (the image cache key), `chapter`/`image_index`
  * locate the image file in the EPUB layer, and
  * `pre_lines`/`block_lines` are the text lines before
- * the image block and the lines the block (image plus
- * caption) reserves in this page's line budget. */
+ * the image block and the lines the block (image
+ * only) reserves in this page's line budget. */
 struct crazypod_book_page_image {
     bool present;
     int chapter;

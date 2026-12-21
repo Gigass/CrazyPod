@@ -776,8 +776,8 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                     break;
                 else {
                     /* Copy the placeholder into the page
-                     * text: it is the caption, and the
-                     * fallback when decoding fails. */
+                     * text as the renderer's split point
+                     * only; it is never shown. */
                     memcpy(text + output, utf8 + input,
                            placeholder);
                     if(page_images->result != NULL) {
