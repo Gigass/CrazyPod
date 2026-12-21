@@ -317,15 +317,29 @@ static void advance_motion(long now)
         return;
     motion_last_tick = now;
     if(elapsed > HZ / 2) {
+        bool was_springing = springing;
+
         position_q16 = selected_position_q16();
         spring_velocity_q16 = 0;
         springing = false;
+        if(was_springing)
+            crazypod_desktop_native_invalidate(false);
         return;
     }
-    for(steps = 0; steps < elapsed; ++steps)
-        advance_spring_tick();
-    if(springing)
-        crazypod_desktop_native_invalidate(false);
+    {
+        bool was_springing = springing;
+
+        for(steps = 0; steps < elapsed; ++steps)
+            advance_spring_tick();
+        /* Invalidate on the settling frame too: it can
+         * land a pixel from the last springing frame,
+         * which otherwise stayed on the panel at rest.
+         * The native renderer drops the redraw when the
+         * integer centres did not move, so this costs
+         * no present in that case. */
+        if(springing || was_springing)
+            crazypod_desktop_native_invalidate(false);
+    }
 }
 
 lv_obj_t *crazypod_desktop_create(

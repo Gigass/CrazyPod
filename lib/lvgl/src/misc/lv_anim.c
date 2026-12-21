@@ -269,8 +269,58 @@ bool lv_anim_activity(uint32_t * next_wake_ms)
                 ? 0 : delay_ms - elapsed_ms;
         }
         else {
-            advancing = true;
-            continue;
+            /* A linear animation whose integer value moves
+             * at most 50 units a second (a 30 px/s label
+             * marquee is the resident case) cannot change
+             * the frame between value steps, so it need
+             * not pin the main loop to frame rate or hold
+             * a CPU boost: report the next value step as
+             * a wake instead. The pixel sequence is the
+             * same one frame-rate sampling produced, each
+             * step presented within one tick of when the
+             * value changes. Faster or eased animations
+             * (whose peak speed exceeds their average)
+             * stay frame-driven. */
+            int32_t range = a->end_value - a->start_value;
+            /* duration always holds the current play's
+             * length: reverse play swaps it with
+             * reverse_duration on completion. */
+            uint32_t duration = lv_anim_resolve_speed(
+                (uint32_t)a->duration,
+                a->start_value, a->end_value);
+            uint32_t period_ms;
+
+            if(range < 0) range = -range;
+            period_ms = range > 0 && duration > 0
+                ? duration / (uint32_t)range : 0;
+            if(a->path_cb != lv_anim_path_linear ||
+               period_ms < 20) {
+                advancing = true;
+                continue;
+            }
+            {
+                uint32_t elapsed_ms =
+                    lv_tick_elaps(a->last_timer_run);
+                uint32_t until_end_ms;
+
+                remaining = elapsed_ms >= period_ms
+                    ? 0 : period_ms - elapsed_ms;
+                /* The caller's sleep is quantized up to
+                 * whole 10 ms ticks; aim one tick early
+                 * so the step is not presented a tick
+                 * late and two steps never merge. */
+                if(remaining > 10) remaining -= 10;
+                /* Never sleep past the end of the play:
+                 * the completed callback is due then. */
+                until_end_ms = a->act_time < (int32_t)duration
+                    ? duration - (uint32_t)a->act_time : 0;
+                if(elapsed_ms >= until_end_ms)
+                    until_end_ms = 0;
+                else
+                    until_end_ms -= elapsed_ms;
+                if(until_end_ms < remaining)
+                    remaining = until_end_ms;
+            }
         }
         if(remaining < wake_ms)
             wake_ms = remaining;
