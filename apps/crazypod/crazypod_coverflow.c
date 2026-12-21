@@ -1234,8 +1234,10 @@ void crazypod_coverflow_tick(void)
     now_usec = crazypod_monotonic_usec();
     sample_wheel_position(current_tick, now_usec);
     animating = position_animating();
+    /* Renewed every tick while motion runs; only the tail
+     * after motion stops needs covering. */
     if(crazypod_coverflow_motion_active() && boost_cpu != NULL)
-        boost_cpu(HZ / 10 > 0 ? HZ / 10 : 1);
+        boost_cpu(HZ / 20 > 0 ? HZ / 20 : 1);
     frame_due = crazypod_frameclock_due(&render_clock, current_tick);
     if(frame_due &&
        (wheel_tracking || animating)) {

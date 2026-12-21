@@ -35,6 +35,7 @@ crazypod/ui/app/crazypod_route_renderer.c
 crazypod/ui/app/crazypod_scene_transition.c
 crazypod/ui/app/crazypod_scene_transition_demo.c
 crazypod/ui/app/crazypod_screen_off_policy.c
+crazypod/ui/app/crazypod_cpu_boost_policy.c
 crazypod/ui/app/crazypod_runtime_services.c
 crazypod/ui/app/crazypod_app_launcher.c
 crazypod/ui/app/crazypod_route_actions.c

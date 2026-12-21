@@ -60,6 +60,7 @@
 #include "ui/app/crazypod_miniapp_repro.h"
 #include "ui/app/crazypod_simulator_snapshot.h"
 #include "ui/app/crazypod_choice_coordinator.h"
+#include "ui/app/crazypod_cpu_boost_policy.h"
 #include "ui/app/crazypod_menu_preview.h"
 #include "ui/app/crazypod_menu_rows.h"
 #include "ui/app/crazypod_route_renderer.h"
@@ -122,6 +123,18 @@
 #define CRAZYPOD_MENU_PANEL_Y CRAZYPOD_STATUS_BAR_HEIGHT
 #define CRAZYPOD_PREVIEW_SETTLE_TICKS \
     ((HZ * 120 / 1000) > 0 ? (HZ * 120 / 1000) : 1)
+/* One boost request covers running work plus the deferred
+ * work it schedules (longest: the 120 ms preview settle
+ * above). Still-active animations/workers/scan renew the
+ * deadline every iteration, so a longer request only
+ * lengthens the boosted idle tail after the work ends. */
+#define CRAZYPOD_CPU_BOOST_MAX_TICKS \
+    ((HZ / 5) > 0 ? (HZ / 5) : 1)
+/* Tail after the last iteration that saw active work: two
+ * frame intervals at the 50 fps target, enough for the
+ * completion callbacks and one-tick deferred renders. */
+#define CRAZYPOD_CPU_BOOST_TAIL_TICKS \
+    ((HZ / 20) > 0 ? (HZ / 20) : 1)
 #define CRAZYPOD_METADATA_FONT (crazypod_runtime_font_at_size(18))
 #define CRAZYPOD_HOME_TRACK_FONT (crazypod_runtime_font_at_size(15))
 static bool cpu_is_boosted;
@@ -182,11 +195,36 @@ void crazypod_ui_adopt_boot_cpu_boost(void)
 }
 static void keep_cpu_boosted(int ticks)
 {
-    long deadline = current_tick + ticks;
+    long deadline = crazypod_cpu_boost_deadline(
+        current_tick, ticks, CRAZYPOD_CPU_BOOST_MAX_TICKS);
 
     set_cpu_boost(true);
     if(TIME_AFTER(deadline, boost_until))
         boost_until = deadline;
+}
+/* Work that must keep the CPU boosted while it runs. The
+ * renewals at the end of the main loop and the release
+ * test share this predicate so they cannot disagree: an
+ * animation advancing behind the lock screen, for example,
+ * used to renew the deadline every iteration while the
+ * release test ignored it, pinning the boost for as long
+ * as the lock screen was up. */
+static bool cpu_boost_work_active(bool locked)
+{
+    if(locked ? crazypod_lock_screen_motion_active()
+              : (lv_anim_activity(NULL) ||
+                 crazypod_desktop_motion_active() ||
+                 crazypod_coverflow_motion_active()))
+        return true;
+    if(crazypod_music_is_scanning() && !locked)
+        return true;
+    /* Book opening slices run one per iteration while the
+     * user waits on the loading page; background extraction
+     * after the open is not included and stays unboosted. */
+    if(!locked && crazypod_books_feature_opening_pending())
+        return true;
+    return crazypod_artwork_busy() || crazypod_photos_busy() ||
+        crazypod_videos_busy();
 }
 static void refresh_lock_clock(void)
 {
@@ -963,6 +1001,10 @@ void crazypod_ui_run(void)
          * The UI thread must not run timers, services, rendering or accept
          * local actions until USB broadcasts disconnect. */
         if(crazypod_system_prompts_storage_active()) {
+            /* The host owns the filesystem and the UI must
+             * not run; do not sleep boosted waiting for the
+             * disconnect broadcast. USB work boosts itself. */
+            set_cpu_boost(false);
             do {
                 intptr_t data;
 
@@ -1020,6 +1062,28 @@ void crazypod_ui_run(void)
                     wait_ticks = repro_wait;
             }
 #endif
+        }
+        if(cpu_is_boosted) {
+            /* Screen-off releases the boost unconditionally
+             * in the tick below, so busy workers must not
+             * block the deadline wake: with no alarm pending
+             * the wait would otherwise block boosted until
+             * the next button press. */
+            bool work_active = !screen_off &&
+                cpu_boost_work_active(
+                    crazypod_lock_screen_is_locked());
+
+            if(!work_active &&
+               crazypod_cpu_boost_deadline_reached(
+                   current_tick, boost_until))
+                set_cpu_boost(false);
+            else
+                /* Wake at the deadline to release instead
+                 * of sleeping boosted until the next
+                 * periodic wake. */
+                wait_ticks = crazypod_cpu_boost_wait_ticks(
+                    wait_ticks, current_tick, boost_until,
+                    cpu_is_boosted, work_active);
         }
         button = button_get_w_tmo(wait_ticks);
         process_lock_state();
@@ -1086,7 +1150,7 @@ void crazypod_ui_run(void)
             int coverflow_feedback;
 
             if(crazypod_desktop_motion_active())
-                keep_cpu_boosted(HZ / 10 > 0 ? HZ / 10 : 1);
+                keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
             crazypod_desktop_render_icon(
                 appearance_tile_size(),
                 crazypod_shell_product_active() ||
@@ -1163,24 +1227,21 @@ void crazypod_ui_run(void)
         }
 #endif
         /* Delayed or paused animations neither hold the
-         * boost nor block its release. */
-        if(lv_anim_activity(NULL))
-            keep_cpu_boosted(HZ / 10 > 0 ? HZ / 10 : 1);
+         * boost nor block its release. Lock-screen motion
+         * (hold-to-unlock, opening, desktop prewarm) renews
+         * explicitly; animations behind the lock screen do
+         * not, matching cpu_boost_work_active(). */
+        if(locked ? crazypod_lock_screen_motion_active()
+                  : lv_anim_activity(NULL))
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
         if(crazypod_artwork_busy() || crazypod_photos_busy() ||
            crazypod_videos_busy())
-            keep_cpu_boosted(HZ / 10);
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
         if(crazypod_music_is_scanning() && !locked)
-            keep_cpu_boosted(HZ / 10);
-        if(!(locked
-             ? crazypod_lock_screen_motion_active()
-             : (lv_anim_activity(NULL) ||
-                crazypod_desktop_motion_active() ||
-                crazypod_coverflow_motion_active())) &&
-           (!crazypod_music_is_scanning() || locked) &&
-           !crazypod_artwork_busy() &&
-           !crazypod_photos_busy() &&
-           !crazypod_videos_busy() &&
-           !TIME_BEFORE(current_tick, boost_until))
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
+        if(!cpu_boost_work_active(locked) &&
+           crazypod_cpu_boost_deadline_reached(
+               current_tick, boost_until))
             set_cpu_boost(false);
     }
 }
