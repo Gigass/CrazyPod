@@ -522,7 +522,8 @@ static inline void do_backlight_off(void)
      * is playing the buffering fill already requests sleep as soon as a
      * refill completes, so do not cut in ahead of an imminent refill. */
 #if defined(IPOD_6G) && !defined(BOOTLOADER)
-    if (!((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
+    if (!usb_inserted() &&
+        !((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
           (audio_status() & AUDIO_STATUS_PAUSE) == 0))
         storage_sleep();
 #else

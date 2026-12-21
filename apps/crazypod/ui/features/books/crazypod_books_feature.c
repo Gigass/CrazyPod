@@ -745,9 +745,15 @@ bool crazypod_books_feature_service_background(long now)
         /* Fill the whole queue in this wake: each page is
          * one small sequential read, and splitting the
          * batch across ticks risks the disk sleeping
-         * between slices. Then carry every due write on
-         * the same wake. */
-        while(crazypod_book_session_prefetch_next()) {
+         * between slices. The tick budget only bites when
+         * pages cross into unextracted chapters, where one
+         * read can extract a whole chapter; the refill
+         * then continues next tick, disk still spinning.
+         * Then carry every due write on the same wake. */
+        long batch_start = current_tick;
+
+        while(crazypod_book_session_prefetch_next() &&
+              current_tick - batch_start < HZ / 2) {
         }
         (void)crazypod_books_catalog_service_flush(now);
         if(crazypod_books_progress_dirty()) {
