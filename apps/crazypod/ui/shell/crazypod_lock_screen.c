@@ -903,6 +903,28 @@ void crazypod_lock_screen_process(void)
     if(!lock_state.locked)
         return;
 
+    /* The lock frame is already presented and static:
+     * spend a small idle slice prewarming the desktop
+     * behind it (icon reads and scaling), so the first
+     * unlock and scroll do not pay that disk work inside
+     * the transition. This runs only after the lock
+     * screen is up, so boot-to-lock time is unchanged,
+     * and it stops the moment an unlock press starts.
+     * One icon is a 100 KB read plus scaling; the tick
+     * budget keeps a slow disk from delaying input or
+     * the clock by more than a few ticks per slice. */
+    if(backlight_is_on && !lock_state.unlock_pressed &&
+       !lock_state.opening &&
+       lock_state.callbacks.prewarm_desktop != NULL) {
+        long slice_start = current_tick;
+        int steps = 0;
+
+        while(steps < 3 &&
+              current_tick - slice_start < 2 &&
+              lock_state.callbacks.prewarm_desktop())
+            ++steps;
+    }
+
     if(lock_state.unlock_pressed && !lock_state.opening) {
         long elapsed = current_tick - lock_state.unlock_press_start;
         int progress;

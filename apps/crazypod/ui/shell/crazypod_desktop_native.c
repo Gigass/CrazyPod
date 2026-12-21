@@ -451,6 +451,31 @@ static bool prepare_scaled_icon(int app_index, int size)
     return true;
 }
 
+/*
+ * Load and scale one icon ahead of first use. The lock
+ * screen calls this in idle slices after it is already
+ * presented, so the 100 KB BMP read, premultiply and
+ * bilinear scale happen while the user is looking at
+ * the lock screen instead of inside the unlock
+ * transition or the first desktop scroll. It neither
+ * draws nor presents, and a size change invalidates
+ * the scaled cache exactly as the render path does.
+ */
+bool crazypod_desktop_native_prewarm_icon(
+    int app_index, int icon_size)
+{
+    icon_size = clamp_icon_size(icon_size);
+    if(scaled_size != icon_size) {
+        scaled_size = icon_size;
+        invalidate_scaled_icons();
+    }
+    if(app_index < 0 || app_index >= CRAZYPOD_ICON_COUNT)
+        return false;
+    if(scaled_valid[app_index])
+        return true;
+    return prepare_scaled_icon(app_index, icon_size);
+}
+
 static void draw_desktop_icon(int app_index, int center_x, int center_y,
                               int size)
 {
