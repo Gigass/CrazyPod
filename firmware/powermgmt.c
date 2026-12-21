@@ -160,7 +160,8 @@ static int percent_now; /* Cached to avoid polling too often */
  * charger is plugged/unplugged (charge and discharge tables differ)
  * and sags under load.  percent_now is the filtered value; safety
  * checks keep using the raw voltage. */
-static struct battery_level_filter percent_filter = { -1, 0 };
+static struct battery_level_filter percent_filter =
+    { -1, 0, 0, 0, -1 };
 
 #if !(CONFIG_BATTERY_MEASURE & TIME_MEASURE)
 int _battery_time(void) { return -1; }
@@ -284,19 +285,35 @@ int battery_current(void)
 static void average_init(void)
 {
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
-    voltage_now = _battery_voltage() + 15;
-
-    /* The battery voltage is usually a little lower directly after
-       turning on, because the disk was used heavily. Raise it by 5% */
-#ifdef HAVE_DISK_STORAGE
-#if CONFIG_CHARGING
-    if(!charger_inserted())
-#endif
+    /* Seed from the median of a few samples, clamped to a sane
+     * range: a single ADC glitch used to seed the 128-sample EMA
+     * and the displayed percentage with it.  Compensation for
+     * boot-time disk load is small (10 mV): the old +45 mV read
+     * 7-18 points high in the flat part of the discharge curve
+     * and the display then visibly counted down for minutes. */
     {
-        voltage_now += (percent_to_volt_discharge[6] -
-                        percent_to_volt_discharge[5]) / 2;
+        int samples[8];
+        int i, j;
+
+        for (i = 0; i < 8; i++)
+            samples[i] = _battery_voltage();
+        for (i = 1; i < 8; i++) {
+            int value = samples[i];
+
+            for (j = i - 1; j >= 0 && samples[j] > value; j--)
+                samples[j + 1] = samples[j];
+            samples[j + 1] = value;
+        }
+        voltage_now = (samples[3] + samples[4]) / 2;
+        if (voltage_now < 3000)
+            voltage_now = 3000;
+        else if (voltage_now > 4300)
+            voltage_now = 4300;
+#if CONFIG_CHARGING
+        if (!charger_inserted())
+#endif
+            voltage_now += 10;
     }
-#endif /* HAVE_DISK_STORAGE */
 
     voltage_avg = voltage_now * BATT_AVE_SAMPLES;
 #endif /* CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE */
@@ -862,6 +879,14 @@ static void power_thread(void)
 
     /* call target specific init now */
     powermgmt_init_target();
+#if CONFIG_CHARGING >= CHARGING_MONITOR
+    /* Preset the charge state from the plug presence so the
+     * first battery_status_update() already uses the charge
+     * table when booting plugged in.  charger_input_state is
+     * left alone, so the plug-in broadcast still fires. */
+    if (charger_inserted())
+        charge_state = CHARGING;
+#endif
     /* initialize voltage averaging (if available) */
     average_init();
     /* get initial battery level value (in %) */
