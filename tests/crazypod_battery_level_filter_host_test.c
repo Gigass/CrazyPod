@@ -132,13 +132,14 @@ static void test_load_sag_does_not_bounce(void)
         assert(next <= level);
         level = next;
     }
-    assert(level >= 57);
+    /* At 1% per 10 seconds a ten-second sag costs one point. */
+    assert(level >= 59);
     for (i = 0; i < 200; i++) {
         int next = step(&filter, raw_level(3860, false), false, level);
         assert(next <= level);
         level = next;
     }
-    assert(level >= 57 && level <= 60);
+    assert(level >= 59 && level <= 60);
 }
 
 static void test_slow_discharge_tracks(void)
@@ -149,12 +150,13 @@ static void test_slow_discharge_tracks(void)
     int i;
 
     battery_level_filter_init(&filter);
-    /* 4170 mV down to 3670 mV, five steps per millivolt: the
-     * display falls monotonically and stays close to the raw
-     * estimate. */
+    /* 4170 mV down to 3670 mV, 120 steps (one minute) per
+     * millivolt -- a real discharge pace: the display falls
+     * monotonically and stays close to the raw estimate even
+     * with the slow 1%-per-minute downward slew. */
     for (millivolts = 4170; millivolts >= 3670; millivolts--) {
         int raw = raw_level(millivolts, false);
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < 120; i++) {
             int next = step(&filter, raw, false, level);
             if (level >= 0)
                 assert(next <= level);
@@ -205,6 +207,121 @@ static void test_sustained_reverse_eventually_corrects(void)
     assert(level >= 75);
 }
 
+
+static void test_small_reverse_eventually_corrects(void)
+{
+    struct battery_level_filter filter;
+    int level = -1;
+    int i;
+
+    battery_level_filter_init(&filter);
+    for (i = 0; i < 10; i++)
+        level = step(&filter, 75, true, level);
+    assert(level == 75);
+
+    /* Charging but the raw value plateaus 4 points below the
+     * display (table error): hold for minutes, then correct
+     * slowly instead of appearing stuck forever. */
+    for (i = 0; i < 600; i++)
+        level = step(&filter, 71, true, level);
+    assert(level == 75);
+    for (i = 0; i < 2400; i++) {
+        int next = step(&filter, 71, true, level);
+        assert(next <= level);
+        level = next;
+    }
+    assert(level <= 72);
+}
+
+static void test_full_charge_converges_and_never_rounds_up(void)
+{
+    struct battery_level_filter filter;
+    int level = -1;
+    int steps = 0;
+    int i;
+
+    battery_level_filter_init(&filter);
+    for (i = 0; i < 10; i++)
+        level = step(&filter, 92, true, level);
+    assert(level == 92);
+
+    /* Charger reports full (raw 100): the display reaches a true
+     * 100 within a minute, one point at a time, and does not
+     * show 100 early by rounding 99.x up. */
+    while (level < 100 && steps < 120) {
+        int next = step(&filter, 100, true, level);
+        assert(next >= level);
+        level = next;
+        steps++;
+    }
+    assert(level == 100);
+    assert(steps <= 60);
+}
+
+static void test_charging_never_shows_full_before_full(void)
+{
+    struct battery_level_filter filter;
+    int level = -1;
+    int i;
+
+    battery_level_filter_init(&filter);
+    for (i = 0; i < 10; i++)
+        level = step(&filter, 100, false, level);
+    assert(level == 100);
+
+    /* Plug in: raw is capped at 99 until charge completes, so
+     * the display must not sit at 100 with the bolt on. */
+    level = step(&filter, 99, true, level);
+    assert(level == 99);
+    for (i = 0; i < 100; i++)
+        level = step(&filter, 99, true, level);
+    assert(level == 99);
+}
+
+/* Coupled simulation: voltage EMA (128 samples, 2 Hz) feeding
+ * the filter, as in firmware/powermgmt.c.  A 110 mV, ten-second
+ * load sag at 40% must not leave the display permanently
+ * under-reading once the voltage recovers: the EMA tail keeps
+ * the raw value depressed for minutes, which is exactly what
+ * used to drag the display down and strand it there. */
+static void test_ema_sag_recovers(void)
+{
+    struct battery_level_filter filter;
+    int voltage_avg = 3770 * 128;
+    int level = -1;
+    int lowest = 100;
+    int i;
+
+    battery_level_filter_init(&filter);
+    for (i = 0; i < 20; i++)
+        level = step(&filter, raw_level(3770, false), false, level);
+    assert(level == 40);
+
+    for (i = 0; i < 20; i++) {
+        int voltage_now;
+
+        voltage_avg += 3660 - voltage_avg / 128;
+        voltage_now = voltage_avg / 128;
+        level = step(&filter, raw_level(voltage_now, false),
+                     false, level);
+        if (level < lowest)
+            lowest = level;
+    }
+    /* Thirty minutes of recovered voltage. */
+    for (i = 0; i < 3600; i++) {
+        int voltage_now;
+
+        voltage_avg += 3770 - voltage_avg / 128;
+        voltage_now = voltage_avg / 128;
+        level = step(&filter, raw_level(voltage_now, false),
+                     false, level);
+        if (level < lowest)
+            lowest = level;
+    }
+    assert(lowest >= 38);
+    assert(level >= 39);
+}
+
 int main(void)
 {
     test_plug_in_does_not_drop();
@@ -213,6 +330,10 @@ int main(void)
     test_slow_discharge_tracks();
     test_low_battery_not_masked();
     test_sustained_reverse_eventually_corrects();
+    test_small_reverse_eventually_corrects();
+    test_full_charge_converges_and_never_rounds_up();
+    test_charging_never_shows_full_before_full();
+    test_ema_sag_recovers();
     puts("battery_level_filter=ok");
     return 0;
 }

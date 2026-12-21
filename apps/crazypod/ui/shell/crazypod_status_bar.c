@@ -18,8 +18,9 @@
 #define STATUS_WHITE 0xFFFFFF
 #define STATUS_DARK 0x08080D
 #define STATUS_RECORDING 0xFF3B30
-/* Low battery turns the fill red (the iOS convention);
- * charging clears it even below the threshold. */
+/* Low battery turns the fill red (the iOS convention) while
+ * unplugged.  Plugged in -- including charge-complete, which the
+ * old charging flag excluded -- clears it. */
 #define STATUS_LOW_BATTERY 0xFF3B30
 #define STATUS_LOW_BATTERY_LEVEL 20
 
@@ -152,6 +153,9 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     lv_obj_set_style_text_outline_stroke_opa(
         bar->charge, 140, 0);
     lv_obj_set_pos(bar->charge, BATTERY_CHARGE_X, 11);
+    /* Hidden until the first update proves a charger is present,
+     * so the first frame never flashes a bolt. */
+    lv_obj_add_flag(bar->charge, LV_OBJ_FLAG_HIDDEN);
     bar->battery_cap = crazypod_ui_widget_box(
         screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 165);
     lv_obj_set_style_border_width(bar->battery_cap, 1, 0);
@@ -219,14 +223,21 @@ void crazypod_status_bars_update(void)
         level = 0;
     if(level > 100)
         level = 100;
-    /* Round, so a near-full battery does not leave a visible gap */
+    /* The fill is proportional to the number inside it: 20% fills
+     * a fifth of the glyph, 50% half.  (The old formula started
+     * at 3px and stretched the rest, so 20% looked like 29% and
+     * 50% like 58%.)  A 3px floor keeps a low battery visible
+     * without shifting the whole scale. */
     battery_width = level > 0
-        ? BATTERY_FILL_MIN +
-          ((BATTERY_FILL_MAX - BATTERY_FILL_MIN) * level + 50) / 100
+        ? (BATTERY_FILL_MAX * level + 50) / 100
         : 0;
+    if(level > 0 && battery_width < BATTERY_FILL_MIN)
+        battery_width = BATTERY_FILL_MIN;
 #if CONFIG_CHARGING >= CHARGING_MONITOR
-    /* Fully charged but still plugged in is not "charging" */
-    charging = charge_state > DISCHARGING && !charge_complete();
+    /* The bolt stays until the displayed level reaches 100, so
+     * it never vanishes while the number is still climbing to
+     * full after the charger reports done. */
+    charging = charge_state > DISCHARGING && level < 100;
 #endif
 
     for(i = 0; i < CRAZYPOD_STATUS_BAR_COUNT; ++i) {
@@ -261,7 +272,11 @@ void crazypod_status_bars_update(void)
         {
             int low_battery =
                 level <= STATUS_LOW_BATTERY_LEVEL &&
-                !charging;
+#if CONFIG_CHARGING >= CHARGING_MONITOR
+                charge_state <= DISCHARGING;
+#else
+                true;
+#endif
 
             if(bar->rendered_low_battery != low_battery) {
                 bar->rendered_low_battery = low_battery;
@@ -358,6 +373,9 @@ void crazypod_status_bar_set_visible(int index, bool visible)
     if(visible) {
         bar->rendered_charging = -1;
         bar->rendered_playing = -1;
+        /* Refresh now instead of showing the stale frame until
+         * the next 1 Hz tick. */
+        crazypod_status_bars_update();
     }
 }
 
