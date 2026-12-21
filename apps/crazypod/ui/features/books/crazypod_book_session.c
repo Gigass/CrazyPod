@@ -17,20 +17,36 @@ static uint32_t next_offset;
 static uint32_t history[HISTORY_CAPACITY];
 static int history_count;
 static char page_text[2048];
-/* Prefetched next page. Keyed by book index + page
- * offset; any load that is not an exact hit drops it,
- * so a font-size reflow or a jump can never serve text
- * paginated for another position. */
-static char prefetch_text[2048];
+/* Prefetched pages ahead of the current one, in reading
+ * order. Keyed by book index + page offset; any load that
+ * is not an exact hit drops the queue, so a font-size
+ * reflow or a jump can never serve text paginated for
+ * another position.
+ *
+ * One page at a time meant one HDD spin-up per page at
+ * normal reading pace: the flip hit the buffer, then the
+ * refill for the following page woke the disk again, and
+ * it idled out the spindown timeout after every page.
+ * Batching a queue of pages into one wake, refilled only
+ * once it runs low (hysteresis, not topped up per flip),
+ * cuts wakes and idle spin per page by roughly the queue
+ * depth. 12 KB of text is the whole cost. */
+#define PREFETCH_CAPACITY 6
+#define PREFETCH_REFILL_LOW 1
+struct prefetch_page {
+    char text[2048];
+    struct crazypod_book_page_image image;
+    uint32_t offset;
+    uint32_t next;
+};
+static struct prefetch_page prefetch_pages[PREFETCH_CAPACITY];
+static int prefetch_count;
 static int prefetch_index = -1;
-static uint32_t prefetch_offset;
-static uint32_t prefetch_next;
-static bool prefetch_valid;
+static bool prefetch_refilling;
 /* Page illustrations: current and prefetched next.
  * The previous page's image is not retained; turning
  * back reloads it on demand. */
 static struct crazypod_book_page_image page_image;
-static struct crazypod_book_page_image prefetch_image;
 /* A failed prefetch is not retried until the page
  * changes: the flip itself retries the read then. */
 static int prefetch_failed_index = -1;
@@ -38,10 +54,31 @@ static uint32_t prefetch_failed_offset;
 
 static void prefetch_drop(void)
 {
-    prefetch_valid = false;
+    prefetch_count = 0;
     prefetch_index = -1;
-    prefetch_text[0] = '\0';
-    memset(&prefetch_image, 0, sizeof(prefetch_image));
+    prefetch_refilling = false;
+}
+
+static int prefetch_find(int book_index, uint32_t offset)
+{
+    int i;
+
+    if(prefetch_index != book_index)
+        return -1;
+    for(i = 0; i < prefetch_count; ++i) {
+        if(prefetch_pages[i].offset == offset)
+            return i;
+    }
+    return -1;
+}
+
+/* Offset the next refill would read, or 0 when the queue
+ * already reaches a page that does not advance. */
+static uint32_t prefetch_tail_next(void)
+{
+    return prefetch_count > 0
+        ? prefetch_pages[prefetch_count - 1].next
+        : next_offset;
 }
 
 void crazypod_book_session_reset(void)
@@ -74,19 +111,28 @@ bool crazypod_book_session_load(int book_index, uint32_t offset)
     struct crazypod_book_page_image loaded_image;
     uint32_t loaded_next = offset;
 
-    if(prefetch_valid && prefetch_index == book_index &&
-       prefetch_offset == offset) {
-        /* Idle prefetch hit: the flip needs no disk
-         * read at all. */
-        memcpy(page_text, prefetch_text,
-               sizeof(page_text));
-        page_image = prefetch_image;
-        selected_index = book_index;
-        page_offset = offset;
-        next_offset = prefetch_next;
-        prefetch_drop();
-        prefetch_failed_index = -1;
-        return true;
+    {
+        int hit = prefetch_find(book_index, offset);
+
+        if(hit >= 0) {
+            /* Idle prefetch hit: the flip needs no disk
+             * read at all, and the pages queued behind it
+             * stay valid for the flips after this one. */
+            memcpy(page_text, prefetch_pages[hit].text,
+                   sizeof(page_text));
+            page_image = prefetch_pages[hit].image;
+            selected_index = book_index;
+            page_offset = offset;
+            next_offset = prefetch_pages[hit].next;
+            prefetch_count -= hit + 1;
+            if(prefetch_count > 0)
+                memmove(&prefetch_pages[0],
+                        &prefetch_pages[hit + 1],
+                        (size_t)prefetch_count *
+                            sizeof(prefetch_pages[0]));
+            prefetch_failed_index = -1;
+            return true;
+        }
     }
     /* Any other load invalidates the buffer: its text
      * was paginated for a different position (or font
@@ -111,43 +157,61 @@ bool crazypod_book_session_prefetch_pending(void)
 {
     const struct crazypod_book *book =
         crazypod_book_get(selected_index);
+    uint32_t tail = prefetch_tail_next();
+    uint32_t tail_offset = prefetch_count > 0
+        ? prefetch_pages[prefetch_count - 1].offset
+        : page_offset;
 
     if(book == NULL || page_text[0] == '\0')
         return false;
-    if(next_offset <= page_offset ||
-       (book->content_size > 0 &&
-        next_offset >= book->content_size))
+    if(prefetch_count >= PREFETCH_CAPACITY)
         return false;
-    if(prefetch_valid && prefetch_index == selected_index &&
-       prefetch_offset == next_offset)
+    /* Hysteresis: refill in one batch once the queue runs
+     * low, never top up a page at a time (that is one disk
+     * wake per flip again). */
+    if(!prefetch_refilling &&
+       prefetch_count > PREFETCH_REFILL_LOW)
+        return false;
+    if(tail <= tail_offset ||
+       (book->content_size > 0 &&
+        tail >= book->content_size))
         return false;
     if(prefetch_failed_index == selected_index &&
-       prefetch_failed_offset == next_offset)
+       prefetch_failed_offset == tail)
         return false;
     return true;
 }
 
 bool crazypod_book_session_prefetch_next(void)
 {
-    uint32_t loaded_next = next_offset;
+    struct prefetch_page *page;
+    uint32_t target = prefetch_tail_next();
+    uint32_t loaded_next = target;
 
     if(!crazypod_book_session_prefetch_pending())
         return false;
-    prefetch_text[0] = '\0';
+    prefetch_refilling = true;
+    page = &prefetch_pages[prefetch_count];
+    page->text[0] = '\0';
+    memset(&page->image, 0, sizeof(page->image));
     if(!crazypod_book_read_page_ex(
-           selected_index, next_offset, prefetch_text,
-           sizeof(prefetch_text), &loaded_next,
-           &prefetch_image) ||
-       loaded_next <= next_offset) {
-        prefetch_drop();
+           selected_index, target, page->text,
+           sizeof(page->text), &loaded_next,
+           &page->image) ||
+       loaded_next <= target) {
+        /* Keep the pages already queued; only the refill
+         * stops, until the page changes. */
+        prefetch_refilling = false;
         prefetch_failed_index = selected_index;
-        prefetch_failed_offset = next_offset;
+        prefetch_failed_offset = target;
         return false;
     }
+    page->offset = target;
+    page->next = loaded_next;
     prefetch_index = selected_index;
-    prefetch_offset = next_offset;
-    prefetch_next = loaded_next;
-    prefetch_valid = true;
+    ++prefetch_count;
+    if(prefetch_count >= PREFETCH_CAPACITY)
+        prefetch_refilling = false;
     return true;
 }
 
@@ -241,13 +305,14 @@ bool crazypod_book_session_turn(int direction)
             /* The page just left is the next page again:
              * keep it buffered so flipping straight back
              * forward needs no disk read. */
-            memcpy(prefetch_text, leaving_text,
-                   sizeof(prefetch_text));
-            prefetch_image = leaving_image;
+            prefetch_drop();
+            memcpy(prefetch_pages[0].text, leaving_text,
+                   sizeof(prefetch_pages[0].text));
+            prefetch_pages[0].image = leaving_image;
+            prefetch_pages[0].offset = leaving;
+            prefetch_pages[0].next = leaving_next;
             prefetch_index = selected_index;
-            prefetch_offset = leaving;
-            prefetch_next = leaving_next;
-            prefetch_valid = true;
+            prefetch_count = 1;
         }
     }
     crazypod_book_set_progress(selected_index, target);
@@ -290,26 +355,29 @@ bool crazypod_book_session_turn_pages(int direction, int count)
             target = next;
             if(steps >= count)
                 break;
-            if(prefetch_valid &&
-               prefetch_index == selected_index &&
-               prefetch_offset == target) {
-                /* The idle prefetch already paginated
-                 * this step; skip its disk read. */
-                probe_next = prefetch_next;
+            {
+                int hit = prefetch_find(selected_index,
+                                        target);
+
+                if(hit >= 0) {
+                    /* The idle prefetch already paginated
+                     * this step; skip its disk read. */
+                    probe_next = prefetch_pages[hit].next;
+                }
+                else if(!crazypod_book_read_page(
+                            selected_index, target, scratch,
+                            sizeof(scratch), &probe_next)) {
+                    /* The probe page itself is unreadable:
+                     * land on the last readable page of the
+                     * jump instead of failing the whole
+                     * merged turn and staying put. */
+                    target = current;
+                    --steps;
+                    break;
+                }
+                else if(probe_next <= target)
+                    break;
             }
-            else if(!crazypod_book_read_page(
-                        selected_index, target, scratch,
-                        sizeof(scratch), &probe_next)) {
-                /* The probe page itself is unreadable:
-                 * land on the last readable page of the
-                 * jump instead of failing the whole
-                 * merged turn and staying put. */
-                target = current;
-                --steps;
-                break;
-            }
-            else if(probe_next <= target)
-                break;
             current = target;
             next = probe_next;
         }
@@ -384,7 +452,7 @@ crazypod_book_session_image(void)
 const struct crazypod_book_page_image *
 crazypod_book_session_next_image(void)
 {
-    return prefetch_valid ? &prefetch_image : NULL;
+    return prefetch_count > 0 ? &prefetch_pages[0].image : NULL;
 }
 
 #endif

@@ -42,6 +42,14 @@
  * debounce interval after the last change. */
 #define STATE_SAVE_DEBOUNCE (2 * HZ)
 #define STATE_SAVE_MAX_DELAY (10 * HZ)
+/* A due save whose disk is asleep waits for the next natural
+ * wake (audio refill, browsing, the reader's prefetch batch)
+ * instead of spinning the HDD up for one small file, up to
+ * this cap from the first pending change. Forced saves
+ * (shutdown, USB, screen-off entry) always write at once,
+ * and SSD mode never defers: waking flash is cheap. */
+#define STATE_SAVE_PIGGYBACK_MAX_DELAY (5 * 60 * HZ)
+#define STATE_SAVE_PIGGYBACK_RECHECK (2 * HZ)
 #define STATE_SAVE_RETRY_INTERVAL (30 * HZ)
 #define STATE_SAVE_MAX_RETRY_SHIFT 3
 #define CRAZYPOD_EQ_GAIN_MIN (-240)
@@ -590,6 +598,8 @@ static long last_save_attempt_tick;
  * active again or a save is forced. */
 static long checkpoint_defer_until_tick;
 static bool checkpoint_deferred;
+static long pending_defer_until_tick;
+static bool pending_deferred;
 static unsigned saved_queue_generation;
 static uint32_t saved_queue_hash;
 static uint32_t saved_queue_count;
@@ -1510,6 +1520,10 @@ static long state_save_due_tick(void)
         if(TIME_BEFORE(queue_due, due))
             due = queue_due;
     }
+    if(pending_deferred &&
+       (state_dirty || queue_pending_seen) &&
+       TIME_AFTER(pending_defer_until_tick, due))
+        due = pending_defer_until_tick;
     return due;
 }
 
@@ -1677,6 +1691,7 @@ void crazypod_state_save(bool force)
          * current; any real change still flushes below. */
         last_save_tick = current_tick;
         checkpoint_deferred = false;
+        pending_deferred = false;
         return;
     }
 
@@ -1780,6 +1795,7 @@ void crazypod_state_save(bool force)
     last_saved_elapsed = elapsed;
     last_save_tick = current_tick;
     checkpoint_deferred = false;
+    pending_deferred = false;
     saved_queue_generation = queue_generation;
     saved_queue_hash = queue_hash;
     saved_queue_count = queue_count;
@@ -1797,8 +1813,29 @@ void crazypod_state_tick(void)
                        state_save_retry_interval()))
         return;
     if(pending) {
-        if(TIME_AFTER(current_tick, state_save_due_tick()))
+        if(TIME_AFTER(current_tick, state_save_due_tick())) {
+            long first_pending = current_tick;
+
+            if(state_dirty &&
+               TIME_BEFORE(state_dirty_first_tick,
+                           first_pending))
+                first_pending = state_dirty_first_tick;
+            if(queue_pending_seen &&
+               TIME_BEFORE(queue_pending_first_tick,
+                           first_pending))
+                first_pending = queue_pending_first_tick;
+            if(!storage_disk_is_active() &&
+               !storage_get_ssd_mode() &&
+               current_tick - first_pending <
+                   STATE_SAVE_PIGGYBACK_MAX_DELAY) {
+                pending_defer_until_tick =
+                    current_tick +
+                    STATE_SAVE_PIGGYBACK_RECHECK;
+                pending_deferred = true;
+                return;
+            }
             crazypod_state_save(false);
+        }
         return;
     }
     if(TIME_AFTER(current_tick,

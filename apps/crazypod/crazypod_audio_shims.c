@@ -285,6 +285,11 @@ void crazypod_audio_settings_init(void)
         global_settings.eq_band_settings[i] = crazypod_eq_defaults[i];
 #ifdef HAVE_DISK_STORAGE
     global_settings.buffer_margin = 5;
+    /* CrazyPod never runs settings_apply(), so without this the 6G
+     * driver's 7 s power-on default silently replaced the intended
+     * 5 s spindown (the Rockbox default). Applied to the driver in
+     * crazypod_main once storage is up. */
+    global_settings.disk_spindown = 5;
 #endif
 #ifdef HAVE_ALBUMART
     global_settings.album_art = AA_PREFER_EMBEDDED;

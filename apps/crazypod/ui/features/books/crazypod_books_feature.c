@@ -5,11 +5,13 @@
 #ifdef IPOD_6G
 
 #include "kernel.h"
+#include "storage.h"
 #include <stdio.h>
 
 #include "../../../crazypod_book_image.h"
 #include "../../../crazypod_books.h"
 #include "../../../crazypod_epub.h"
+#include "../../../crazypod_state.h"
 #include "crazypod_book_session.h"
 #include "crazypod_book_reader_input.h"
 #include "crazypod_books_actions.h"
@@ -30,13 +32,21 @@ static struct {
     bool toolbar_visible;
     long toolbar_hide_tick;
     long progress_flush_tick;
+    long progress_dirty_since_tick;
 } reader_view;
 
 #define READER_TOOLBAR_VISIBLE_TICKS (2 * HZ)
-/* Checkpoint soon after a page turn so a crash or forced
- * restart loses at most a page or two; lock, screen-off,
- * leaving the reader, shutdown and USB flush immediately. */
+/* Checkpoint soon after a page turn; lock, screen-off,
+ * leaving the reader, shutdown and USB flush immediately.
+ * With pages prefetched in batches the disk is usually
+ * asleep between flips, so a checkpoint that is due while
+ * it sleeps waits for the next natural wake (the prefetch
+ * refill piggybacks it in service_background) instead of
+ * spinning the platter up for one small write per page.
+ * The cap bounds the crash window if no wake comes. */
 #define READER_PROGRESS_FLUSH_TICKS (2 * HZ)
+#define READER_PROGRESS_PIGGYBACK_MAX_TICKS (10 * 60 * HZ)
+#define READER_PROGRESS_RECHECK_TICKS HZ
 /* Scroll must settle this long before the selected book
  * is probed; probing inside row/preview rendering used
  * to unzip and copy on the UI thread mid-scroll. */
@@ -569,16 +579,37 @@ bool crazypod_books_feature_service_reader(
     /* Page turns only mark progress dirty; checkpoint it
      * here (rotation without fsync) instead of syncing on
      * every page. Lock/shutdown/exit flush durably. */
-    if(!crazypod_books_progress_dirty())
+    if(!crazypod_books_progress_dirty()) {
         reader_view.progress_flush_tick = 0;
-    else if(reader_view.progress_flush_tick == 0)
+        reader_view.progress_dirty_since_tick = 0;
+    }
+    else if(reader_view.progress_flush_tick == 0) {
+        reader_view.progress_dirty_since_tick = now;
         reader_view.progress_flush_tick =
             now + READER_PROGRESS_FLUSH_TICKS;
+    }
     else if(!TIME_BEFORE(now, reader_view.progress_flush_tick)) {
-        (void)crazypod_books_checkpoint_progress();
-        reader_view.progress_flush_tick =
-            crazypod_books_progress_dirty()
-                ? now + READER_PROGRESS_FLUSH_TICKS : 0;
+        if(!storage_disk_is_active() &&
+           !storage_get_ssd_mode() &&
+           now - reader_view.progress_dirty_since_tick <
+               READER_PROGRESS_PIGGYBACK_MAX_TICKS) {
+            /* Disk asleep: recheck soon, the refill wake
+             * (or any other) carries this write. */
+            reader_view.progress_flush_tick =
+                now + READER_PROGRESS_RECHECK_TICKS;
+        }
+        else {
+            (void)crazypod_books_checkpoint_progress();
+            if(crazypod_books_progress_dirty()) {
+                reader_view.progress_dirty_since_tick = now;
+                reader_view.progress_flush_tick =
+                    now + READER_PROGRESS_FLUSH_TICKS;
+            }
+            else {
+                reader_view.progress_flush_tick = 0;
+                reader_view.progress_dirty_since_tick = 0;
+            }
+        }
     }
     if(!reader_view.toolbar_visible ||
        reader_view.toolbar_hide_tick == 0 ||
@@ -669,9 +700,11 @@ bool crazypod_books_feature_service_background(long now)
         crazypod_books_workflow_service_opening();
         return false;
     }
-    /* Priority: probe, catalog flush, illustration
-     * decode, next-page prefetch, chapter extraction;
-     * one disk slice/tick. */
+    /* Priority: probe, illustration decode, page-prefetch
+     * batch, catalog flush, chapter extraction. Writes
+     * that are merely due (catalog, progress checkpoint,
+     * state) piggyback the prefetch batch's wake below
+     * instead of waking the disk on their own timers. */
     if(probe_pending_index >= 0) {
         const struct crazypod_book *book =
             crazypod_book_get(probe_pending_index);
@@ -701,8 +734,6 @@ bool crazypod_books_feature_service_background(long now)
     }
     if(probe_settling)
         return false;
-    if(crazypod_books_catalog_service_flush(now))
-        return false;
     {
         bool rerender = false;
 
@@ -711,9 +742,30 @@ bool crazypod_books_feature_service_background(long now)
     }
     if(crazypod_book_session_prefetch_pending() &&
        crazypod_books_workflow_input_quiet(now)) {
-        (void)crazypod_book_session_prefetch_next();
+        /* Fill the whole queue in this wake: each page is
+         * one small sequential read, and splitting the
+         * batch across ticks risks the disk sleeping
+         * between slices. The tick budget only bites when
+         * pages cross into unextracted chapters, where one
+         * read can extract a whole chapter; the refill
+         * then continues next tick, disk still spinning.
+         * Then carry every due write on the same wake. */
+        long batch_start = current_tick;
+
+        while(crazypod_book_session_prefetch_next() &&
+              current_tick - batch_start < HZ / 2) {
+        }
+        (void)crazypod_books_catalog_service_flush(now);
+        if(crazypod_books_progress_dirty()) {
+            (void)crazypod_books_checkpoint_progress();
+            reader_view.progress_flush_tick = 0;
+            reader_view.progress_dirty_since_tick = 0;
+        }
+        crazypod_state_save(false);
         return false;
     }
+    if(crazypod_books_catalog_service_flush(now))
+        return false;
     if(crazypod_books_background_pending() &&
        crazypod_books_workflow_background_due())
         (void)crazypod_books_background_step();
@@ -816,6 +868,7 @@ void crazypod_books_feature_note_input(long now)
 void crazypod_books_feature_flush_progress(void)
 {
     reader_view.progress_flush_tick = 0;
+    reader_view.progress_dirty_since_tick = 0;
     (void)crazypod_books_flush_progress();
 }
 
