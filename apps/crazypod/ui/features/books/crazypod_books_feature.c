@@ -742,7 +742,37 @@ int crazypod_books_feature_background_wait_ticks(
 
     if(crazypod_books_workflow_opening_pending())
         return opening_wait_ticks;
-    wait = crazypod_books_workflow_background_wait_ticks(now);
+    /* Only chapter extraction is paced by the workflow
+     * slice interval. Seeding the wait with it pinned
+     * the main loop to a one-tick spin (100 wakes/s)
+     * whenever a slower deadline was the only pending
+     * work: a catalog flush coalescing for seconds, a
+     * probe settling, or an illustration settle. Each
+     * pending kind below contributes its own deadline;
+     * the caller takes the minimum with its other waits,
+     * so an untouched sentinel never lengthens sleep. */
+    wait = 60 * HZ;
+    if(crazypod_books_background_pending()) {
+        int extraction_wait =
+            crazypod_books_workflow_background_wait_ticks(now);
+
+        if(extraction_wait < wait)
+            wait = extraction_wait;
+    }
+    if(crazypod_book_session_prefetch_pending() ||
+       (reader_image_pending() &&
+        !reader_image_needs_load(
+            crazypod_book_session_image()))) {
+        /* Next-page prefetch and the next page's
+         * illustration run once input is quiet. */
+        int quiet_wait =
+            crazypod_books_workflow_input_quiet_wait_ticks(now);
+
+        if(quiet_wait < 1)
+            quiet_wait = 1;
+        if(quiet_wait < wait)
+            wait = quiet_wait;
+    }
     if(crazypod_books_catalog_service_pending()) {
         int catalog_wait =
             crazypod_books_catalog_service_wait_ticks(now);

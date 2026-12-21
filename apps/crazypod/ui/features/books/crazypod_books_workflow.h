@@ -38,6 +38,10 @@ bool crazypod_books_workflow_background_due(void);
  * enough for idle disk work (next-page prefetch) that
  * must not queue ahead of the reader's next flip. */
 bool crazypod_books_workflow_input_quiet(long now);
+/* Ticks until input is quiet (0 when already quiet), so
+ * work gated only on the quiet period can sleep until
+ * then instead of polling. */
+int crazypod_books_workflow_input_quiet_wait_ticks(long now);
 /* Recent page-turn/scroll input pauses background slices. */
 void crazypod_books_workflow_note_input(long now);
 /* Ticks until the next background slice is due (at least

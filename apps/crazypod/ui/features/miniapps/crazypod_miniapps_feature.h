@@ -50,6 +50,7 @@ int crazypod_miniapps_feature_service(
     long ticks_per_second);
 bool crazypod_miniapps_feature_is_open(void);
 bool crazypod_miniapps_feature_motion_active(void);
+int crazypod_miniapps_feature_wait_ticks(long ticks_per_second);
 void crazypod_miniapps_feature_close(void);
 void crazypod_miniapps_feature_reset_input(void);
 void crazypod_miniapps_feature_rescan(void);

@@ -328,6 +328,20 @@ bool crazypod_miniapps_feature_motion_active(void)
          crazypod_miniapp_input_motion_active());
 }
 
+int crazypod_miniapps_feature_wait_ticks(long ticks_per_second)
+{
+    long frame_wait;
+
+    if(!crazypod_miniapps_is_open() || ticks_per_second <= 0)
+        return ticks_per_second > 0
+            ? (int)ticks_per_second : 1;
+    if(crazypod_miniapp_input_motion_active()) {
+        frame_wait = ticks_per_second / 50;
+        return frame_wait > 0 ? (int)frame_wait : 1;
+    }
+    return crazypod_miniapp_runtime_wait_ticks(ticks_per_second);
+}
+
 void crazypod_miniapps_feature_close(void)
 {
     crazypod_miniapps_close();
