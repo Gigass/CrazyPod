@@ -14,15 +14,16 @@ bool crazypod_book_session_turn(int direction);
 /* Merged wheel jump of count pages in one direction. */
 bool crazypod_book_session_turn_pages(
     int direction, int count);
-/* Next-page prefetch: while the reader is idle the
- * caller may load the next page into the session buffer
- * so the flip itself needs no disk read. Pending is
- * false at the book end, when the buffer already holds
- * the next page, and after a failed prefetch (retried
- * only once the page changes, never in a tick loop).
- * The caller owns the idle/disk arbitration: run this
- * only when input has been quiet and no cover probe or
- * background extraction slice is due. */
+/* Page prefetch: while the reader is idle the caller may
+ * load a batch of upcoming pages into the session queue
+ * so flips need no disk read and one HDD wake serves
+ * several pages. Pending is false at the book end, while
+ * the queue is comfortably full (refill hysteresis), and
+ * after a failed prefetch (retried only once the page
+ * changes, never in a tick loop). The caller owns the
+ * idle/disk arbitration: run this only when input has
+ * been quiet and no cover probe or background extraction
+ * slice is due, and drain it in one wake. */
 bool crazypod_book_session_prefetch_pending(void);
 bool crazypod_book_session_prefetch_next(void);
 /* Illustration on the current page (present=false

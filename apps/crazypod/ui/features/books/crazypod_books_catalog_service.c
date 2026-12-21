@@ -3,6 +3,7 @@
 #ifdef IPOD_6G
 
 #include "kernel.h"
+#include "storage.h"
 
 #include "../../../crazypod_books.h"
 #include "crazypod_books_catalog_service.h"
@@ -40,6 +41,14 @@ bool crazypod_books_catalog_service_flush(long now)
     if(input_seen &&
        now - last_input_tick < CATALOG_QUIET_TICKS)
         return false;
+    /* The catalog is a rebuildable cache: never wake a
+     * sleeping HDD just to write it. It rides the next
+     * natural wake (the reader's prefetch batch calls
+     * this again while the disk is spinning) or the
+     * flush on leaving the books pages. */
+    if(!storage_disk_is_active() &&
+       !storage_get_ssd_mode())
+        return false;
     (void)crazypod_books_flush_catalog();
     /* Success clears the dirty flag; a failed write
      * retries after another idle period, not per tick. */
@@ -69,6 +78,12 @@ int crazypod_books_catalog_service_wait_ticks(long now)
     remaining = due - now;
     if(remaining < 1)
         remaining = 1;
+    /* Due but waiting for a natural wake: recheck at a
+     * slow cadence instead of spinning the main loop. */
+    if(!storage_disk_is_active() &&
+       !storage_get_ssd_mode() &&
+       remaining < 5 * HZ)
+        remaining = 5 * HZ;
     if(remaining > 60 * HZ)
         remaining = 60 * HZ;
     return (int)remaining;

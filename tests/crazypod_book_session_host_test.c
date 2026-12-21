@@ -175,35 +175,64 @@ int main(void)
     assert(crazypod_book_session_offset() == 49500);
     turn(-1, 49400);
 
-    /* Next-page prefetch: idle load fills the buffer,
-     * the flip then needs no disk read, and the buffer
-     * refills for the following page. */
+    /* Batched prefetch: one idle wake fills a queue of
+     * six pages (6 reads), flips through them need no
+     * reads at all, and the queue refills in one batch
+     * only once it runs low -- hysteresis, so a wake
+     * serves five flips instead of one wake per flip. */
     crazypod_book_session_reset();
     crazypod_book_session_begin(0);
     assert(crazypod_book_session_load(0, 0));
     assert(crazypod_book_session_prefetch_pending());
     page_reads = 0;
-    assert(crazypod_book_session_prefetch_next());
-    assert(page_reads == 1);
+    while(crazypod_book_session_prefetch_next()) {
+    }
+    assert(page_reads == 6);
     assert(!crazypod_book_session_prefetch_pending());
     /* A second idle tick does no duplicate work. */
     assert(!crazypod_book_session_prefetch_next());
-    assert(page_reads == 1);
-    turn(1, 100);
-    assert(page_reads == 1);
+    assert(page_reads == 6);
+    for(i = 1; i <= 5; ++i) {
+        turn(1, (uint32_t)i * PAGE_SIZE);
+        assert(page_reads == 6);
+        if(i < 5)
+            assert(!crazypod_book_session_prefetch_pending());
+    }
     assert(strcmp(crazypod_book_session_text(),
-                  "page 100") == 0);
+                  "page 500") == 0);
+    /* One page left in the queue: refill batch is due. */
     assert(crazypod_book_session_prefetch_pending());
-    assert(crazypod_book_session_prefetch_next());
-    turn(1, 200);
-    assert(page_reads == 2);
+    while(crazypod_book_session_prefetch_next()) {
+    }
+    assert(page_reads == 11);
+    assert(!crazypod_book_session_prefetch_pending());
+    turn(1, 600);
+    assert(page_reads == 11);
 
     /* Flipping back keeps the page just left buffered,
      * so flipping forward again is also read-free. */
-    turn(-1, 100);
+    turn(-1, 500);
     page_reads = 0;
-    turn(1, 200);
+    turn(1, 600);
     assert(page_reads == 0);
+
+    /* A failure mid-batch keeps the pages already queued;
+     * only the refill stops. */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    fail_at_offset = 300;
+    page_reads = 0;
+    while(crazypod_book_session_prefetch_next()) {
+    }
+    assert(page_reads == 3);
+    assert(!crazypod_book_session_prefetch_pending());
+    fail_at_offset = UINT32_MAX;
+    turn(1, 100);
+    turn(1, 200);
+    assert(page_reads == 3);
+    turn(1, 300);
+    assert(page_reads == 4);
 
     /* A failed prefetch is not retried on every idle
      * tick, does not disturb the current page, and the
@@ -227,16 +256,18 @@ int main(void)
     turn(1, 50100);
     assert(page_reads == 1);
 
-    /* Merged wheel jump reuses the prefetched first
-     * step: 12 pages cost 10 probes + 1 final load. */
+    /* Merged wheel jump reuses the prefetched batch:
+     * 12 pages cost 5 probes past the queue + 1 final
+     * load, the first six steps are already paginated. */
     crazypod_book_session_reset();
     crazypod_book_session_begin(0);
     assert(crazypod_book_session_load(0, 0));
-    assert(crazypod_book_session_prefetch_next());
+    while(crazypod_book_session_prefetch_next()) {
+    }
     page_reads = 0;
     assert(crazypod_book_session_turn_pages(1, 12));
     assert(crazypod_book_session_offset() == 1200);
-    assert(page_reads == 11);
+    assert(page_reads == 6);
 
     /* Merged jump over an unreadable page lands on
      * the last readable page instead of failing the

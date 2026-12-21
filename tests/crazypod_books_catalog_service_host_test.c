@@ -10,6 +10,17 @@
 
 static bool catalog_dirty;
 static int catalog_flushes;
+static bool disk_active = true;
+
+bool storage_disk_is_active(void)
+{
+    return disk_active;
+}
+
+bool storage_get_ssd_mode(void)
+{
+    return false;
+}
 
 bool crazypod_books_catalog_dirty(void)
 {
@@ -50,6 +61,23 @@ int main(void)
     assert(!crazypod_books_catalog_service_pending());
     printf("catalog idle flush: writes=1 after idle"
            " and quiet\n");
+
+    /* Due but the HDD is asleep: the rebuildable catalog
+     * must not wake it. It flushes on the next natural
+     * wake, and the wait cadence stays slow meanwhile. */
+    catalog_dirty = true;
+    disk_active = false;
+    assert(!crazypod_books_catalog_service_flush(now));
+    now += 1000;
+    assert(!crazypod_books_catalog_service_flush(now));
+    assert(catalog_flushes == 1);
+    assert(crazypod_books_catalog_service_wait_ticks(now) ==
+           5 * 100);
+    disk_active = true;
+    assert(crazypod_books_catalog_service_flush(now));
+    assert(catalog_flushes == 2);
+    printf("catalog piggyback: asleep writes=0, "
+           "wake writes=1\n");
 
     puts("Books catalog service: debounce passes");
     return 0;
