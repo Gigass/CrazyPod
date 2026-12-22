@@ -299,11 +299,11 @@ void crazypod_calendar_screen_render_day(
             break;
         selected = position == events->selected;
         if(selected) {
-            /* Selection is the small accent bar only:
-             * no fill block. */
+            /* Floating card carries no selection bar:
+             * a subtle background tint marks the row. */
             crazypod_ui_widget_box(
-                overlay, 11, y + 4, 3, 13, 2,
-                0x2A2A31, 200);
+                overlay, 8, y, 254, 24, 8,
+                0x141418, 18);
         }
         if(position == events->count) {
             label = crazypod_ui_widget_label(
