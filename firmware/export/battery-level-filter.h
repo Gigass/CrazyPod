@@ -8,30 +8,69 @@
  *
  * Battery percentage display filter.
  *
- * The raw percentage comes from a voltage lookup table, and the charge
- * and discharge tables disagree wildly at the same voltage (on the
- * iPod 6G, 3950 mV reads ~73% discharging but ~30% charging).  The
- * table switches the instant a charger is plugged or unplugged, so
- * the raw percentage jumps by tens of points even though the real
- * state of charge did not change.  Load transients (disk spin-up,
- * CPU boost, backlight) also sag the terminal voltage, which the
- * flat middle of the discharge curve amplifies into several percent.
+ * The raw percentage comes from a voltage lookup table, and the
+ * charge and discharge tables disagree wildly at the same voltage
+ * (on the iPod 6G, 3896 mV reads about 66% discharging but only
+ * about 19% charging).  The table switches the instant a charger
+ * is plugged or unplugged, so the raw percentage jumps by tens of
+ * points even though the real state of charge did not change.
+ * Load transients (disk spin-up, CPU boost, backlight) also sag
+ * the terminal voltage, which the flat middle of the discharge
+ * curve amplifies into several percent.
  *
- * This filter turns the raw percentage into a believable one:
- *  - slew-rate limited to a physically plausible rate (a real
- *    charge or discharge moves about 1% per minute or slower, so
- *    1% per 10 seconds is already generous), so load sag cannot
- *    drag the display down and leave it permanently under-reading
- *    when the voltage recovers;
- *  - monotonic in the expected direction: it does not rise while
- *    discharging or fall while charging, unless the raw value has
- *    disagreed by a wide margin for a sustained period (that means
- *    the estimate really was wrong, e.g. after a long sleep);
- *  - a genuinely low raw reading bypasses the monotonic hold and
- *    slews down fast, so low-battery warnings are never masked.
+ * The previous filter held the display monotonic and only let it
+ * move against the expected direction after 5-15 minutes of
+ * sustained disagreement, then corrected at 6%/minute.  On real
+ * hardware that froze the display for many minutes while charging
+ * (the charge table reads far below the display, so every step
+ * looked like counter-direction movement), and its fixed
+ * 1%/minute discharge slew let the error grow without bound
+ * under heavy load.  This filter instead tracks a target:
  *
- * Safety decisions (forced shutdown, disk-safe) must keep using the
- * raw voltage, not this filtered percentage.
+ *  - On a confirmed plug/unplug flip the display is trusted and
+ *    the table offset (display - raw) is anchored.  The target
+ *    is raw plus the offset scaled by the fraction of the table
+ *    still to travel, so the offset converges to zero exactly at
+ *    full (charging) or empty (discharging) and the target moves
+ *    in the expected direction from the first raw step: charging
+ *    never freezes and never dives to meet the charge table.
+ *  - If the raw value makes no expected-direction progress, the
+ *    anchored offset decays slowly toward zero, so a wrong anchor
+ *    (weak charger, net discharge while plugged in, surface
+ *    charge after unplug) is corrected instead of trusted
+ *    forever.  Real progress pauses the decay, because the
+ *    scaling above already converges the offset then.
+ *  - The display moves toward the target at an error-proportional
+ *    rate, clamp(0.6 + 1.8 * (|err| - 1), 0.6, 6) %/minute, so a
+ *    fast real discharge is tracked with a bounded lag of about
+ *    two points instead of an ever-growing one, while a small
+ *    error (load sag) moves the display only slowly.  Downward
+ *    movement is capped at 3%/minute outside the low-battery
+ *    bounds: no real discharge is faster, and the voltage EMA
+ *    tail would otherwise turn a ten-second load sag into a
+ *    several-point dip that then has to climb back.  A sudden
+ *    error over five points is capped at 1.5%/minute for its
+ *    first 30 seconds for the same reason; a sustained large
+ *    error (a genuinely wrong estimate) then gets the full
+ *    downward rate, and the low bounds override both caps.
+ *  - Movement against the expected direction (target below the
+ *    display while charging, above it while discharging) needs
+ *    60 seconds of sustained disagreement, then proceeds at up
+ *    to 1.2%/minute.  The credit is a leaky bucket: jitter and
+ *    single-sample plug bounce neither clear it nor re-anchor.
+ *  - Genuinely low discharge readings have hard bounds that no
+ *    anchor can override, so the display can never sit at a
+ *    two-digit value while the battery collapses.  A low charge
+ *    table reading is not low in this sense (it is mostly table
+ *    offset), so the bounds apply only while discharging.
+ *  - For 180 seconds after the boot seed the correction rate is
+ *    much faster in both directions: the seed is a rested or
+ *    boot-loaded voltage and can over-read by ten points or more
+ *    in the flat part of the curve.
+ *
+ * Safety decisions (forced shutdown, disk-safe) do not use this
+ * filtered percentage; they use the EMA-filtered voltage, which
+ * the power thread now samples on every step.
  *
  * Copyright (C) 2026 CrazyPod contributors
  *
@@ -46,66 +85,101 @@
 
 #include <stdbool.h>
 
-/* Percentages are tracked in tenths so the slew limit can move the
- * display by less than one point per power-thread step.  The power
- * thread steps about twice a second.  Normal movement is one tenth
- * every two steps (1% per 10 seconds): still several times faster
- * than a real charge/discharge, but slow enough that a ten-second
- * load sag costs at most one displayed point instead of two or
- * three that the monotonic hold would then never give back.
- * The final approach to a reported full charge moves faster so
- * convergence does not take many minutes.  A large disagreement
- * alone does not speed movement up: a load sag looks exactly
- * like one, and speeding up for it is what permanently
- * under-reads after the voltage recovers. */
-#define BATTERY_FILTER_SLEW_TENTHS      1
-#define BATTERY_FILTER_SLEW_STEPS       2
-/* Discharging downward movement is slower still: 1% per minute.
- * The voltage EMA (tau about a minute) keeps the raw value
- * depressed for minutes after a load sag ends, so even 1% per
- * 10 seconds lets the display chase the sag down and the
- * monotonic hold then keeps it there.  A real discharge is
- * slower than 1% per minute, so tracking is unaffected. */
-#define BATTERY_FILTER_DOWN_SLEW_STEPS  12
-#define BATTERY_FILTER_FULL_SLEW_TENTHS 2
-/* Raw at or below this while discharging slews down at the
- * normal rate instead of the slow discharge rate, so a display
- * that is far above a genuinely low battery converges in
- * minutes, not tens of minutes. */
-#define BATTERY_FILTER_LOWISH_PERCENT   10
-/* Raw at or below this is treated as genuinely low: slew down at
- * 1% per step and ignore the monotonic hold. */
+/* Percentages are tracked in milli-percent (1000 per point) and
+ * rates in milli-percent per minute.  The power thread steps
+ * about twice a second, so a rate is divided by 120 steps with
+ * the remainder kept in a phase accumulator; jitter across the
+ * target must not clear the phase or the display would stall. */
+#define BATTERY_FILTER_STEPS_PER_MINUTE 120
+/* Error-proportional rate: 0.6%/minute at one point of error,
+ * plus 1.8%/minute per extra point, capped at 6%/minute.  A
+ * real 2-3%/minute discharge then equilibrates 1.8-2.3 points
+ * behind the target; a one-point load-sag error creeps. */
+#define BATTERY_FILTER_RATE_BASE        600
+#define BATTERY_FILTER_RATE_PER_POINT   1800
+#define BATTERY_FILTER_RATE_MAX         6000
+#define BATTERY_FILTER_DOWN_RATE_MAX    3000
+#define BATTERY_FILTER_SAG_RATE         1500
+#define BATTERY_FILTER_SAG_STEPS        60
+/* Counter-direction movement: 60 seconds of sustained credit,
+ * then at most 1.2%/minute.  Credit leaks at two steps per
+ * forward step instead of resetting, so threshold jitter cannot
+ * starve it and a single opposite sample cannot clear it. */
+#define BATTERY_FILTER_REVERSE_STEPS    120
+#define BATTERY_FILTER_REVERSE_RATE     1200
+/* A plug/unplug flip must persist this many steps (3 seconds)
+ * before it re-anchors; one bouncing sample changes nothing.
+ * Repeated instability for about eight minutes is accepted as a
+ * real flip so the display cannot hold forever. */
+#define BATTERY_FILTER_FLIP_STEPS       6
+#define BATTERY_FILTER_UNSTABLE_STEPS   480
+/* Anchored offset decay when the raw value makes no progress in
+ * the expected direction: 0.2 points per minute, starting after
+ * a delay that grows with the offset (a large table-switch
+ * offset is trusted for up to three minutes, a small one is
+ * corrected within about a minute and a half). */
+#define BATTERY_FILTER_DECAY_RATE       200
+#define BATTERY_FILTER_DECAY_DELAY_MIN  40
+#define BATTERY_FILTER_DECAY_DELAY_MAX  360
+/* Boot-seed provisional period: 180 seconds of fast bidirectional
+ * correction, 4%/minute floor rising to 10%/minute for a large
+ * seed error, bypassing the counter-direction gate.  If the error
+ * is still over three points when the period ends it extends
+ * until the error closes or ten minutes pass, so a very wrong
+ * seed is not stranded by the normal downward rate cap. */
+#define BATTERY_FILTER_SEED_STEPS       360
+#define BATTERY_FILTER_SEED_MAX_STEPS   1200
+#define BATTERY_FILTER_SEED_RATE_BASE   4000
+#define BATTERY_FILTER_SEED_RATE_MAX    10000
+/* Low-battery hard bounds, discharging only.  At raw <= 20 with
+ * more than two points of error the rate floor is 6%/minute; at
+ * raw <= 10 the display is capped at raw + 2 immediately; at
+ * raw <= 5 it converges to the raw value at 2%/second.  A
+ * reported full charge converges at 24%/minute. */
+#define BATTERY_FILTER_LOWISH_PERCENT   20
+#define BATTERY_FILTER_CAP_PERCENT      10
 #define BATTERY_FILTER_LOW_PERCENT      5
-#define BATTERY_FILTER_LOW_SLEW_TENTHS  10
-/* Counter-direction movement is only believed when the raw value
- * disagrees by more than this many tenths for this many
- * consecutive steps (about five minutes, long enough for the
- * voltage filter to settle after plug/unplug)... */
-#define BATTERY_FILTER_REVERSE_MARGIN   50
-#define BATTERY_FILTER_REVERSE_STEPS    600
-/* ...or by a smaller margin for much longer (about fifteen
- * minutes).  Without this tier a 3-5 point table error would
- * freeze the display forever: the raw value would never cross
- * the displayed one, so charging would appear stuck. */
-#define BATTERY_FILTER_SMALL_REVERSE_MARGIN 20
-#define BATTERY_FILTER_SMALL_REVERSE_STEPS  1800
+#define BATTERY_FILTER_LOW_RATE         120000
+#define BATTERY_FILTER_FULL_RATE        24000
 
 struct battery_level_filter {
-    int tenths;         /* displayed percentage * 10, -1 = unseeded */
-    int reverse_steps;  /* counter-direction disagreement credit */
-    int slew_phase;     /* steps since the last slew movement */
-    int reverse_latched; /* sustained correction in progress */
-    int last_charging;  /* -1 unknown, else previous charging flag */
+    int milli;          /* displayed percentage * 1000, -1 unseeded */
+    int anchor_offset;  /* display - raw at the flip, milli-percent */
+    int anchor_raw;     /* raw percentage at the flip */
+    int anchor_active;  /* an offset is anchored */
+    int charging;       /* stable charging flag, -1 unknown */
+    int pending_steps;  /* consecutive steps of a candidate flip */
+    int unstable_age;   /* pending steps since last stable run */
+    int stable_steps;   /* consecutive steps matching the stable flag */
+    int since_progress; /* steps since expected-direction raw progress */
+    int progress_ref;   /* best raw seen since the flip */
+    int reverse_credit; /* counter-direction disagreement credit */
+    int move_phase;     /* rate accumulator remainder */
+    int decay_phase;    /* offset decay accumulator remainder */
+    int seed_steps;     /* steps since the boot seed */
+    int seed_done;      /* provisional seed correction finished */
+    int large_err_steps; /* sustained large downward error credit */
 };
 
 static inline void battery_level_filter_init(
     struct battery_level_filter *filter)
 {
-    filter->tenths = -1;
-    filter->reverse_steps = 0;
-    filter->slew_phase = 0;
-    filter->reverse_latched = 0;
-    filter->last_charging = -1;
+    filter->milli = -1;
+    filter->anchor_offset = 0;
+    filter->anchor_raw = 0;
+    filter->anchor_active = 0;
+    filter->charging = -1;
+    filter->pending_steps = 0;
+    filter->unstable_age = 0;
+    filter->stable_steps = 0;
+    filter->since_progress = 0;
+    filter->progress_ref = 0;
+    filter->reverse_credit = 0;
+    filter->move_phase = 0;
+    filter->decay_phase = 0;
+    filter->seed_steps = 0;
+    filter->seed_done = 0;
+    filter->large_err_steps = 0;
 }
 
 /* The displayed integer never rounds up: 99.9% is not full, and
@@ -113,7 +187,65 @@ static inline void battery_level_filter_init(
 static inline int battery_level_filter_display(
     const struct battery_level_filter *filter)
 {
-    return filter->tenths < 0 ? -1 : filter->tenths / 10;
+    return filter->milli < 0 ? -1 : filter->milli / 1000;
+}
+
+static inline int battery_filter_clamp(int value, int low, int high)
+{
+    if (value < low)
+        return low;
+    if (value > high)
+        return high;
+    return value;
+}
+
+/* The target the display tracks.  With an anchored offset the
+ * offset is scaled by the fraction of the table still to travel:
+ * charging, offset * (100 - raw) / (100 - anchor_raw), which is
+ * the full offset at the flip and zero at raw 100; discharging,
+ * offset * raw / anchor_raw, zero at raw 0.  The scale is clamped
+ * to at most one so raw moving the wrong way past the anchor
+ * (net discharge while plugged in) tracks in parallel instead of
+ * extrapolating the offset.  Without an anchor (since boot) the
+ * target is the raw value itself. */
+static inline int battery_filter_target(
+    const struct battery_level_filter *filter, int raw_percent,
+    bool charging)
+{
+    int target = raw_percent * 1000;
+
+    if (filter->anchor_active && filter->anchor_offset != 0) {
+        if (filter->charging) {
+            int span = 100 - filter->anchor_raw;
+            int left = 100 - raw_percent;
+
+            if (span > 0) {
+                if (left > span)
+                    left = span;
+                target += filter->anchor_offset * left / span;
+            }
+        } else if (filter->anchor_raw > 0) {
+            int left = raw_percent;
+
+            if (left > filter->anchor_raw)
+                left = filter->anchor_raw;
+            target += filter->anchor_offset * left /
+                      filter->anchor_raw;
+        } else {
+            target += filter->anchor_offset;
+        }
+    }
+
+    target = battery_filter_clamp(target, 0, 100000);
+    if (charging && raw_percent < 100 && target > 99000)
+        target = 99000;
+    if (!charging && raw_percent <= BATTERY_FILTER_CAP_PERCENT &&
+        target > raw_percent * 1000 + 2000)
+        target = raw_percent * 1000 + 2000;
+    if (!charging && raw_percent <= BATTERY_FILTER_LOW_PERCENT &&
+        target > raw_percent * 1000)
+        target = raw_percent * 1000;
+    return target;
 }
 
 /* Feed one raw percentage sample (0..100, negative = unknown) and
@@ -121,134 +253,209 @@ static inline int battery_level_filter_display(
  * filtered percentage 0..100, or -1 while no valid sample was
  * seen.  The first sample seeds the display as-is: each table is
  * calibrated for the terminal voltage in its own state, so a
- * boot-while-charging raw value is already the right estimate. */
+ * boot-while-charging raw value is already the right estimate,
+ * and the provisional period corrects a rested over-read. */
 static inline int battery_level_filter_step(
     struct battery_level_filter *filter, int raw_percent, bool charging)
 {
-    int raw_tenths;
-    int delta;
-    int slew = BATTERY_FILTER_SLEW_TENTHS;
-    int slew_steps = BATTERY_FILTER_SLEW_STEPS;
+    int raw_milli;
+    int target;
+    int err;
+    int abs_err;
+    int rate;
+    int move;
+    bool opposite;
+    bool provisional;
 
     if (raw_percent < 0)
         return battery_level_filter_display(filter);
     if (raw_percent > 100)
         raw_percent = 100;
-    raw_tenths = raw_percent * 10;
+    raw_milli = raw_percent * 1000;
 
-    if (filter->tenths < 0) {
+    if (filter->milli < 0) {
         /* First sample after boot: nothing to smooth against. */
-        filter->tenths = raw_tenths;
-        filter->reverse_steps = 0;
-        filter->slew_phase = 0;
-        filter->reverse_latched = 0;
-        filter->last_charging = charging ? 1 : 0;
+        filter->milli = raw_milli;
+        filter->charging = charging ? 1 : 0;
+        filter->seed_steps = 0;
         return raw_percent;
     }
+    if (filter->seed_steps < 100000)
+        filter->seed_steps++;
+    provisional = !filter->seed_done;
 
-    /* While charging, 100 means the charger reported full (raw
-     * 100).  A display seeded or held at 100 from the discharge
-     * table is pulled back to 99 so it never shows full with the
-     * bolt still on. */
-    if (charging && raw_percent < 100 && filter->tenths > 990)
-        filter->tenths = 990;
+    /* Hard caps use the actual plug state, not the debounced one,
+     * so plugging into a low battery cannot snap the display to
+     * the charge table's low reading, and unplugging at a low
+     * reading is capped at once.  While charging, 100 means the
+     * charger reported full; a display held at 100 from the
+     * discharge table is pulled back to 99 so it never shows
+     * full with the bolt still on. */
+    if (charging && raw_percent < 100 && filter->milli > 99000)
+        filter->milli = 99000;
+    if (!charging && raw_percent <= BATTERY_FILTER_CAP_PERCENT &&
+        filter->milli > raw_milli + 2000)
+        filter->milli = raw_milli + 2000;
 
-    if (filter->last_charging != (charging ? 1 : 0)) {
-        /* Plug/unplug starts a new disagreement; credit earned
-         * against the other table must not carry over. */
-        filter->reverse_steps = 0;
-        filter->reverse_latched = 0;
-        filter->last_charging = charging ? 1 : 0;
-    }
+    if ((charging ? 1 : 0) != filter->charging) {
+        /* Candidate flip: hold the display (the raw table has
+         * already switched, so its value is not comparable yet)
+         * until the new state persists.  A single bouncing
+         * sample therefore neither re-anchors nor clears the
+         * reverse credit. */
+        filter->pending_steps++;
+        filter->unstable_age++;
+        filter->stable_steps = 0;
+        if (filter->pending_steps < BATTERY_FILTER_FLIP_STEPS &&
+            filter->unstable_age < BATTERY_FILTER_UNSTABLE_STEPS)
+            return battery_level_filter_display(filter);
 
-    delta = raw_tenths - filter->tenths;
-    if (delta == 0) {
-        filter->reverse_steps = 0;
-        filter->reverse_latched = 0;
-        filter->slew_phase = 0;
-        return battery_level_filter_display(filter);
-    }
-
-    if (!charging && raw_percent <= BATTERY_FILTER_LOW_PERCENT &&
-        delta < 0) {
-        /* Genuinely low: never let smoothing hide it. */
-        filter->reverse_steps = 0;
-        slew = BATTERY_FILTER_LOW_SLEW_TENTHS;
-        slew_steps = 1;
-    } else if ((charging && delta < 0) || (!charging && delta > 0)) {
-        /* Moving against the expected direction.  This is the
-         * charge/discharge table switch or a load transient, not a
-         * real change, so hold still unless the raw value insists
-         * by a wide margin for a sustained period. */
-        int margin = delta > 0 ? delta : -delta;
-        int steps_needed;
-
-        if (filter->reverse_latched) {
-            /* A sustained correction, once believed, runs until
-             * the display is within half a point of the raw
-             * value instead of stopping at the margin threshold
-             * and leaving a permanent 2-point residue. */
-            if (margin <= 5) {
-                filter->reverse_latched = 0;
-                filter->reverse_steps = 0;
-                filter->slew_phase = 0;
-                return battery_level_filter_display(filter);
-            }
-        } else {
-            if (margin > BATTERY_FILTER_REVERSE_MARGIN)
-                steps_needed = BATTERY_FILTER_REVERSE_STEPS;
-            else if (margin >= BATTERY_FILTER_SMALL_REVERSE_MARGIN)
-                steps_needed = BATTERY_FILTER_SMALL_REVERSE_STEPS;
-            else {
-                /* Leaky bucket, not a reset: the raw value is an
-                 * integer percent and one ADC LSB is about a
-                 * point in the flat part of the curve, so the
-                 * margin jitters across the threshold and a hard
-                 * reset would never let the credit accumulate. */
-                if (filter->reverse_steps > 2)
-                    filter->reverse_steps -= 2;
-                else
-                    filter->reverse_steps = 0;
-                filter->slew_phase = 0;
-                return battery_level_filter_display(filter);
-            }
-            if (++filter->reverse_steps < steps_needed) {
-                filter->slew_phase = 0;
-                return battery_level_filter_display(filter);
-            }
-            filter->reverse_latched = 1;
-        }
+        /* Confirmed flip: trust the display, anchor the table
+         * offset.  The target equals the display at this raw
+         * value and moves with the raw value from here. */
+        filter->charging = charging ? 1 : 0;
+        filter->anchor_active = 1;
+        filter->anchor_raw = raw_percent;
+        filter->anchor_offset = filter->milli - raw_milli;
+        filter->progress_ref = raw_percent;
+        filter->since_progress = 0;
+        filter->pending_steps = 0;
+        filter->unstable_age = 0;
     } else {
-        filter->reverse_steps = 0;
-        filter->reverse_latched = 0;
-        if (!charging && delta < 0 &&
-            raw_percent > BATTERY_FILTER_LOWISH_PERCENT) {
-            slew_steps = BATTERY_FILTER_DOWN_SLEW_STEPS;
-        } else if (charging && raw_percent >= 100 && delta > 0) {
-            /* The charger reports full: converge promptly instead
-             * of sitting below 100 with the bolt already gone. */
-            slew = BATTERY_FILTER_FULL_SLEW_TENTHS;
-            slew_steps = 1;
+        filter->pending_steps = 0;
+        if (filter->stable_steps < 100000)
+            filter->stable_steps++;
+        if (filter->stable_steps >= 20)
+            filter->unstable_age = 0;
+    }
+
+    if (filter->anchor_active) {
+        int delay;
+        int offset_abs = filter->anchor_offset;
+
+        /* Expected-direction raw progress pauses offset decay:
+         * the target scaling already converges the offset while
+         * the battery really charges or discharges, and decaying
+         * as well would cancel the target's movement and freeze
+         * the display again.  The reference only moves with
+         * progress, so jitter around one raw value cannot keep
+         * resetting the delay. */
+        if (filter->charging && raw_percent > filter->progress_ref) {
+            filter->progress_ref = raw_percent;
+            filter->since_progress = 0;
+        } else if (!filter->charging &&
+                   raw_percent < filter->progress_ref) {
+            filter->progress_ref = raw_percent;
+            filter->since_progress = 0;
+        } else if (filter->since_progress < 100000) {
+            filter->since_progress++;
+        }
+
+        if (offset_abs < 0)
+            offset_abs = -offset_abs;
+        delay = battery_filter_clamp(offset_abs / 40,
+                                     BATTERY_FILTER_DECAY_DELAY_MIN,
+                                     BATTERY_FILTER_DECAY_DELAY_MAX);
+        if (filter->anchor_offset != 0 &&
+            filter->since_progress > delay) {
+            int decay;
+
+            filter->decay_phase += BATTERY_FILTER_DECAY_RATE;
+            decay = filter->decay_phase /
+                    BATTERY_FILTER_STEPS_PER_MINUTE;
+            filter->decay_phase %= BATTERY_FILTER_STEPS_PER_MINUTE;
+            if (decay > offset_abs)
+                decay = offset_abs;
+            if (filter->anchor_offset > 0)
+                filter->anchor_offset -= decay;
+            else
+                filter->anchor_offset += decay;
         }
     }
 
-    if (++filter->slew_phase < slew_steps)
+    target = battery_filter_target(filter, raw_percent, charging);
+    err = target - filter->milli;
+    abs_err = err > 0 ? err : -err;
+    if (provisional &&
+        filter->seed_steps > BATTERY_FILTER_SEED_STEPS &&
+        (abs_err <= 3000 ||
+         filter->seed_steps > BATTERY_FILTER_SEED_MAX_STEPS)) {
+        filter->seed_done = 1;
+        provisional = false;
+    }
+    if (err == 0) {
+        if (filter->reverse_credit > 0)
+            filter->reverse_credit--;
         return battery_level_filter_display(filter);
-    filter->slew_phase = 0;
+    }
+    opposite = (filter->charging && err < 0) ||
+               (!filter->charging && err > 0);
 
-    if (delta > slew)
-        delta = slew;
-    else if (delta < -slew)
-        delta = -slew;
-    filter->tenths += delta;
+    if (opposite) {
+        if (filter->reverse_credit < BATTERY_FILTER_REVERSE_STEPS)
+            filter->reverse_credit++;
+    } else if (filter->reverse_credit > 1) {
+        filter->reverse_credit -= 2;
+    } else {
+        filter->reverse_credit = 0;
+    }
+    if (opposite && !provisional &&
+        filter->reverse_credit < BATTERY_FILTER_REVERSE_STEPS)
+        return battery_level_filter_display(filter);
 
-    if (filter->tenths < 0)
-        filter->tenths = 0;
-    else if (filter->tenths > 1000)
-        filter->tenths = 1000;
+    if (err < -5000) {
+        if (filter->large_err_steps < 120)
+            filter->large_err_steps++;
+    } else if (filter->large_err_steps > 1) {
+        filter->large_err_steps -= 2;
+    } else {
+        filter->large_err_steps = 0;
+    }
+
+    rate = BATTERY_FILTER_RATE_BASE +
+           (BATTERY_FILTER_RATE_PER_POINT / 100) *
+           (abs_err - 1000) / 10;
+    rate = battery_filter_clamp(rate, BATTERY_FILTER_RATE_BASE,
+                                BATTERY_FILTER_RATE_MAX);
+    if (provisional) {
+        int seed_rate = BATTERY_FILTER_SEED_RATE_BASE +
+                        6 * (abs_err - 2000) / 10;
+
+        seed_rate = battery_filter_clamp(
+            seed_rate, BATTERY_FILTER_SEED_RATE_BASE,
+            BATTERY_FILTER_SEED_RATE_MAX);
+        if (seed_rate > rate)
+            rate = seed_rate;
+    }
+    if (opposite && !provisional &&
+        rate > BATTERY_FILTER_REVERSE_RATE)
+        rate = BATTERY_FILTER_REVERSE_RATE;
+    if (err < 0 && !provisional &&
+        rate > BATTERY_FILTER_DOWN_RATE_MAX)
+        rate = BATTERY_FILTER_DOWN_RATE_MAX;
+    if (err < -5000 && !provisional &&
+        filter->large_err_steps < BATTERY_FILTER_SAG_STEPS &&
+        rate > BATTERY_FILTER_SAG_RATE)
+        rate = BATTERY_FILTER_SAG_RATE;
+    if (!charging && raw_percent <= BATTERY_FILTER_LOWISH_PERCENT &&
+        err < -2000 && rate < BATTERY_FILTER_RATE_MAX)
+        rate = BATTERY_FILTER_RATE_MAX;
+    if (!charging && raw_percent <= BATTERY_FILTER_LOW_PERCENT &&
+        err < 0)
+        rate = BATTERY_FILTER_LOW_RATE;
+    if (charging && raw_percent >= 100 && err > 0 &&
+        rate < BATTERY_FILTER_FULL_RATE)
+        rate = BATTERY_FILTER_FULL_RATE;
+
+    filter->move_phase += rate;
+    move = filter->move_phase / BATTERY_FILTER_STEPS_PER_MINUTE;
+    filter->move_phase %= BATTERY_FILTER_STEPS_PER_MINUTE;
+    if (move > abs_err)
+        move = abs_err;
+    filter->milli += err > 0 ? move : -move;
+    filter->milli = battery_filter_clamp(filter->milli, 0, 100000);
 
     return battery_level_filter_display(filter);
 }
-
 
 #endif /* BATTERY_LEVEL_FILTER_H */

@@ -157,11 +157,13 @@ int _battery_level(void) { return -1; }
 #endif
 static int percent_now; /* Cached to avoid polling too often */
 /* Display filter: the raw voltage-table percentage jumps when the
- * charger is plugged/unplugged (charge and discharge tables differ)
- * and sags under load.  percent_now is the filtered value; safety
- * checks keep using the raw voltage. */
+ * charger is plugged/unplugged (charge and discharge tables differ
+ * by tens of points at the same voltage) and sags under load.
+ * percent_now is the filtered value.  Safety checks do not use it:
+ * they use voltage_now, the EMA-filtered voltage (not a raw ADC
+ * sample), which the power thread refreshes on every step. */
 static struct battery_level_filter percent_filter =
-    { -1, 0, 0, 0, -1 };
+    { .milli = -1, .charging = -1 };
 
 #if !(CONFIG_BATTERY_MEASURE & TIME_MEASURE)
 int _battery_time(void) { return -1; }
@@ -286,11 +288,13 @@ static void average_init(void)
 {
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
     /* Seed from the median of a few samples, clamped to a sane
-     * range: a single ADC glitch used to seed the 128-sample EMA
-     * and the displayed percentage with it.  Compensation for
-     * boot-time disk load is small (10 mV): the old +45 mV read
-     * 7-18 points high in the flat part of the discharge curve
-     * and the display then visibly counted down for minutes. */
+     * range: a single ADC glitch used to seed the EMA and the
+     * displayed percentage with it.  No voltage compensation is
+     * added: even +10 mV reads several points high in the flat
+     * part of the discharge curve, and a rested battery already
+     * over-reads against its loaded voltage.  The display
+     * filter's provisional period after seeding corrects the
+     * seed quickly in either direction instead. */
     {
         int samples[8];
         int i, j;
@@ -309,10 +313,6 @@ static void average_init(void)
             voltage_now = 3000;
         else if (voltage_now > 4300)
             voltage_now = 4300;
-#if CONFIG_CHARGING
-        if (!charger_inserted())
-#endif
-            voltage_now += 10;
     }
 
     voltage_avg = voltage_now * BATT_AVE_SAMPLES;
@@ -446,9 +446,10 @@ static void battery_status_update(void)
 #endif
 
     /* Smooth table-switch jumps and load sag out of the reported
-     * percentage.  While charging it must not fall, while
-     * discharging it must not rise, and it never moves more than
-     * the filter slew in one step (see battery-level-filter.h). */
+     * percentage: the filter anchors the table offset on plug/
+     * unplug and tracks a converging target at an error-
+     * proportional rate, with hard low-battery bounds while
+     * discharging (see battery-level-filter.h). */
     {
 #if CONFIG_CHARGING >= CHARGING_MONITOR
         bool charging = charge_state > DISCHARGING;
@@ -656,6 +657,15 @@ static inline void powermgmt_init_target(void)
  * before the battery is treated as full. Rides out the CHRG pin settling
  * after plug-in and around charge restarts. */
 #define CHARGE_COMPLETE_STEPS 10
+/* Fallback: about 30 minutes at 2 Hz with the terminal voltage at
+ * or above the charge table's 90% point.  A running load can hold
+ * the CHRG pin asserted indefinitely near full, which used to
+ * leave the display at 99 with the bolt on forever; a battery
+ * pinned at that voltage for half an hour is full for display
+ * purposes.  Dropping below the voltage resets the timer, so a
+ * charger that stops early cannot latch this. */
+#define CHARGE_FULL_VOLTAGE_STEPS (30 * 60 * 2)
+static int charge_full_voltage_steps;
 
 /* Charging finished: the charger IC stopped charging while the battery
  * sits near the charge voltage. The voltage check keeps a suspended or
@@ -664,14 +674,23 @@ static bool charge_complete_step(void)
 {
     static int idle_steps;
 
+    if (voltage_now >= percent_to_volt_charge[9]) {
+        if (charge_full_voltage_steps < CHARGE_FULL_VOLTAGE_STEPS)
+            charge_full_voltage_steps++;
+    } else {
+        charge_full_voltage_steps = 0;
+    }
+
     if (charging_state() || voltage_now < percent_to_volt_charge[8]) {
         idle_steps = 0;
-        return false;
+        return charge_full_voltage_steps >=
+               CHARGE_FULL_VOLTAGE_STEPS;
     }
 
     if (idle_steps < CHARGE_COMPLETE_STEPS)
         idle_steps++;
-    return idle_steps >= CHARGE_COMPLETE_STEPS;
+    return idle_steps >= CHARGE_COMPLETE_STEPS ||
+           charge_full_voltage_steps >= CHARGE_FULL_VOLTAGE_STEPS;
 }
 #endif /* HAVE_CHARGE_COMPLETE_DETECT */
 
@@ -691,6 +710,9 @@ static inline void charging_algorithm_step(void)
         charge_state = DISCHARGING;
 #ifdef HAVE_CHARGE_COMPLETE_DETECT
         charge_done = false;
+        /* The full-voltage fallback needs one continuous plugged
+         * stretch, not a sum across plug cycles. */
+        charge_full_voltage_steps = 0;
 #endif
         break;
     }
@@ -823,30 +845,30 @@ static inline void power_thread_step(void)
 #endif
 
     /*
-     * Do a digital exponential filter.  We don't sample the battery if
-     * the disk is spinning unless we are in USB mode (the disk will most
-     * likely always be spinning in USB mode) or charging.
+     * Sample the battery on every step, disk activity or not.
+     * This used to skip sampling while the disk was spinning
+     * unless percent_now was already below 8, which froze
+     * voltage_now and percent_now together: the frozen percent
+     * kept the low-battery exception from ever engaging while
+     * the real voltage collapsed, and query_force_shutdown()
+     * judged the frozen voltage, so the device could die from a
+     * displayed two-digit percentage.  A 2 Hz ADC read costs
+     * negligible power next to a spinning disk or a boosted CPU,
+     * and the shutdown decision (EMA voltage below the shutoff
+     * level, no added delay) is only as good as its last sample.
+     * Near empty the fast EMA path tracks the voltage closely.
      */
-    if (!storage_disk_is_active() || usb_inserted()
-#if CONFIG_CHARGING >= CHARGING_MONITOR
-            || charger_input_state == CHARGER
+#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE) && \
+    (BATTERY_CAPACITY_DEFAULT > 0)
+    average_step(percent_now < 15 ||
+                 voltage_now <= battery_level_disksafe + 150);
+#else
+    average_step(percent_now < 15);
 #endif
-    ) {
-        average_step(false);
-        battery_status_update();
-    }
-    else if (percent_now < 8) {
-        average_step(true);
-        battery_status_update();
+    battery_status_update();
 
-        /*
-         * If battery is low, observe voltage during disk activity.
-         * Shut down if voltage drops below shutoff level and we are not
-         * using NiMH or Alkaline batteries.
-         */
-        if (!shutdown_timeout && query_force_shutdown()) {
-            sys_poweroff();
-        }
+    if (!shutdown_timeout && query_force_shutdown()) {
+        sys_poweroff();
     }
 } /* power_thread_step */
 
