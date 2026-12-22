@@ -41,7 +41,6 @@ struct home_actions_state {
     lv_obj_t *root;
     lv_obj_t *panel;
     lv_obj_t *cells[HOME_ACTION_COUNT];
-    lv_obj_t *bars[HOME_ACTION_COUNT];
     lv_obj_t *icons[HOME_ACTION_COUNT];
     lv_obj_t *detail;
     lv_obj_t *level_arc;
@@ -111,7 +110,6 @@ static void clear_objects(void)
     actions.root = NULL;
     actions.panel = NULL;
     memset(actions.cells, 0, sizeof(actions.cells));
-    memset(actions.bars, 0, sizeof(actions.bars));
     memset(actions.icons, 0, sizeof(actions.icons));
     actions.detail = NULL;
     actions.level_arc = NULL;
@@ -168,24 +166,22 @@ static void refresh_action_selection(void)
     for(index = 0; index < HOME_ACTION_COUNT; ++index) {
         bool selected = index == (int)actions.selected;
 
-        /* Selection is the small accent bar only:
-         * no fill block, no border, no shadow. */
+        /* Floating panels carry no selection bar:
+         * the selected cell is a subtle background
+         * tint plus a full-strength icon. */
+        lv_obj_set_style_bg_color(
+            actions.cells[index],
+            lv_color_hex(ink_color()), 0);
         lv_obj_set_style_bg_opa(
-            actions.cells[index], LV_OPA_TRANSP, 0);
+            actions.cells[index],
+            selected ? (actions.light ? 20 : 34)
+                     : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(actions.cells[index], 0, 0);
         lv_obj_set_style_shadow_width(actions.cells[index], 0, 0);
         lv_obj_set_style_shadow_opa(
             actions.cells[index], LV_OPA_TRANSP, 0);
-        if(actions.bars[index] != NULL) {
-            if(selected)
-                lv_obj_remove_flag(
-                    actions.bars[index], LV_OBJ_FLAG_HIDDEN);
-            else
-                lv_obj_add_flag(
-                    actions.bars[index], LV_OBJ_FLAG_HIDDEN);
-        }
         lv_obj_set_style_opa(
-            actions.icons[index], selected ? LV_OPA_COVER : 200, 0);
+            actions.icons[index], selected ? LV_OPA_COVER : 165, 0);
     }
 }
 
@@ -224,12 +220,6 @@ static void show_action_list(void)
             actions.panel, x, cells_y,
             cell_width, cell_height, 10,
             ink_color(), LV_OPA_TRANSP);
-        actions.bars[index] = make_box(
-            actions.cells[index], 0, 6, 3,
-            cell_height - 12, 2,
-            actions.light ? COLOR_INK : COLOR_LIGHT_ACCENT,
-            actions.light ? 200 : LV_OPA_COVER);
-        lv_obj_add_flag(actions.bars[index], LV_OBJ_FLAG_HIDDEN);
         circle = make_box(
             actions.cells[index], 0, 0,
             HOME_ACTION_ICON_CIRCLE_SIZE,

@@ -30,7 +30,6 @@ struct usb_prompt_state {
     lv_obj_t *root;
     lv_obj_t *panel;
     lv_obj_t *rows[2];
-    lv_obj_t *bars[2];
     lv_obj_t *markers[2];
     int selected;
     bool light;
@@ -98,24 +97,23 @@ static void refresh_prompt(void)
     for(index = 0; index < 2; ++index) {
         bool selected = index == prompt.selected;
 
-        /* Selection is the small accent bar only:
-         * no fill block, no border, no shadow. */
+        /* Floating panels carry no selection bar:
+         * the selected row is a subtle background
+         * tint plus the play marker. */
+        lv_obj_set_style_bg_color(
+            prompt.rows[index],
+            lv_color_hex(prompt.light ? COLOR_INK
+                                      : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            prompt.rows[index], LV_OPA_TRANSP, 0);
+            prompt.rows[index],
+            selected ? (prompt.light ? 20 : 34)
+                     : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
             prompt.rows[index], 0, 0);
         lv_obj_set_style_shadow_width(
             prompt.rows[index], 0, 0);
         lv_obj_set_style_shadow_opa(
             prompt.rows[index], LV_OPA_TRANSP, 0);
-        if(prompt.bars[index] != NULL) {
-            if(selected)
-                lv_obj_remove_flag(
-                    prompt.bars[index], LV_OBJ_FLAG_HIDDEN);
-            else
-                lv_obj_add_flag(
-                    prompt.bars[index], LV_OBJ_FLAG_HIDDEN);
-        }
         CP_LV_LABEL_SET_TEXT(
             prompt.markers[index],
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
@@ -323,11 +321,6 @@ void crazypod_usb_prompt_show(unsigned request)
             prompt.panel, x, options_y,
             option_width, option_height, 9,
             ink, LV_OPA_TRANSP);
-        prompt.bars[index] = make_box(
-            prompt.rows[index], 1, 6, 3,
-            option_height - 12, 2,
-            prompt.light ? COLOR_INK : 0xFA233B,
-            prompt.light ? 200 : LV_OPA_COVER);
         symbol = make_label(
             prompt.rows[index], symbols[index],
             &lv_font_montserrat_12, ink, 220);

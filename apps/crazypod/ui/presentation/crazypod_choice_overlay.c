@@ -48,7 +48,6 @@ struct choice_overlay_view {
     lv_obj_t *receipt_ring;
     lv_obj_t *receipt_symbol;
     lv_obj_t *receipt_label;
-    lv_obj_t *bars[CHOICE_ROWS];
     struct crazypod_popup_geometry geometry;
     int row_index[CHOICE_ROWS];
     bool row_selected[CHOICE_ROWS];
@@ -310,10 +309,18 @@ static void refresh(void)
             current ? LV_SYMBOL_OK :
             crazypod_choice_overlay_light ? "" :
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
-        /* Selection is the small accent bar only:
-         * no fill block in either theme. */
+        /* Floating panels carry no selection bar:
+         * the selected row is a subtle background
+         * tint plus full-strength label text. */
+        lv_obj_set_style_bg_color(
+            view.rows[row],
+            lv_color_hex(crazypod_choice_overlay_light
+                             ? COLOR_LIGHT_INK : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            view.rows[row], LV_OPA_TRANSP, 0);
+            view.rows[row],
+            selected ? (crazypod_choice_overlay_light
+                            ? 20 : 34)
+                     : LV_OPA_TRANSP, 0);
         lv_obj_set_style_shadow_width(view.rows[row], 0, 0);
         lv_obj_set_style_shadow_opa(
             view.rows[row], LV_OPA_TRANSP, 0);
@@ -325,19 +332,6 @@ static void refresh(void)
                              ? COLOR_FAILURE : COLOR_SUCCESS), 0);
         lv_obj_set_style_border_width(view.rows[row], 0, 0);
         lv_obj_set_style_border_opa(view.rows[row], 0, 0);
-        if(view.bars[row] == NULL) {
-            view.bars[row] = crazypod_ui_widget_box(
-                view.rows[row], 1, 6, 3,
-                row_height() - 12, 2,
-                crazypod_choice_overlay_light
-                    ? 0x2A2A31 : 0xFA233B,
-                crazypod_choice_overlay_light
-                    ? 200 : LV_OPA_COVER);
-        }
-        if(selected)
-            lv_obj_remove_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
-        else
-            lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
         lv_obj_set_style_text_opa(
             view.labels[row],
             crazypod_choice_overlay_light
@@ -740,7 +734,6 @@ void crazypod_choice_overlay_show_receipt(
     view.scroll_thumb = NULL;
     memset(view.rows, 0, sizeof(view.rows));
     memset(view.hold_fills, 0, sizeof(view.hold_fills));
-    memset(view.bars, 0, sizeof(view.bars));
     memset(view.swatches, 0, sizeof(view.swatches));
     memset(view.labels, 0, sizeof(view.labels));
     memset(view.markers, 0, sizeof(view.markers));
