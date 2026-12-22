@@ -458,8 +458,17 @@ static void battery_status_update(void)
 #else
         bool charging = false;
 #endif
+#if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
+        /* The EMA voltage also feeds the filter's relaxation /
+         * rest-window calibration (quiet discharging voltage is
+         * OCV-like and calibrates the anchored offset away). */
+        level = battery_level_filter_step_voltage(&percent_filter,
+                                                  level, charging,
+                                                  voltage_now);
+#else
         level = battery_level_filter_step(&percent_filter, level,
                                           charging);
+#endif
     }
 
 #if CONFIG_BATTERY_MEASURE & TIME_MEASURE

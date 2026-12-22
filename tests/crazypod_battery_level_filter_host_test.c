@@ -620,6 +620,51 @@ static void test_slow_discharge_tracks_table(void)
     assert(level <= 15);
 }
 
+/* Rest-window calibration: after an unplug anchor, a quiet
+ * discharging voltage (constant EMA millivolts) must calibrate
+ * the anchored offset away faster than the percentage-only
+ * filter, while a moving voltage must not.  Display starts at
+ * 80, unplug raw reads 70 (offset +10); ten quiet minutes at a
+ * constant raw 70 should pull the display most of the way to
+ * the rested raw value. */
+static void test_rest_window_calibration(void)
+{
+    struct battery_level_filter quiet;
+    struct battery_level_filter plain;
+    struct battery_level_filter moving;
+    int i;
+
+    battery_level_filter_init(&quiet);
+    battery_level_filter_init(&plain);
+    battery_level_filter_init(&moving);
+    for (i = 0; i < 400; i++) {
+        battery_level_filter_step_voltage(&quiet, 80, false, 3980);
+        battery_level_filter_step(&plain, 80, false);
+        battery_level_filter_step_voltage(&moving, 80, false, 3980);
+    }
+    for (i = 0; i < 10; i++) {
+        battery_level_filter_step_voltage(&quiet, 40, true, 4170);
+        battery_level_filter_step(&plain, 40, true);
+        battery_level_filter_step_voltage(&moving, 40, true, 4170);
+    }
+    for (i = 0; i < 1200; i++) {
+        /* Ten minutes unplugged at raw 70.  Quiet: constant
+         * voltage.  Moving: voltage swinging 40 mV, so the
+         * relaxation state stays up and no calibration runs. */
+        battery_level_filter_step_voltage(&quiet, 70, false, 3920);
+        battery_level_filter_step(&plain, 70, false);
+        battery_level_filter_step_voltage(&moving, 70, false,
+                                          (i / 60) % 2 ? 3960 : 3920);
+    }
+    printf("rest calibration: quiet %.2f plain %.2f moving %.2f\n",
+           display_points(&quiet), display_points(&plain),
+           display_points(&moving));
+    assert(display_points(&quiet) < display_points(&plain) - 1.0);
+    assert(display_points(&quiet) >= 69.5);
+    assert(display_points(&moving) >
+           display_points(&quiet) + 0.5);
+}
+
 int main(void)
 {
     test_plug_in_charging_never_freezes();
@@ -637,6 +682,7 @@ int main(void)
     test_sustained_reverse_corrects();
     test_full_charge_converges();
     test_slow_discharge_tracks_table();
+    test_rest_window_calibration();
     puts("battery_level_filter=ok");
     return 0;
 }

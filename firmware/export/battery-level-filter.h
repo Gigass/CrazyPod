@@ -141,6 +141,20 @@
 #define BATTERY_FILTER_LOW_PERCENT      5
 #define BATTERY_FILTER_LOW_RATE         120000
 #define BATTERY_FILTER_FULL_RATE        24000
+/* Rest-window calibration (see header comment): voltage history
+ * ring at two steps/second, dV over 60 steps (30 seconds).
+ * Fast movement is > 15 mV/30 s (0.5 mV/s); quiet is at most
+ * 1 mV/30 s on the integer EMA voltage.  Quiet must hold for
+ * 240 steps (two minutes) with relaxation below 300 permille
+ * before the anchored offset calibrates away at an extra
+ * 1.5 points/minute while discharging. */
+#define BATTERY_FILTER_VOLT_RING        64
+#define BATTERY_FILTER_VOLT_SPAN_STEPS  60
+#define BATTERY_FILTER_VOLT_FAST_MV     15
+#define BATTERY_FILTER_VOLT_QUIET_MV    1
+#define BATTERY_FILTER_QUIET_STEPS      240
+#define BATTERY_FILTER_RELAX_LOW        300
+#define BATTERY_FILTER_CAL_RATE         1500
 
 struct battery_level_filter {
     int milli;          /* displayed percentage * 1000, -1 unseeded */
@@ -159,6 +173,12 @@ struct battery_level_filter {
     int seed_steps;     /* steps since the boot seed */
     int seed_done;      /* provisional seed correction finished */
     int large_err_steps; /* sustained large downward error credit */
+    short volt_ring[BATTERY_FILTER_VOLT_RING]; /* EMA mV history */
+    int volt_idx;       /* next ring slot to write */
+    int volt_count;     /* samples stored, capped at ring size */
+    int relax;          /* relaxation state r, permille 0..1000 */
+    int quiet_steps;    /* consecutive quiet-voltage steps */
+    int cal_phase;      /* calibration rate accumulator remainder */
 };
 
 static inline void battery_level_filter_init(
@@ -180,6 +200,11 @@ static inline void battery_level_filter_init(
     filter->seed_steps = 0;
     filter->seed_done = 0;
     filter->large_err_steps = 0;
+    filter->volt_idx = 0;
+    filter->volt_count = 0;
+    filter->relax = 0;
+    filter->quiet_steps = 0;
+    filter->cal_phase = 0;
 }
 
 /* The displayed integer never rounds up: 99.9% is not full, and
@@ -255,8 +280,9 @@ static inline int battery_filter_target(
  * calibrated for the terminal voltage in its own state, so a
  * boot-while-charging raw value is already the right estimate,
  * and the provisional period corrects a rested over-read. */
-static inline int battery_level_filter_step(
-    struct battery_level_filter *filter, int raw_percent, bool charging)
+static inline int battery_level_filter_step_voltage(
+    struct battery_level_filter *filter, int raw_percent, bool charging,
+    int millivolts)
 {
     int raw_milli;
     int target;
@@ -283,6 +309,44 @@ static inline int battery_level_filter_step(
     if (filter->seed_steps < 100000)
         filter->seed_steps++;
     provisional = !filter->seed_done;
+
+    /* Relaxation state and quiet-voltage window from the EMA
+     * voltage.  Without a voltage input both stay inert and the
+     * filter behaves exactly as the anchored target alone. */
+    if (millivolts > 0) {
+        int delta = 0;
+        bool have_delta = false;
+
+        if (filter->volt_count > BATTERY_FILTER_VOLT_SPAN_STEPS) {
+            int old_idx = filter->volt_idx -
+                          BATTERY_FILTER_VOLT_SPAN_STEPS;
+
+            if (old_idx < 0)
+                old_idx += BATTERY_FILTER_VOLT_RING;
+            delta = millivolts - filter->volt_ring[old_idx];
+            have_delta = true;
+        }
+        filter->volt_ring[filter->volt_idx] = (short)millivolts;
+        filter->volt_idx = (filter->volt_idx + 1) %
+                           BATTERY_FILTER_VOLT_RING;
+        if (filter->volt_count < BATTERY_FILTER_VOLT_RING)
+            filter->volt_count++;
+
+        if (have_delta && (delta > BATTERY_FILTER_VOLT_FAST_MV ||
+                           delta < -BATTERY_FILTER_VOLT_FAST_MV)) {
+            filter->relax += (1000 - filter->relax) / 10;
+            filter->quiet_steps = 0;
+        } else {
+            filter->relax = filter->relax * 359 / 360;
+            if (have_delta && delta <= BATTERY_FILTER_VOLT_QUIET_MV &&
+                delta >= -BATTERY_FILTER_VOLT_QUIET_MV) {
+                if (filter->quiet_steps < 100000)
+                    filter->quiet_steps++;
+            } else if (have_delta) {
+                filter->quiet_steps = 0;
+            }
+        }
+    }
 
     /* Hard caps use the actual plug state, not the debounced one,
      * so plugging into a low battery cannot snap the display to
@@ -373,6 +437,30 @@ static inline int battery_level_filter_step(
         }
     }
 
+    /* Rest-window calibration: quiet discharging voltage is
+     * OCV-like, so shrink the anchored offset faster.  Charging
+     * is excluded: its terminal voltage is inflated by the
+     * charge current and never reads as OCV. */
+    if (!charging && filter->charging == 0 && filter->anchor_active &&
+        filter->anchor_offset != 0 &&
+        filter->quiet_steps > BATTERY_FILTER_QUIET_STEPS &&
+        filter->relax < BATTERY_FILTER_RELAX_LOW) {
+        int offset_abs = filter->anchor_offset;
+        int decay;
+
+        if (offset_abs < 0)
+            offset_abs = -offset_abs;
+        filter->cal_phase += BATTERY_FILTER_CAL_RATE;
+        decay = filter->cal_phase / BATTERY_FILTER_STEPS_PER_MINUTE;
+        filter->cal_phase %= BATTERY_FILTER_STEPS_PER_MINUTE;
+        if (decay > offset_abs)
+            decay = offset_abs;
+        if (filter->anchor_offset > 0)
+            filter->anchor_offset -= decay;
+        else
+            filter->anchor_offset += decay;
+    }
+
     target = battery_filter_target(filter, raw_percent, charging);
     err = target - filter->milli;
     abs_err = err > 0 ? err : -err;
@@ -456,6 +544,15 @@ static inline int battery_level_filter_step(
     filter->milli = battery_filter_clamp(filter->milli, 0, 100000);
 
     return battery_level_filter_display(filter);
+}
+
+/* Percentage-only entry point: no voltage, so no relaxation or
+ * rest-window calibration. */
+static inline int battery_level_filter_step(
+    struct battery_level_filter *filter, int raw_percent, bool charging)
+{
+    return battery_level_filter_step_voltage(filter, raw_percent,
+                                             charging, -1);
 }
 
 #endif /* BATTERY_LEVEL_FILTER_H */
