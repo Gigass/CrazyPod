@@ -352,19 +352,11 @@ static void average_step(bool low_battery)
  * be called separately. */
 static void send_battery_level_event(int percent)
 {
-    static const int levels[] = { 5, 15, 30, 50, 0 };
-    const int *level = levels;
+    int level = battery_level_event_update(percent,
+                                           &last_sent_battery_level);
 
-    while (*level)
-    {
-        if (percent <= *level && last_sent_battery_level > *level) {
-            last_sent_battery_level = *level;
-            queue_broadcast(SYS_BATTERY_UPDATE, last_sent_battery_level);
-            break;
-        }
-
-        level++;
-    }
+    if (level)
+        queue_broadcast(SYS_BATTERY_UPDATE, level);
 }
 
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE

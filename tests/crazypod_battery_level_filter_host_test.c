@@ -665,6 +665,47 @@ static void test_rest_window_calibration(void)
            display_points(&quiet) + 0.5);
 }
 
+/* Low-battery announcements re-arm after the percentage recovers
+ * (charging back up, then discharging again), with hysteresis so
+ * jitter around a threshold does not repeat them. */
+static void test_battery_level_event_rearms(void)
+{
+    int last_sent = 100;
+
+    /* Discharge through every threshold: each announces once. */
+    assert(battery_level_event_update(60, &last_sent) == 0);
+    assert(battery_level_event_update(50, &last_sent) == 50);
+    assert(battery_level_event_update(49, &last_sent) == 0);
+    assert(battery_level_event_update(30, &last_sent) == 30);
+    assert(battery_level_event_update(15, &last_sent) == 15);
+    assert(battery_level_event_update(5, &last_sent) == 5);
+    assert(battery_level_event_update(4, &last_sent) == 0);
+
+    /* Jitter a point or two above a threshold does not re-arm. */
+    assert(battery_level_event_update(7, &last_sent) == 0);
+    assert(battery_level_event_update(5, &last_sent) == 0);
+
+    /* Charge back up: recovery itself announces nothing, and
+     * discharging again re-announces every recovered threshold. */
+    assert(battery_level_event_update(40, &last_sent) == 0);
+    assert(battery_level_event_update(30, &last_sent) == 30);
+    assert(battery_level_event_update(15, &last_sent) == 15);
+    assert(battery_level_event_update(5, &last_sent) == 5);
+
+    /* Partial recovery re-arms only the thresholds risen over:
+     * back to 20, the 30/50 announcements stay spent. */
+    assert(battery_level_event_update(20, &last_sent) == 0);
+    assert(battery_level_event_update(15, &last_sent) == 15);
+
+    /* Charger-connected suppression (last_sent = 0) lifts as the
+     * percentage recovers, so a later drop announces again. */
+    last_sent = 0;
+    assert(battery_level_event_update(4, &last_sent) == 0);
+    assert(battery_level_event_update(66, &last_sent) == 0);
+    assert(battery_level_event_update(50, &last_sent) == 50);
+    printf("battery level event re-arm: ok\n");
+}
+
 int main(void)
 {
     test_plug_in_charging_never_freezes();
@@ -683,6 +724,7 @@ int main(void)
     test_full_charge_converges();
     test_slow_discharge_tracks_table();
     test_rest_window_calibration();
+    test_battery_level_event_rearms();
     puts("battery_level_filter=ok");
     return 0;
 }

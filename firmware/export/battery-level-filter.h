@@ -555,4 +555,47 @@ static inline int battery_level_filter_step(
                                              charging, -1);
 }
 
+/* Low-battery announcement thresholds (SYS_BATTERY_UPDATE).
+ *
+ * *last_sent is the lowest threshold already announced, or 100
+ * when every threshold is armed, or 0 while a charger connection
+ * suppresses announcements.  Returns the threshold to announce
+ * now, or 0 for none, and updates *last_sent.
+ *
+ * A threshold re-arms once the percentage rises at least
+ * BATTERY_LEVEL_EVENT_HYSTERESIS points above it, so charging
+ * (or a rest-window correction) back up and discharging again
+ * announces again, while jitter of a point or two around a
+ * threshold does not repeat the announcement.  Re-arming raises
+ * *last_sent only to the next threshold above the recovered
+ * percentage, so thresholds the percentage never rose back over
+ * stay disarmed and the recovery itself announces nothing. */
+#define BATTERY_LEVEL_EVENT_HYSTERESIS 3
+
+static inline int battery_level_event_update(int percent,
+                                             int *last_sent)
+{
+    static const int levels[] = { 5, 15, 30, 50, 0 };
+    const int *level = levels;
+    int rearmed = 100;
+
+    while (*level) {
+        if (percent < *level + BATTERY_LEVEL_EVENT_HYSTERESIS) {
+            rearmed = *level;
+            break;
+        }
+        level++;
+    }
+    if (rearmed > *last_sent)
+        *last_sent = rearmed;
+
+    for (level = levels; *level; level++) {
+        if (percent <= *level && *last_sent > *level) {
+            *last_sent = *level;
+            return *level;
+        }
+    }
+    return 0;
+}
+
 #endif /* BATTERY_LEVEL_FILTER_H */
