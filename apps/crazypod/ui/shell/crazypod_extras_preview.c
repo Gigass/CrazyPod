@@ -83,7 +83,7 @@ void crazypod_extras_preview_render(
         app != NULL ? app->name : CP_TR("More Features"),
         metadata_font,
         app != NULL
-            ? CP_TR("Hidden from Main Menu")
+            ? NULL
             : CP_TR("No hidden applications"),
         &lv_font_montserrat_8);
 }

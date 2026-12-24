@@ -1930,11 +1930,6 @@
         "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:123"
       ]
     },
-    "Hidden from Main Menu": {
-      "locations": [
-        "apps/crazypod/ui/shell/crazypod_extras_preview.c:90"
-      ]
-    },
     "Hide": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_settings_feature.c:98"

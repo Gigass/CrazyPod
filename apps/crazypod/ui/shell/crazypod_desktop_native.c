@@ -23,7 +23,9 @@
 #define NATIVE_HEIGHT (NATIVE_BOTTOM - NATIVE_TOP)
 #define NATIVE_ICON_CENTER_X 160
 #define NATIVE_ICON_CENTER_Y 91
-#define NATIVE_MAX_ICON_SIZE 120
+/* Selected desktop icon: tile + tile/24, capped here
+ * (default tile 120 -> 124). */
+#define NATIVE_MAX_ICON_SIZE 124
 
 static fb_data backdrop[LCD_WIDTH * NATIVE_HEIGHT]
     CACHEALIGN_AT_LEAST_ATTR(16);
@@ -48,7 +50,14 @@ static uint8_t scaled_span_first
     [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
 static uint8_t scaled_span_last
     [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
-static int scaled_size;
+/* Per-icon cached size: the centred icon is drawn a
+ * few pixels larger than its neighbours and the two
+ * icons crossing the centre trade sizes as the spring
+ * moves, so one global size would invalidate every
+ * cached icon on each step. Each slot instead keeps
+ * the size it was last scaled to and only re-scales
+ * when its own quantized size changes. */
+static int scaled_sizes[CRAZYPOD_ICON_COUNT];
 static bool preserve_modal_underlay;
 static bool rendered_bounds_valid;
 static bool modal_restore_full_present;
@@ -74,7 +83,7 @@ static bool frame_cache_valid;
 static int frame_cache_indices[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
 static int frame_cache_centers[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
 static int frame_cache_count;
-static int frame_cache_size;
+static int frame_cache_sizes[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
 static bool frame_cache_overlay_active;
 static int frame_cache_overlay_left;
 static int frame_cache_overlay_top;
@@ -145,7 +154,6 @@ void crazypod_desktop_native_reset(void)
     frame_cache_valid = false;
     backdrop_ready = false;
     modal_restore_full_present = false;
-    scaled_size = 0;
     rendered_bounds_valid = false;
     invalidate_scaled_icons();
 }
@@ -162,7 +170,6 @@ void crazypod_desktop_native_invalidate(bool discard_backdrop)
 
 void crazypod_desktop_native_invalidate_icons(void)
 {
-    scaled_size = 0;
     invalidate_scaled_icons();
     dirty = true;
     frame_cache_valid = false;
@@ -367,7 +374,8 @@ static bool prepare_scaled_icon(int app_index, int size)
     if(app_index < 0 || app_index >= CRAZYPOD_ICON_COUNT ||
        image == NULL || source == NULL)
         return false;
-    if(scaled_valid[app_index])
+    if(scaled_valid[app_index] &&
+       scaled_sizes[app_index] == size)
         return true;
     source_width = image->width;
     source_height = image->height;
@@ -469,6 +477,7 @@ static bool prepare_scaled_icon(int app_index, int size)
         scaled_span_first[app_index][y] = (uint8_t)first;
         scaled_span_last[app_index][y] = (uint8_t)last;
     }
+    scaled_sizes[app_index] = size;
     scaled_valid[app_index] = true;
     return true;
 }
@@ -480,20 +489,17 @@ static bool prepare_scaled_icon(int app_index, int size)
  * bilinear scale happen while the user is looking at
  * the lock screen instead of inside the unlock
  * transition or the first desktop scroll. It neither
- * draws nor presents, and a size change invalidates
- * the scaled cache exactly as the render path does.
+ * draws nor presents; the caller passes the size the
+ * icon will first be drawn at (centred icons larger).
  */
 bool crazypod_desktop_native_prewarm_icon(
     int app_index, int icon_size)
 {
     icon_size = clamp_icon_size(icon_size);
-    if(scaled_size != icon_size) {
-        scaled_size = icon_size;
-        invalidate_scaled_icons();
-    }
     if(app_index < 0 || app_index >= CRAZYPOD_ICON_COUNT)
         return false;
-    if(scaled_valid[app_index])
+    if(scaled_valid[app_index] &&
+       scaled_sizes[app_index] == icon_size)
         return true;
     return prepare_scaled_icon(app_index, icon_size);
 }
@@ -598,8 +604,9 @@ static void draw_desktop_icon(int app_index, int center_x, int center_y,
 }
 
 static bool render_desktop(
-    const int *app_indices, const int *centers_x, int icon_count,
-    int icon_size, bool blocked, bool queue_present)
+    const int *app_indices, const int *centers_x,
+    const int *icon_sizes, int icon_count,
+    bool blocked, bool queue_present)
 {
     fb_data *framebuffer =
         (fb_data *)crazypod_platform_display_framebuffer();
@@ -631,12 +638,10 @@ static bool render_desktop(
     overlay_active = crazypod_notification_bounds(
         &overlay_left, &overlay_top,
         &overlay_right, &overlay_bottom);
-    icon_size = clamp_icon_size(icon_size);
     if(queue_present && frame_cache_valid &&
        backdrop_ready && rendered_bounds_valid &&
        !modal_restore_full_present &&
        frame_cache_count == icon_count &&
-       frame_cache_size == icon_size &&
        frame_cache_overlay_active == overlay_active &&
        (!overlay_active ||
         (frame_cache_overlay_left == overlay_left &&
@@ -647,7 +652,9 @@ static bool render_desktop(
 
         for(slot = 0; slot < icon_count; ++slot) {
             if(frame_cache_indices[slot] != app_indices[slot] ||
-               frame_cache_centers[slot] != centers_x[slot]) {
+               frame_cache_centers[slot] != centers_x[slot] ||
+               frame_cache_sizes[slot] !=
+                   clamp_icon_size(icon_sizes[slot])) {
                 identical = false;
                 break;
             }
@@ -657,13 +664,10 @@ static bool render_desktop(
             return false;
         }
     }
-    if(scaled_size != icon_size) {
-        scaled_size = icon_size;
-        invalidate_scaled_icons();
-    }
     for(slot = 0; slot < icon_count; ++slot) {
         icon_bounds(
-            centers_x[slot], NATIVE_ICON_CENTER_Y, icon_size,
+            centers_x[slot], NATIVE_ICON_CENTER_Y,
+            clamp_icon_size(icon_sizes[slot]),
             &left[slot], &top[slot], &width[slot], &height[slot]);
         if(app_indices[slot] < 0 ||
            app_indices[slot] >= CRAZYPOD_ICON_COUNT)
@@ -706,7 +710,8 @@ static bool render_desktop(
             continue;
         draw_desktop_icon(
             app_index, centers_x[slot],
-            NATIVE_ICON_CENTER_Y, icon_size);
+            NATIVE_ICON_CENTER_Y,
+            clamp_icon_size(icon_sizes[slot]));
     }
     rendered_bounds_valid = true;
     rendered_left = dirty_left;
@@ -715,7 +720,6 @@ static bool render_desktop(
     rendered_height = dirty_bottom - dirty_top;
     frame_cache_valid = true;
     frame_cache_count = icon_count;
-    frame_cache_size = icon_size;
     frame_cache_overlay_active = overlay_active;
     frame_cache_overlay_left = overlay_left;
     frame_cache_overlay_top = overlay_top;
@@ -724,6 +728,8 @@ static bool render_desktop(
     for(slot = 0; slot < icon_count; ++slot) {
         frame_cache_indices[slot] = app_indices[slot];
         frame_cache_centers[slot] = centers_x[slot];
+        frame_cache_sizes[slot] =
+            clamp_icon_size(icon_sizes[slot]);
     }
     if(queue_present) {
         if(modal_restore_full_present) {
@@ -743,21 +749,21 @@ static bool render_desktop(
 }
 
 bool crazypod_desktop_native_render(
-    const int *app_indices, const int *centers_x, int icon_count,
-    int icon_size, bool blocked)
+    const int *app_indices, const int *centers_x,
+    const int *icon_sizes, int icon_count, bool blocked)
 {
     return render_desktop(
-        app_indices, centers_x, icon_count,
-        icon_size, blocked, true);
+        app_indices, centers_x, icon_sizes, icon_count,
+        blocked, true);
 }
 
 bool crazypod_desktop_native_render_snapshot(
-    const int *app_indices, const int *centers_x, int icon_count,
-    int icon_size)
+    const int *app_indices, const int *centers_x,
+    const int *icon_sizes, int icon_count)
 {
     bool rendered = render_desktop(
-        app_indices, centers_x, icon_count,
-        icon_size, false, false);
+        app_indices, centers_x, icon_sizes, icon_count,
+        false, false);
 
     if(rendered) {
         dirty = true;
