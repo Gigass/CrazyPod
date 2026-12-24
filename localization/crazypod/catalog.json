@@ -1188,11 +1188,6 @@
         "apps/crazypod/ui/shell/crazypod_app_catalog.c"
       ]
     },
-    "Continue": {
-      "locations": [
-        "apps/crazypod/ui/features/books/crazypod_books_feature.c:127"
-      ]
-    },
     "Continue Draft": {
       "locations": [
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:140"

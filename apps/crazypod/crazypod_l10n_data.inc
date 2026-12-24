@@ -230,7 +230,6 @@ static const struct crazypod_l10n_entry crazypod_l10n_entries[] = {
     { "Connecting...", { "正在连接...", "正在連接...", "接続中...", "연결 중...", "Verbindung...", "Connexion...", "Conectando...", "Conectando..." } },
     { "Contact Details", { "联系人详细信息", "聯絡人详细資訊", "連絡先の詳細", "연락처 세부사항", "Kontaktdetails", "Coordonnées", "Detalles del contacto", "Detalhes do contato" } },
     { "Contacts", { "通讯录", "通訊錄", "連絡先", "연락처", "Kontakte", "Contacts", "Contactos", "Contatos" } },
-    { "Continue", { "继续", "继续", "続ける", "계속", "Fortsetzen", "Continuer", "Continuar", "Continuar" } },
     { "Continue Draft", { "继续编辑草稿", "继续编辑草稿", "下書きを続ける", "초안 계속", "Entwurf fortsetzen", "Continuer le brouillon", "Continuar borrador", "Continuar rascunho" } },
     { "Continue Reading", { "继续阅读", "繼續閱讀", "続きを読む", "계속 읽기", "Weiterlesen", "Continuer la lecture", "Seguir leyendo", "Continuar lendo" } },
     { "Controls", { "控制", "控制", "操作", "조작", "Steuerung", "Commandes", "Controles", "Controles" } },
