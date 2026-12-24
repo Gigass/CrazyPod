@@ -21,10 +21,10 @@ void crazypod_desktop_native_preserve_modal_underlay(void);
 void crazypod_desktop_native_discard_modal_underlay(void);
 void crazypod_desktop_native_capture_flush(const lv_area_t *area);
 bool crazypod_desktop_native_render(
-    const int *app_indices, const int *centers_x, int icon_count,
-    int icon_size, bool blocked);
+    const int *app_indices, const int *centers_x,
+    const int *icon_sizes, int icon_count, bool blocked);
 bool crazypod_desktop_native_render_snapshot(
-    const int *app_indices, const int *centers_x, int icon_count,
-    int icon_size);
+    const int *app_indices, const int *centers_x,
+    const int *icon_sizes, int icon_count);
 
 #endif

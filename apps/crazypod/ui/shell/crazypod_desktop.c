@@ -611,6 +611,40 @@ void crazypod_desktop_refresh_appearance(void)
     lv_obj_invalidate(screen);
 }
 
+/* Centred icon a few pixels larger than its neighbours
+ * (default tile 120: 124 centred, 116 beside it). The
+ * size follows the animated position, not the detent
+ * selection, so while scrolling the two icons crossing
+ * the centre trade sizes continuously and the emphasis
+ * never jumps ahead of the icon it belongs to. Sizes
+ * are quantized to even pixels: a crossing icon then
+ * re-scales in at most four steps per detent instead
+ * of every frame, and only its own cache slot. */
+static int desktop_icon_size(
+    int tile_size, int index, int32_t position)
+{
+    int selected_size = (tile_size + tile_size / 24 + 1) & ~1;
+    int normal_size = (tile_size - tile_size / 24 + 1) & ~1;
+    int32_t distance = index * HOME_POSITION_ONE - position;
+    int size;
+
+    if(selected_size > 124)
+        selected_size = 124;
+    if(distance < 0)
+        distance = -distance;
+    if(distance >= HOME_POSITION_ONE)
+        return normal_size;
+    size = normal_size + (int)(((int64_t)
+        (selected_size - normal_size) *
+        (HOME_POSITION_ONE - distance)) >> 16);
+    size = (size + 1) & ~1;
+    if(size < normal_size)
+        size = normal_size;
+    if(size > selected_size)
+        size = selected_size;
+    return size;
+}
+
 static void render_desktop_icons(
     int tile_size, bool blocked, bool snapshot)
 {
@@ -619,6 +653,8 @@ static void render_desktop_icons(
     int count = crazypod_apps_visible_count();
     int app_indices[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
     int centers_x[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+    int icon_sizes[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+    int widest = (tile_size + tile_size / 24 + 1) & ~1;
     int whole = position_q16 >> 16;
     int spacing = tile_size + 6;
     int first = whole - 2;
@@ -636,20 +672,25 @@ static void render_desktop_icons(
             continue;
         center_x = 160 + (int)(((int64_t)
             (index * HOME_POSITION_ONE - position_q16) * spacing) >> 16);
-        if(center_x + tile_size / 2 <= 0 ||
-           center_x - tile_size / 2 >= LCD_WIDTH)
+        /* Cull by the widest (centred) size so an icon
+         * growing toward the centre is never dropped a
+         * frame early at the screen edge. */
+        if(center_x + widest / 2 <= 0 ||
+           center_x - widest / 2 >= LCD_WIDTH)
             continue;
         app_indices[visible] = crazypod_app_catalog_index(
             crazypod_apps_visible_id(index));
         centers_x[visible] = center_x;
+        icon_sizes[visible] = desktop_icon_size(
+            tile_size, index, position_q16);
         ++visible;
     }
     render_started_us = crazypod_monotonic_usec();
     rendered = snapshot
         ? crazypod_desktop_native_render_snapshot(
-            app_indices, centers_x, visible, tile_size)
+            app_indices, centers_x, icon_sizes, visible)
         : crazypod_desktop_native_render(
-            app_indices, centers_x, visible, tile_size, false);
+            app_indices, centers_x, icon_sizes, visible, false);
     if(!rendered)
         return;
     if(snapshot)
@@ -696,8 +737,13 @@ bool crazypod_desktop_prewarm_step(int tile_size)
         int app_index = crazypod_app_catalog_index(
             crazypod_apps_visible_id(index));
 
+        /* Prewarm at the size this icon is first drawn
+         * at, so the centred icon does not re-scale on
+         * the unlock frame. */
         (void)crazypod_desktop_native_prewarm_icon(
-            app_index, tile_size);
+            app_index,
+            desktop_icon_size(tile_size, index,
+                              selected_app * HOME_POSITION_ONE));
     }
     return prewarm_cursor < count;
 }

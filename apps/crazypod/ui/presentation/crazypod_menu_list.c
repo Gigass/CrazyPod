@@ -298,9 +298,18 @@ void crazypod_menu_list_refresh_row(
            strcmp(previous.detail, detail) != 0)
             crazypod_marquee_set_text(
                 view.details[row], detail, selected);
-        if(full || previous.selected != selected)
+        if(full || previous.selected != selected) {
+            /* Match the full render: Settings subtitles
+             * are deeper than other light lists. */
+            bool settings =
+                view.route >= SETTINGS_ROUTE_MENU &&
+                view.route <= SETTINGS_ROUTE_MAIN_MENU_ACTIONS;
+
             lv_obj_set_style_text_opa(
-                view.details[row], selected ? 190 : 155, 0);
+                view.details[row],
+                settings ? (selected ? 235 : 205)
+                         : (selected ? 190 : 155), 0);
+        }
         if(light && view.labels[row] != NULL &&
            (full || previous.light != light ||
             (previous.detail[0] != '\0') !=

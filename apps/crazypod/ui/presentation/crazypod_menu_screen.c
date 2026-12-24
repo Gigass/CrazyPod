@@ -82,6 +82,12 @@ void crazypod_menu_screen_render(
     lv_obj_t *header;
     bool light = context->light_theme;
     bool wide = context->wide_layout;
+    /* Settings lists carry the value subtitles users
+     * scan for; deepen only those (other light lists
+     * keep the quieter detail) and give Settings a
+     * thinner, paler scrollbar to match. */
+    bool settings = state->route >= SETTINGS_ROUTE_MENU &&
+        state->route <= SETTINGS_ROUTE_MAIN_MENU_ACTIONS;
     int row_x = wide ? 8 : CRAZYPOD_MENU_ROW_X;
     int row_y = wide ? 56 : CRAZYPOD_MENU_ROW_Y;
     int row_width = wide ? 304 : CRAZYPOD_MENU_ROW_WIDTH;
@@ -328,7 +334,8 @@ void crazypod_menu_screen_render(
                     ? context->detail_font
                     : context->row_font,
                 row_text_ink(context, selected),
-                selected ? 190 : 155);
+                settings ? (selected ? 235 : 205)
+                         : (selected ? 190 : 155));
 
             lv_obj_set_width(sub, text_width);
             lv_obj_set_pos(sub, text_x, 20);
@@ -366,14 +373,20 @@ void crazypod_menu_screen_render(
                 wide ? 64 : CRAZYPOD_MENU_SCROLL_Y, track_height, 12,
                 &thumb_y, &thumb_height);
         track = make_box(context->parent,
-                       wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
+                       settings ? 313
+                           : wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
                        wide ? 64 : CRAZYPOD_MENU_SCROLL_Y,
-                       wide ? 3 : 2, track_height, 1,
-                       context->text_color, light ? 28 : 40);
+                       settings ? 2 : wide ? 3 : 2,
+                       track_height, 1,
+                       context->text_color,
+                       settings ? 16 : light ? 28 : 40);
         bar = make_box(context->parent,
-                       wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
-                       thumb_y, wide ? 3 : 2, thumb_height, 1,
-                       context->text_color, light ? 150 : 170);
+                       settings ? 313
+                           : wide ? 312 : CRAZYPOD_MENU_SCROLL_X,
+                       thumb_y, settings ? 2 : wide ? 3 : 2,
+                       thumb_height, 1,
+                       context->text_color,
+                       settings ? 95 : light ? 150 : 170);
         if(count <= visible) {
             lv_obj_add_flag(track, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);

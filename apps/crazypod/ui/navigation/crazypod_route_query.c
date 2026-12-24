@@ -62,8 +62,11 @@ const char *crazypod_route_query_item_detail(
     const char *detail = NULL;
 
     if(feature == NULL)
-        return crazypod_route_registry_is_shell(state->route)
-            ? CP_TR("Hidden from Main Menu") : NULL;
+        /* Extras rows: every row repeated the same
+         * "hidden" subtitle, which said nothing about
+         * the app itself. No detail; the row title and
+         * the page title already say where you are. */
+        return NULL;
     switch(feature->id) {
     case CRAZYPOD_FEATURE_BOOKS:
         (void)crazypod_books_feature_item_detail(
