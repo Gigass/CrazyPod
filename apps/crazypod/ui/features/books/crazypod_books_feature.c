@@ -6,6 +6,7 @@
 
 #include "kernel.h"
 #include <stdio.h>
+#include <string.h>
 
 #include "../../../crazypod_book_image.h"
 #include "../../../crazypod_books.h"
@@ -16,6 +17,7 @@
 #include "crazypod_books_actions.h"
 #include "crazypod_books_catalog_service.h"
 #include "crazypod_books_screen.h"
+#include "crazypod_books_text.h"
 #include "crazypod_books_workflow.h"
 #include "crazypod_books_feature.h"
 
@@ -172,6 +174,73 @@ static int book_index(
 
 static char books_detail_buffer[112];
 
+/* Copy a title/author prefix without splitting a
+ * UTF-8 sequence, so the reading-position part of
+ * the subtitle always survives in the buffer. */
+static void copy_detail_prefix(char *dst, size_t capacity,
+                               const char *src)
+{
+    size_t length = strlen(src);
+    size_t cut = length < capacity - 1
+        ? length : capacity - 1;
+
+    while(cut > 0 && cut < length &&
+          ((unsigned char)src[cut] & 0xC0u) == 0x80u)
+        --cut;
+    memcpy(dst, src, cut);
+    dst[cut] = '\0';
+}
+
+/* Subtitle for one book: optional prefix (author in
+ * the library, title on Continue), then where the
+ * reader left off. The chapter number comes from
+ * the stored offset alone; plain text has no
+ * chapters, so it shows the percent. A book never
+ * opened says so instead of showing 0%. */
+static void format_book_detail(const char *prefix,
+                               const struct crazypod_book *book,
+                               int book_position)
+{
+    char position[64];
+    char head[40];
+    int percent = crazypod_book_progress_percent(
+        book_position, book->progress);
+
+    if(book->progress == 0)
+        snprintf(position, sizeof(position), "%s",
+                 CP_FMT("Not started yet"));
+    else if(book->format == CRAZYPOD_BOOK_EPUB &&
+            percent > 0)
+        snprintf(position, sizeof(position),
+                 CP_FMT("Last read chapter %u · %d%%"),
+                 crazypod_books_text_chapter_number(
+                     book->progress,
+                     CRAZYPOD_EPUB_CHAPTER_STRIDE),
+                 percent);
+    else if(book->format == CRAZYPOD_BOOK_EPUB)
+        /* Percent is unknown until the book has
+         * been prepared once; chapter alone beats
+         * a contradictory 0%. */
+        snprintf(position, sizeof(position),
+                 CP_FMT("Last read chapter %u"),
+                 crazypod_books_text_chapter_number(
+                     book->progress,
+                     CRAZYPOD_EPUB_CHAPTER_STRIDE));
+    else
+        snprintf(position, sizeof(position),
+                 CP_FMT("Last read %d%%"), percent);
+    if(prefix == NULL || prefix[0] == '\0') {
+        snprintf(books_detail_buffer,
+                 sizeof(books_detail_buffer),
+                 "%s", position);
+        return;
+    }
+    copy_detail_prefix(head, sizeof(head), prefix);
+    snprintf(books_detail_buffer,
+             sizeof(books_detail_buffer),
+             "%s · %s", head, position);
+}
+
 bool crazypod_books_feature_item_detail(
     const struct route_state *state, int index,
     const char **detail)
@@ -189,11 +258,7 @@ bool crazypod_books_feature_item_detail(
             book = crazypod_book_get(position);
             if(book == NULL || book->title[0] == '\0')
                 return true;
-            snprintf(books_detail_buffer,
-                     sizeof(books_detail_buffer),
-                     "%s · %d%%", book->title,
-                     crazypod_book_progress_percent(
-                         position, book->progress));
+            format_book_detail(book->title, book, position);
             *detail = books_detail_buffer;
             return true;
         }
@@ -230,20 +295,8 @@ bool crazypod_books_feature_item_detail(
         book = crazypod_book_get(resolved_index);
         if(book == NULL)
             return true;
-        /* Books without author metadata used to lose the
-         * progress percent entirely; show it on its own. */
-        if(book->author[0] == '\0')
-            snprintf(books_detail_buffer,
-                     sizeof(books_detail_buffer),
-                     "%d%%",
-                     crazypod_book_progress_percent(
-                         resolved_index, book->progress));
-        else
-            snprintf(books_detail_buffer,
-                     sizeof(books_detail_buffer),
-                     "%s · %d%%", book->author,
-                     crazypod_book_progress_percent(
-                         resolved_index, book->progress));
+        format_book_detail(book->author, book,
+                           resolved_index);
         *detail = books_detail_buffer;
         return true;
     }
@@ -297,7 +350,7 @@ bool crazypod_books_feature_item_title(
         int logical;
 
         if(can_continue && index == 0)
-            *title = CP_TR("Continue");
+            *title = CP_TR("Continue Reading");
         else {
             logical = index - (can_continue ? 1 : 0);
             *title = logical >= 0 && logical < 5
@@ -444,8 +497,14 @@ bool crazypod_books_feature_item_is_current(
 {
     const struct crazypod_book *book;
 
-    if(state == NULL || index < 0 ||
-       state->route != BOOKS_ROUTE_CHAPTERS)
+    if(state == NULL || index < 0)
+        return false;
+    /* Continue Reading stays pinned at the top of
+     * the Books menu; the current marker gives it
+     * the extra weight over the plain menu rows. */
+    if(state->route == BOOKS_ROUTE_MENU)
+        return index == 0 && crazypod_books_has_continue();
+    if(state->route != BOOKS_ROUTE_CHAPTERS)
         return false;
     book = crazypod_book_get(state->group);
     if(book == NULL || book->format != CRAZYPOD_BOOK_EPUB)

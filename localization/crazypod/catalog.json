@@ -1198,6 +1198,11 @@
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:140"
       ]
     },
+    "Continue Reading": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:353"
+      ]
+    },
     "Controls": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_settings_catalog.c:13"
@@ -2284,9 +2289,24 @@
         "apps/crazypod/ui/app/crazypod_choice_coordinator.c:131"
       ]
     },
+    "Last read %d%%": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:231"
+      ]
+    },
     "Latest reading activity": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_preview.c:131"
+      ]
+    },
+    "Last read chapter %u · %d%%": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:215"
+      ]
+    },
+    "Last read chapter %u": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:225"
       ]
     },
     "Layout": {
@@ -2843,6 +2863,11 @@
     "Not enough memory to play this video": {
       "locations": [
         "apps/crazypod/crazypod_videos.c:633"
+      ]
+    },
+    "Not started yet": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:211"
       ]
     },
     "Notes": {

@@ -10,6 +10,7 @@
 #include "../../../crazypod_books.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_books_screen.h"
+#include "crazypod_books_text.h"
 
 #define CRAZYPOD_BOOKS_FONT (&lv_font_source_han_sans_sc_14_cjk)
 #define CRAZYPOD_BOOKS_INK 0x141418
@@ -27,6 +28,16 @@
  * which case the caller renders the plain page. */
 static char reader_before[2048];
 static char reader_after[2048];
+/* Heading split segments and the caption-markup
+ * copy of the after-image text. */
+static char reader_segment[2048];
+static char reader_heading_text[80];
+static char reader_caption_text[2304];
+
+enum reader_label_style {
+    READER_STYLE_BODY = 0,
+    READER_STYLE_HEADING,
+};
 
 static bool reader_split_image_text(
     const char *page_text,
@@ -62,6 +73,8 @@ static bool reader_split_image_text(
 struct reader_label_state {
     int y;
     int height;
+    int style;
+    bool recolor;
     bool visible;
     bool valid;
 };
@@ -69,8 +82,12 @@ struct reader_label_state {
 static struct {
     lv_obj_t *page;
     lv_obj_t *parent;
-    lv_obj_t *labels[3];
-    struct reader_label_state label_state[3];
+    /* Before / heading / after-heading / after-image
+     * / caption segments; a plain page uses the
+     * first three. The caption label is built in
+     * the deep caption gray. */
+    lv_obj_t *labels[5];
+    struct reader_label_state label_state[5];
     lv_obj_t *picture;
     lv_obj_t *placeholder;
     lv_obj_t *toolbar;
@@ -140,10 +157,13 @@ static void reader_build(
     reader_view.page = crazypod_ui_widget_box(
         content, 0, 0, 320, 240, 0,
         page_color, LV_OPA_COVER);
-    for(i = 0; i < 3; ++i)
+    for(i = 0; i < 5; ++i)
         reader_view.labels[i] = reader_make_label(
             reader_view.page, reader_font,
-            ink_color, font_size);
+            i == 4 ? crazypod_books_text_caption_color(
+                         ink_color, page_color)
+                   : ink_color,
+            font_size);
     reader_view.picture = lv_image_create(reader_view.page);
     lv_obj_add_flag(reader_view.picture, LV_OBJ_FLAG_HIDDEN);
     reader_view.placeholder = crazypod_ui_widget_box(
@@ -195,11 +215,51 @@ static void reader_build(
     reader_view.toolbar_visible = true;
 }
 
+/* Restyle a slot only when its role changes. The
+ * heading steps one font size up from the body
+ * (small: native 14 px instead of the 224/256
+ * scale; medium: the 16 px face; large: already
+ * 16 px, so letter spacing carries the step).
+ * There is no bold face in the reader fonts, so
+ * size plus spacing is the available weight. */
+static void reader_apply_style(
+    int slot, int style, bool recolor)
+{
+    lv_obj_t *label = reader_view.labels[slot];
+    struct reader_label_state *state =
+        &reader_view.label_state[slot];
+    int font_size = reader_view.font_size;
+    bool heading = style == READER_STYLE_HEADING;
+    static const int scales[] = { 224, 256, 256 };
+    const lv_font_t *font = heading
+        ? (font_size == 0 ? CRAZYPOD_BOOKS_FONT
+                          : &lv_font_source_han_sans_sc_16_cjk)
+        : (font_size == 2
+               ? &lv_font_source_han_sans_sc_16_cjk
+               : CRAZYPOD_BOOKS_FONT);
+    int scale = heading ? 256 : scales[font_size];
+
+    if(state->valid && state->style == style &&
+       state->recolor == recolor)
+        return;
+    lv_obj_set_style_text_font(label, font, 0);
+    lv_obj_set_width(label,
+                     heading || font_size != 0 ? 300 : 343);
+    lv_obj_set_style_transform_scale_x(label, scale, 0);
+    lv_obj_set_style_transform_scale_y(label, scale, 0);
+    lv_obj_set_style_text_letter_space(
+        label, heading ? 1 : 0, 0);
+    lv_label_set_recolor(label, recolor);
+    state->style = style;
+    state->recolor = recolor;
+}
+
 /* Show one text segment in label slot, touching the
  * object only when text or geometry actually changed.
  * A NULL text hides the slot. */
 static void reader_apply_label(
-    int slot, const char *text, int y, int height)
+    int slot, const char *text, int y, int height,
+    int style, bool recolor)
 {
     lv_obj_t *label = reader_view.labels[slot];
     struct reader_label_state *state =
@@ -213,6 +273,7 @@ static void reader_apply_label(
         state->valid = true;
         return;
     }
+    reader_apply_style(slot, style, recolor);
     if(!state->valid || !state->visible)
         lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
     if(strcmp(lv_label_get_text(label),
@@ -221,12 +282,29 @@ static void reader_apply_label(
     if(!state->valid || state->y != y)
         lv_obj_set_y(label, y);
     if(!state->valid || state->height != height)
-        lv_obj_set_height(label, font_size == 0
-            ? height * 256 / 224 : height);
+        lv_obj_set_height(label,
+            font_size == 0 && style == READER_STYLE_BODY
+                ? height * 256 / 224 : height);
     state->y = y;
     state->height = height;
     state->visible = true;
     state->valid = true;
+}
+
+/* Heading segment geometry: the heading keeps its
+ * paginated line slot, borrowing half of the blank
+ * line in front of it (when there is one) as extra
+ * space above, so following text never moves. */
+static int reader_heading_y(
+    const struct crazypod_book_heading *heading,
+    int line_height)
+{
+    int y = CRAZYPOD_READER_TEXT_Y +
+        heading->lines_before * line_height;
+
+    if(heading->blank_before)
+        y -= line_height / 2;
+    return y;
 }
 
 void crazypod_books_screen_render_reader(
@@ -269,17 +347,66 @@ void crazypod_books_screen_render_reader(
                      reader_font, page_color, ink_color);
 
     if(!has_image) {
-        /* Plain text page: the original single label. */
-        reader_apply_label(
-            0,
-            page_text[0] != '\0'
-                ? page_text
-                : CP_TR("Blank page"),
-            CRAZYPOD_READER_TEXT_Y,
-            toolbar_visible
-                ? CRAZYPOD_READER_TEXT_HEIGHT : 196);
-        reader_apply_label(1, NULL, 0, 0);
-        reader_apply_label(2, NULL, 0, 0);
+        int line_height =
+            crazypod_reader_line_height(font_size);
+        struct crazypod_book_heading heading;
+        bool split = page_text[0] != '\0' &&
+            crazypod_books_text_split_heading(
+                page_text, font_size,
+                reader_before, sizeof(reader_before),
+                reader_heading_text,
+                sizeof(reader_heading_text),
+                reader_after, sizeof(reader_after),
+                &heading);
+
+        if(split) {
+            int after_y = CRAZYPOD_READER_TEXT_Y +
+                (heading.lines_before + 1) * line_height;
+            int bottom = toolbar_visible
+                ? CRAZYPOD_READER_TOOLBAR_Y : 232;
+
+            reader_apply_label(
+                0,
+                crazypod_books_text_is_blank(reader_before)
+                    ? NULL : reader_before,
+                CRAZYPOD_READER_TEXT_Y,
+                heading.lines_before * line_height,
+                READER_STYLE_BODY, false);
+            reader_apply_label(
+                1, reader_heading_text,
+                reader_heading_y(&heading, line_height),
+                line_height + (heading.blank_before
+                    ? line_height / 2 : 0),
+                READER_STYLE_HEADING, false);
+            reader_apply_label(
+                2,
+                reader_after[0] != '\0' &&
+                        bottom - after_y > 0
+                    ? reader_after : NULL,
+                after_y, bottom - after_y,
+                READER_STYLE_BODY, false);
+        }
+        else {
+            /* Plain text page: the original single
+             * label. */
+            reader_apply_label(
+                0,
+                page_text[0] != '\0'
+                    ? page_text
+                    : CP_TR("Blank page"),
+                CRAZYPOD_READER_TEXT_Y,
+                toolbar_visible
+                    ? CRAZYPOD_READER_TEXT_HEIGHT : 196,
+                READER_STYLE_BODY, false);
+            reader_apply_label(1, NULL, 0, 0,
+                               READER_STYLE_BODY, false);
+            reader_apply_label(2, NULL, 0, 0,
+                               READER_STYLE_BODY, false);
+        }
+        reader_apply_label(3, NULL, 0, 0,
+                           READER_STYLE_BODY, false);
+        reader_apply_label(4, NULL, 0, 0,
+                           READER_STYLE_BODY, false);
         if(reader_view.picture_visible) {
             lv_obj_add_flag(
                 reader_view.picture, LV_OBJ_FLAG_HIDDEN);
@@ -309,11 +436,69 @@ void crazypod_books_screen_render_reader(
         int after_height = (toolbar_visible
                 ? CRAZYPOD_READER_TOOLBAR_Y : 232) - after_y;
 
-        reader_apply_label(
-            0,
-            reader_before[0] != '\0' ? reader_before : NULL,
-            CRAZYPOD_READER_TEXT_Y,
-            image->pre_lines * line_height);
+        {
+            struct crazypod_book_heading heading;
+            /* Split a copy: reader_before is the
+             * source, reader_segment takes the text
+             * after the heading, then reader_before
+             * is truncated to the text before it. */
+            bool split = reader_before[0] != '\0' &&
+                crazypod_books_text_split_heading(
+                    reader_before, font_size,
+                    reader_segment,
+                    sizeof(reader_segment),
+                    reader_heading_text,
+                    sizeof(reader_heading_text),
+                    reader_caption_text,
+                    sizeof(reader_caption_text),
+                    &heading);
+
+            if(split) {
+                int post_y = CRAZYPOD_READER_TEXT_Y +
+                    (heading.lines_before + 1) *
+                        line_height;
+
+                memcpy(reader_segment, reader_caption_text,
+                       strlen(reader_caption_text) + 1);
+                reader_before[heading.start] = '\0';
+                reader_apply_label(
+                    0,
+                    crazypod_books_text_is_blank(reader_before)
+                        ? NULL : reader_before,
+                    CRAZYPOD_READER_TEXT_Y,
+                    heading.lines_before * line_height,
+                    READER_STYLE_BODY, false);
+                reader_apply_label(
+                    1, reader_heading_text,
+                    reader_heading_y(&heading,
+                                     line_height),
+                    line_height + (heading.blank_before
+                        ? line_height / 2 : 0),
+                    READER_STYLE_HEADING, false);
+                reader_apply_label(
+                    2,
+                    reader_segment[0] != '\0' &&
+                            image_y - post_y > 0
+                        ? reader_segment : NULL,
+                    post_y, image_y - post_y,
+                    READER_STYLE_BODY, false);
+            }
+            else {
+                reader_apply_label(
+                    0,
+                    reader_before[0] != '\0'
+                        ? reader_before : NULL,
+                    CRAZYPOD_READER_TEXT_Y,
+                    image->pre_lines * line_height,
+                    READER_STYLE_BODY, false);
+                reader_apply_label(1, NULL, 0, 0,
+                                   READER_STYLE_BODY,
+                                   false);
+                reader_apply_label(2, NULL, 0, 0,
+                                   READER_STYLE_BODY,
+                                   false);
+            }
+        }
         if(image_pixels != NULL) {
             int width = image_pixels->header.w;
             int height = image_pixels->header.h;
@@ -398,12 +583,60 @@ void crazypod_books_screen_render_reader(
                 reader_view.picture_src = NULL;
             }
         }
-        reader_apply_label(1, NULL, 0, 0);
-        reader_apply_label(
-            2,
-            reader_after[0] != '\0' && after_height > 0
-                ? reader_after : NULL,
-            after_y, after_height);
+        {
+            /* Caption in its own deep-gray label,
+             * body below it in the after-image slot;
+             * no caption means the whole text is
+             * body, exactly as before. */
+            int blanks = 0;
+            bool has_caption =
+                reader_after[0] != '\0' &&
+                after_height > 0 &&
+                crazypod_books_text_split_caption(
+                    reader_after,
+                    reader_caption_text,
+                    sizeof(reader_caption_text),
+                    reader_segment,
+                    sizeof(reader_segment), &blanks);
+
+            if(has_caption) {
+                int caption_y = after_y +
+                    blanks * line_height;
+                int caption_lines =
+                    crazypod_books_text_visual_lines(
+                        reader_caption_text,
+                        strlen(reader_caption_text),
+                        font_size, NULL);
+                int rest_y = caption_y +
+                    caption_lines * line_height;
+
+                reader_apply_label(
+                    4, reader_caption_text, caption_y,
+                    caption_lines * line_height,
+                    READER_STYLE_BODY, false);
+                reader_apply_label(
+                    3,
+                    reader_segment[0] != '\0' &&
+                            after_y + after_height -
+                                    rest_y > 0
+                        ? reader_segment : NULL,
+                    rest_y,
+                    after_y + after_height - rest_y,
+                    READER_STYLE_BODY, false);
+            }
+            else {
+                reader_apply_label(
+                    4, NULL, 0, 0,
+                    READER_STYLE_BODY, false);
+                reader_apply_label(
+                    3,
+                    reader_after[0] != '\0' &&
+                            after_height > 0
+                        ? reader_after : NULL,
+                    after_y, after_height,
+                    READER_STYLE_BODY, false);
+            }
+        }
     }
 
     if(reader_view.toolbar_visible != toolbar_visible) {

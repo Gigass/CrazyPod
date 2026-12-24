@@ -873,5 +873,10 @@
   "Not enough memory for this game": "ゲームを実行するメモリが不足",
   "Game save is damaged; original preserved": "セーブデータが破損しています。元のファイルは保持されます",
   "Game emulation stopped": "ゲームの実行が停止しました",
-  "Game file or save could not be written/read": "ゲームまたはセーブの読み書きに失敗"
+  "Game file or save could not be written/read": "ゲームまたはセーブの読み書きに失敗",
+  "Continue Reading": "続きを読む",
+  "Last read chapter %u · %d%%": "前回は第%u章 · %d%%",
+  "Last read %d%%": "前回は %d%%",
+  "Not started yet": "まだ読んでいません",
+  "Last read chapter %u": "前回は第%u章"
 }
