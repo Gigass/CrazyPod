@@ -29,28 +29,6 @@
 
 static bool defer_media;
 
-static uint32_t text_hash(const char *text)
-{
-    uint32_t hash = 2166136261u;
-    if(text == NULL)
-        return hash;
-    while(*text != '\0') {
-        hash ^= (unsigned char)*text++;
-        hash *= 16777619u;
-    }
-    return hash;
-}
-
-static uint32_t artwork_color(const char *text, int variant)
-{
-    static const uint32_t palette[] = {
-        0x8A2BE2, 0x1D78F2, 0xE5446D, 0xE4812C,
-        0x13A48C, 0x5A55D6, 0xB0388E, 0x276A82
-    };
-    return palette[(text_hash(text) + (uint32_t)variant * 3u) %
-                   (sizeof(palette) / sizeof(palette[0]))];
-}
-
 static bool copy_current_track(struct crazypod_track *track)
 {
     char path[MAX_PATH];
@@ -72,17 +50,12 @@ static lv_obj_t *make_procedural_record_sleeve(
     int x, int y, int size, int seed,
     int artwork_slot, bool cache_only)
 {
-    const char *primary_key =
-        track != NULL && track->album[0] != '\0'
-            ? track->album : CP_TR("CrazyPod");
-    const char *secondary_key =
-        track != NULL && track->artist[0] != '\0'
-            ? track->artist : CP_TR("Local Music");
-    uint32_t primary = artwork_color(primary_key, seed);
-    uint32_t secondary = artwork_color(secondary_key, seed + 11);
+    /* No-cover placeholder is a flat dark gray: the old
+     * per-album orange/red gradient fought the dark card
+     * and read as artwork that was not really there. */
     lv_obj_t *sleeve = crazypod_ui_widget_box(
         parent, x, y, size, size, size > 40 ? 5 : 3,
-        primary, LV_OPA_COVER);
+        0x26262C, LV_OPA_COVER);
     lv_obj_t *label;
     const lv_image_dsc_t *descriptor = NULL;
 
@@ -100,11 +73,7 @@ static lv_obj_t *make_procedural_record_sleeve(
             *crazypod_preview_motion_media_deferred_flag() = true;
     }
 
-    lv_obj_set_style_bg_grad_color(
-        sleeve, lv_color_hex(secondary), 0);
-    lv_obj_set_style_bg_grad_dir(
-        sleeve, seed % 2 == 0
-            ? LV_GRAD_DIR_HOR : LV_GRAD_DIR_VER, 0);
+    (void)seed;
     lv_obj_set_style_border_width(sleeve, 1, 0);
     lv_obj_set_style_border_color(
         sleeve, lv_color_hex(0xF3F5F6), 0);
@@ -125,11 +94,11 @@ static lv_obj_t *make_procedural_record_sleeve(
     label = crazypod_ui_widget_box(
         sleeve, size / 3, size / 3,
         size / 3, size / 3,
-        LV_RADIUS_CIRCLE, 0xF2E7CA, 210);
+        LV_RADIUS_CIRCLE, 0x3D3D46, LV_OPA_COVER);
     crazypod_ui_widget_box(
         label, size / 9, size / 9,
         size / 9, size / 9,
-        LV_RADIUS_CIRCLE, 0x25282A, 235);
+        LV_RADIUS_CIRCLE, 0x1A1A1F, LV_OPA_COVER);
     crazypod_ui_widget_box(sleeve, size / 7, size - size / 5,
              size * 3 / 7, 2, 1,
              0xFFFFFF, 105);
@@ -261,8 +230,12 @@ void crazypod_music_root_preview_render(
                  crazypod_l10n_text(CP_TR("Songs")));
         break;
     case 7:
-        have_track = copy_current_track(&track);
-        snprintf(title, sizeof(title), "%s", labels[selected]);
+        have_track = copy_current_track(&track) ||
+            (crazypod_music_track_count() > 0 &&
+             crazypod_music_copy_track(0, &track));
+        snprintf(title, sizeof(title), "%s",
+                 have_track ? track.title
+                            : CP_TR("No Track"));
         snprintf(subtitle, sizeof(subtitle), "%d %s",
                  crazypod_music_track_count(),
                  crazypod_l10n_text(CP_TR("Songs")));
@@ -270,7 +243,13 @@ void crazypod_music_root_preview_render(
                  CP_TR("Local Music"));
         break;
     default:
-        have_track = copy_current_track(&track);
+        /* The card title is a track name, never the menu
+         * label again: with nothing playing it previews
+         * the first library track instead of repeating
+         * "Now Playing" beside the list entry. */
+        have_track = copy_current_track(&track) ||
+            (crazypod_music_track_count() > 0 &&
+             crazypod_music_copy_track(0, &track));
         if(have_track) {
             snprintf(title, sizeof(title), "%s", track.title);
             snprintf(subtitle, sizeof(subtitle), "%s",
@@ -281,7 +260,8 @@ void crazypod_music_root_preview_render(
                                              : labels[selected]);
         }
         else {
-            snprintf(title, sizeof(title), "%s", labels[selected]);
+            snprintf(title, sizeof(title), "%s",
+                     CP_TR("No Track"));
             snprintf(subtitle, sizeof(subtitle), "%s",
                      CP_TR("Local Music"));
             snprintf(footer, sizeof(footer), "%d %s",
@@ -298,28 +278,31 @@ void crazypod_music_root_preview_render(
         card, lv_color_hex(0xFFFFFF), 0);
     lv_obj_set_style_border_opa(card, 18, 0);
 
+    /* Sleeve shrinks a little so the footer line sits
+     * fully inside the 192px card; at y=180 its 10px
+     * text was clipped by the card's bottom edge. */
     (void)make_procedural_record_sleeve(
-        card, have_track ? &track : NULL, 14, 14, 112, 0,
+        card, have_track ? &track : NULL, 17, 12, 106, 0,
         CRAZYPOD_PREVIEW_ARTWORK_SLOT, false);
 
     add_flat_text(
-        card, title, 14, 138, 112,
+        card, title, 14, 126, 112,
         crazypod_runtime_font_at_size_weight(16, 700),
         COLOR_WHITE, LV_OPA_COVER);
     add_flat_text(
-        card, subtitle, 14, 160, 112,
+        card, subtitle, 14, 148, 112,
         crazypod_runtime_font_at_size_weight(10, 400),
         0xC6C6CE, LV_OPA_COVER);
 
     (void)crazypod_ui_widget_box(
-        card, 14, 176, 112, 1, 0, 0xFFFFFF, 24);
+        card, 14, 166, 112, 1, 0, 0xFFFFFF, 24);
 
-    crazypod_ui_widget_box(card, 14, 184, 2, 7, 1, 0xFA233B,
+    crazypod_ui_widget_box(card, 14, 176, 2, 7, 1, 0xFA233B,
                            LV_OPA_COVER);
-    crazypod_ui_widget_box(card, 18, 187, 2, 4, 1, 0xFA233B,
+    crazypod_ui_widget_box(card, 18, 179, 2, 4, 1, 0xFA233B,
                            LV_OPA_COVER);
     add_flat_text(
-        card, footer, 26, 180, 100,
+        card, footer, 26, 172, 100,
         crazypod_runtime_font_at_size_weight(10, 400),
         0xFFFFFF, 220);
 }
