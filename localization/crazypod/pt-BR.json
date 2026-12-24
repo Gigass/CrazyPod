@@ -873,5 +873,10 @@
   "Not enough memory for this game": "Memória insuficiente para este jogo",
   "Game save is damaged; original preserved": "Jogo salvo danificado; original preservado",
   "Game emulation stopped": "Emulação interrompida",
-  "Game file or save could not be written/read": "Falha ao ler/gravar o jogo ou a partida"
+  "Game file or save could not be written/read": "Falha ao ler/gravar o jogo ou a partida",
+  "Continue Reading": "Continuar lendo",
+  "Last read chapter %u · %d%%": "Último capítulo %u · %d%%",
+  "Last read %d%%": "Última leitura %d%%",
+  "Not started yet": "Ainda não iniciado",
+  "Last read chapter %u": "Último capítulo %u"
 }

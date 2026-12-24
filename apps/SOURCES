@@ -200,6 +200,7 @@ crazypod/ui/presentation/crazypod_menu_list.c
 crazypod/ui/features/now_playing/crazypod_now_presentation.c
 crazypod/ui/features/now_playing/crazypod_now_screen.c
 crazypod/ui/features/books/crazypod_books_screen.c
+crazypod/ui/features/books/crazypod_books_text.c
 crazypod/ui/features/music/crazypod_album_flow_screen.c
 crazypod/ui/features/organizer/crazypod_calendar_screen.c
 crazypod/ui/features/organizer/crazypod_clock_screen.c

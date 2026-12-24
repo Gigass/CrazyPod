@@ -873,5 +873,10 @@
   "Not enough memory for this game": "内存不足，无法运行游戏",
   "Game save is damaged; original preserved": "游戏存档损坏，已保留原文件",
   "Game emulation stopped": "游戏运行已停止",
-  "Game file or save could not be written/read": "游戏或存档文件读写失败"
+  "Game file or save could not be written/read": "游戏或存档文件读写失败",
+  "Continue Reading": "继续阅读",
+  "Last read chapter %u · %d%%": "上次读到第%u章 · %d%%",
+  "Last read %d%%": "上次读到 %d%%",
+  "Not started yet": "还没开始",
+  "Last read chapter %u": "上次读到第%u章"
 }
