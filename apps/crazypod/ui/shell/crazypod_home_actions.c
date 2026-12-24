@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "sound.h"
 
+#include "../../crazypod_runtime_font.h"
 #include "../../crazypod_state.h"
 #include "../presentation/crazypod_menu_icon_assets.h"
 #include "../presentation/crazypod_overlay_glass.h"
@@ -42,6 +43,7 @@ struct home_actions_state {
     lv_obj_t *panel;
     lv_obj_t *cells[HOME_ACTION_COUNT];
     lv_obj_t *icons[HOME_ACTION_COUNT];
+    lv_obj_t *labels[HOME_ACTION_COUNT];
     lv_obj_t *detail;
     lv_obj_t *level_arc;
     lv_obj_t *level_value;
@@ -111,6 +113,7 @@ static void clear_objects(void)
     actions.panel = NULL;
     memset(actions.cells, 0, sizeof(actions.cells));
     memset(actions.icons, 0, sizeof(actions.icons));
+    memset(actions.labels, 0, sizeof(actions.labels));
     actions.detail = NULL;
     actions.level_arc = NULL;
     actions.level_value = NULL;
@@ -167,14 +170,16 @@ static void refresh_action_selection(void)
         bool selected = index == (int)actions.selected;
 
         /* Floating panels carry no selection bar:
-         * the selected cell is a subtle background
-         * tint plus a full-strength icon. */
+         * the selected cell is a background tint one
+         * step deeper than before (the old 20/34 tint
+         * was easy to miss) plus full-strength icon
+         * and label. */
         lv_obj_set_style_bg_color(
             actions.cells[index],
             lv_color_hex(ink_color()), 0);
         lv_obj_set_style_bg_opa(
             actions.cells[index],
-            selected ? (actions.light ? 20 : 34)
+            selected ? (actions.light ? 40 : 58)
                      : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(actions.cells[index], 0, 0);
         lv_obj_set_style_shadow_width(actions.cells[index], 0, 0);
@@ -182,17 +187,24 @@ static void refresh_action_selection(void)
             actions.cells[index], LV_OPA_TRANSP, 0);
         lv_obj_set_style_opa(
             actions.icons[index], selected ? LV_OPA_COVER : 165, 0);
+        if(actions.labels[index] != NULL)
+            lv_obj_set_style_text_opa(
+                actions.labels[index],
+                selected ? LV_OPA_COVER : 175, 0);
     }
 }
 
 static void show_action_list(void)
 {
     const int width = 236;
-    const int height = 108;
+    /* Taller than the icon-only panel: each cell now
+     * carries a small text label under its icon so the
+     * three actions are identifiable without guessing. */
+    const int height = 124;
     const int inset = 12;
     const int gap = 7;
-    const int cells_y = 35;
-    const int cell_height = 58;
+    const int cells_y = 32;
+    const int cell_height = 80;
     const int cells_width = width - 2 * inset;
     const int cell_width =
         (cells_width - gap * (HOME_ACTION_COUNT - 1)) /
@@ -221,11 +233,11 @@ static void show_action_list(void)
             cell_width, cell_height, 10,
             ink_color(), LV_OPA_TRANSP);
         circle = make_box(
-            actions.cells[index], 0, 0,
+            actions.cells[index],
+            (cell_width - HOME_ACTION_ICON_CIRCLE_SIZE) / 2, 8,
             HOME_ACTION_ICON_CIRCLE_SIZE,
             HOME_ACTION_ICON_CIRCLE_SIZE,
             LV_RADIUS_CIRCLE, ink_color(), 20);
-        lv_obj_center(circle);
         actions.icons[index] = lv_image_create(circle);
         lv_image_set_src(actions.icons[index], asset);
         lv_obj_set_style_image_recolor(
@@ -233,6 +245,16 @@ static void show_action_list(void)
         lv_obj_set_style_image_recolor_opa(
             actions.icons[index], LV_OPA_COVER, 0);
         lv_obj_center(actions.icons[index]);
+        actions.labels[index] = make_label(
+            actions.cells[index], action_title(action),
+            crazypod_runtime_font_at_size_weight(10, 400),
+            ink_color(), 175);
+        lv_obj_set_pos(actions.labels[index], 2, 56);
+        lv_obj_set_width(actions.labels[index], cell_width - 4);
+        lv_obj_set_style_text_align(
+            actions.labels[index], LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(
+            actions.labels[index], LV_LABEL_LONG_MODE_DOTS);
     }
     refresh_action_selection();
 }

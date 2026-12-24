@@ -128,7 +128,7 @@ static void refresh_prompt(void)
                                       : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
             prompt.rows[index],
-            selected ? (prompt.light ? 20 : 34)
+            selected ? (prompt.light ? 40 : 58)
                      : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
             prompt.rows[index], 0, 0);

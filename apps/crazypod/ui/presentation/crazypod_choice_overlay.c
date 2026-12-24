@@ -319,7 +319,7 @@ static void refresh(void)
         lv_obj_set_style_bg_opa(
             view.rows[row],
             selected ? (crazypod_choice_overlay_light
-                            ? 20 : 34)
+                            ? 40 : 58)
                      : LV_OPA_TRANSP, 0);
         lv_obj_set_style_shadow_width(view.rows[row], 0, 0);
         lv_obj_set_style_shadow_opa(

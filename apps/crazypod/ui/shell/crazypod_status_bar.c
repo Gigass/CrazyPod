@@ -24,17 +24,20 @@
 #define STATUS_LOW_BATTERY 0xFF3B30
 #define STATUS_LOW_BATTERY_LEVEL 20
 
-/* Battery glyph is 27px wide at BATTERY_X; the fill spans the 24px inside it */
-#define BATTERY_X 258
-#define BATTERY_FILL_MIN 3
-#define BATTERY_FILL_MAX 24
-/* Battery number: montserrat_10 digits are 7px tall and start on row 2 of
- * their 11px line. crazypod_ui_widget_label() would swap a plain-text
- * montserrat font for the taller runtime font, which no longer fits the
- * 10px fill, so the font is pinned after creation. The line is shifted up
- * by 1px so the digits get 1px above and 2px below inside the fill. */
-#define BATTERY_DIGIT_FONT (&lv_font_montserrat_10)
-#define BATTERY_DIGIT_Y (-1)
+/* Battery glyph is 36px wide at BATTERY_X; the fill spans the 33px
+ * inside it. The glyph grew from 27x12 so the percentage can use
+ * montserrat_12: at montserrat_10 the 7px digits were the least
+ * legible text on the status bar. */
+#define BATTERY_X 250
+#define BATTERY_FILL_MIN 4
+#define BATTERY_FILL_MAX 33
+/* Battery number: montserrat_12 digits are about 9px tall inside
+ * their line. crazypod_ui_widget_label() would swap a plain-text
+ * montserrat font for the taller runtime font, which no longer fits
+ * the 12px fill, so the font is pinned after creation. The line is
+ * shifted up so the digits sit centered inside the fill. */
+#define BATTERY_DIGIT_FONT (&lv_font_montserrat_12)
+#define BATTERY_DIGIT_Y (-2)
 
 /* The charging bolt sits left of the glyph so it never overlaps the number */
 #define BATTERY_CHARGE_X (BATTERY_X - 9)
@@ -112,7 +115,7 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
     }
 
     bar->battery = crazypod_ui_widget_box(
-        screen, BATTERY_X, 11, 27, 12, 3, STATUS_WHITE, 92);
+        screen, BATTERY_X, 10, 36, 14, 4, STATUS_WHITE, 92);
     /* Dark outline so the white glyph survives a bright
      * wallpaper (palette changes keep the outline). */
     lv_obj_set_style_border_width(bar->battery, 1, 0);
@@ -132,7 +135,7 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
         bar->battery_percent, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(bar->battery_percent, 1, 1 + BATTERY_DIGIT_Y);
     bar->battery_fill = crazypod_ui_widget_box(
-        bar->battery, 1, 1, 24, 10, 2,
+        bar->battery, 1, 1, BATTERY_FILL_MAX, 12, 3,
         STATUS_WHITE, LV_OPA_COVER);
     bar->battery_percent_fill = crazypod_ui_widget_label(
         bar->battery_fill, "100", BATTERY_DIGIT_FONT,
@@ -157,7 +160,7 @@ void crazypod_status_bar_create(int index, lv_obj_t *screen)
      * so the first frame never flashes a bolt. */
     lv_obj_add_flag(bar->charge, LV_OBJ_FLAG_HIDDEN);
     bar->battery_cap = crazypod_ui_widget_box(
-        screen, BATTERY_X + 29, 15, 2, 5, 1, STATUS_WHITE, 165);
+        screen, BATTERY_X + 38, 14, 2, 6, 1, STATUS_WHITE, 165);
     lv_obj_set_style_border_width(bar->battery_cap, 1, 0);
     lv_obj_set_style_border_color(
         bar->battery_cap, lv_color_hex(0x000000), 0);
