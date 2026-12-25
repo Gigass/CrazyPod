@@ -21,7 +21,6 @@
 #define NATIVE_TOP CRAZYPOD_DESKTOP_NATIVE_TOP
 #define NATIVE_BOTTOM CRAZYPOD_DESKTOP_NATIVE_BOTTOM
 #define NATIVE_HEIGHT (NATIVE_BOTTOM - NATIVE_TOP)
-#define NATIVE_ICON_CENTER_X 160
 #define NATIVE_ICON_CENTER_Y 91
 /* Selected desktop icon: tile + tile/24, capped here
  * (default tile 120 -> 124). */

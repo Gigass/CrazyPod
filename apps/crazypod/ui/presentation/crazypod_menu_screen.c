@@ -15,7 +15,6 @@
 #include "crazypod_marquee.h"
 #include "crazypod_menu_screen.h"
 
-#define COLOR_ROW_BORDER 0xFFFFFF
 #define CRAZYPOD_VISIBLE_ROWS 6
 #define CRAZYPOD_MENU_HEADER_X 16
 #define CRAZYPOD_MENU_HEADER_Y 38

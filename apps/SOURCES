@@ -217,7 +217,6 @@ crazypod/ui/shell/crazypod_lock_screen.c
 crazypod/ui/shell/crazypod_power_prompt.c
 crazypod/ui/shell/crazypod_usb_prompt.c
 crazypod/ui/shell/crazypod_system_event.c
-crazypod/ui/presentation/crazypod_corner_masks.c
 crazypod/ui/presentation/crazypod_glass_sampler.c
 crazypod/ui/presentation/crazypod_glass_slots.c
 crazypod/ui/presentation/crazypod_glass_panel.c
