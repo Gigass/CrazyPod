@@ -17,7 +17,6 @@
 #include "crazypod_notes_preview.h"
 
 #define COLOR_CYAN 0x55D6E7
-#define COLOR_WHITE 0xFFFFFF
 
 static lv_obj_t *make_box(
     lv_obj_t *parent, int x, int y, int width, int height,

@@ -465,11 +465,6 @@ void crazypod_notes_feature_load_reader(uint32_t id)
     crazypod_notes_controller_load_reader(id);
 }
 
-bool crazypod_notes_feature_editor_dirty(void)
-{
-    return crazypod_notes_controller_dirty();
-}
-
 void crazypod_notes_feature_service_editor(void)
 {
     crazypod_notes_controller_service();

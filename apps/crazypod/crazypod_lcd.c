@@ -19,7 +19,6 @@
 
 static fb_data crazypod_framebuffer[LCD_FBHEIGHT][LCD_FBWIDTH]
     IRAM_LCDFRAMEBUFFER CACHEALIGN_AT_LEAST_ATTR(16);
-static lv_image_dsc_t boot_logo_descriptor;
 
 static void *framebuffer_address(int x, int y)
 {
@@ -299,25 +298,6 @@ void crazypod_lcd_show_boot_logo(void)
         &crazypod_framebuffer[0][0],
         LCD_WIDTH, LCD_HEIGHT, LCD_WIDTH);
     lcd_update();
-}
-
-const lv_image_dsc_t *crazypod_lcd_boot_logo_image(void)
-{
-    if(boot_logo_descriptor.header.magic != LV_IMAGE_HEADER_MAGIC) {
-        memset(&boot_logo_descriptor, 0, sizeof(boot_logo_descriptor));
-        boot_logo_descriptor.header.magic = LV_IMAGE_HEADER_MAGIC;
-        boot_logo_descriptor.header.cf = LV_COLOR_FORMAT_RGB565;
-        boot_logo_descriptor.header.w = CRAZYPOD_BOOT_LOGO_WIDTH;
-        boot_logo_descriptor.header.h = CRAZYPOD_BOOT_LOGO_HEIGHT;
-        boot_logo_descriptor.header.stride =
-            CRAZYPOD_BOOT_LOGO_WIDTH * sizeof(fb_data);
-        boot_logo_descriptor.data_size =
-            CRAZYPOD_BOOT_LOGO_WIDTH *
-            CRAZYPOD_BOOT_LOGO_HEIGHT * sizeof(fb_data);
-        boot_logo_descriptor.data =
-            (const uint8_t *)crazypod_boot_logo_pixels();
-    }
-    return &boot_logo_descriptor;
 }
 
 static void draw_glyph(const lv_font_t *font, uint32_t codepoint,

@@ -58,7 +58,6 @@ bool crazypod_settings_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,
     const struct crazypod_feature_input_context *context);
-const char *crazypod_settings_feature_menu_symbol(int index);
 int crazypod_settings_feature_choice_count(int item);
 int crazypod_settings_feature_choice_index(int item);
 const char *crazypod_settings_feature_choice_item_title(int item);

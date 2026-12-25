@@ -104,22 +104,6 @@ int crazypod_miniapp_registry_rebuild(void)
     return CRAZYPOD_MINIAPP_OK;
 }
 
-bool crazypod_miniapp_registry_installed_version(
-    const char *id, uint32_t *version)
-{
-    struct crazypod_miniapp_metadata metadata;
-    char path[MAX_PATH];
-
-    if(version == NULL ||
-       !make_path(path, sizeof(path), MINIAPP_ROOT, id) ||
-       !dir_exists(path) ||
-       !crazypod_miniapp_install_directory_validate(
-           path, id, &metadata, NULL))
-        return false;
-    *version = metadata.version_code;
-    return true;
-}
-
 bool crazypod_miniapp_registry_installed_metadata(
     const char *id,
     struct crazypod_miniapp_metadata *verified_metadata)

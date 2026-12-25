@@ -25,9 +25,4 @@ void crazypod_audio_reserve_release(void)
         audio_reserve_handle = core_free(audio_reserve_handle);
 }
 
-bool crazypod_audio_reserve_is_held(void)
-{
-    return audio_reserve_handle > 0;
-}
-
 #endif

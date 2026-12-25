@@ -197,11 +197,6 @@ void crazypod_calendar_controller_move_editor_cursor(int direction)
         editor_summary, &editor_cursor, direction);
 }
 
-void crazypod_calendar_controller_clear_error(void)
-{
-    editor_error = 0;
-}
-
 uint32_t crazypod_calendar_controller_commit(void)
 {
     char time[16];

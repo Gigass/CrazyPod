@@ -1230,18 +1230,4 @@ bool crazypod_miniapp_scene_input(
     return false;
 }
 
-uint32_t crazypod_miniapp_scene_listener(
-    uint32_t handle, uint8_t event_type)
-{
-    struct crazypod_miniapp_scene_node *node =
-        node_for_handle(handle);
-
-    if(node == NULL ||
-       node->state != CRAZYPOD_MINIAPP_SCENE_SLOT_ALIVE ||
-       event_type < CP_UI_EVENT_SELECT ||
-       event_type > CP_UI_EVENT_ANIMATION_COMPLETE)
-        return CP_UI_EVENT_NONE;
-    return node->listeners[event_type - CP_UI_EVENT_SELECT];
-}
-
 #endif

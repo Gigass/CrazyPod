@@ -54,6 +54,5 @@ enum crazypod_screen_recording_event
 crazypod_screen_recording_service(long now);
 int crazypod_screen_recording_wait_ticks(long now);
 bool crazypod_screen_recording_active(void);
-uint32_t crazypod_screen_recording_dropped_frames(void);
 
 #endif

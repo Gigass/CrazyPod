@@ -802,12 +802,6 @@ static void scan_events(void)
     events_dirty = false;
 }
 
-void crazypod_organizer_scan(void)
-{
-    scan_contacts();
-    scan_events();
-}
-
 void crazypod_contacts_ensure_loaded(void)
 {
     if(!contacts_loaded || contacts_dirty)
@@ -818,12 +812,6 @@ void crazypod_calendar_ensure_loaded(void)
 {
     if(!events_loaded || events_dirty)
         scan_events();
-}
-
-void crazypod_organizer_ensure_loaded(void)
-{
-    crazypod_contacts_ensure_loaded();
-    crazypod_calendar_ensure_loaded();
 }
 
 void crazypod_organizer_invalidate(void)

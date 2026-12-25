@@ -446,25 +446,6 @@ int crazypod_preset_save_current(void)
     return preset_count - 1;
 }
 
-int crazypod_preset_duplicate(int index)
-{
-    const struct crazypod_preset *source = crazypod_preset_get(index);
-    struct crazypod_preset *target;
-    int number;
-
-    if(source == NULL || preset_count >= CRAZYPOD_PRESET_COUNT_MAX)
-        return -1;
-    target = &presets[preset_count];
-    memset(target, 0, sizeof(*target));
-    number = preset_count - CRAZYPOD_BUILTIN_PRESET_COUNT + 1;
-    snprintf(target->name, sizeof(target->name), CP_FMT("Appearance %d"), number);
-    target->appearance = source->appearance;
-    target->builtin = false;
-    ++preset_count;
-    save_presets();
-    return preset_count - 1;
-}
-
 bool crazypod_preset_update(int index)
 {
     struct crazypod_preset *preset;

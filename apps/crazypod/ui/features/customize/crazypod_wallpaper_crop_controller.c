@@ -390,11 +390,6 @@ bool crazypod_wallpaper_crop_controller_note_load_progress(int progress)
     return true;
 }
 
-void crazypod_wallpaper_crop_controller_request_render(void)
-{
-    render_requested = true;
-}
-
 bool crazypod_wallpaper_crop_controller_take_render_request(void)
 {
     bool requested = render_requested;

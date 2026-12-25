@@ -14,7 +14,6 @@ struct crazypod_miniapp_activation_host {
 void crazypod_miniapp_runtime_reset_input(void);
 void crazypod_miniapp_runtime_initialize(void);
 int crazypod_miniapp_runtime_prepare(void);
-void crazypod_miniapp_runtime_rescan(void);
 void crazypod_miniapp_runtime_request_rescan(void);
 void crazypod_miniapp_runtime_service_rescan(void);
 /* Complete a requested/stepped rescan synchronously.
