@@ -11,7 +11,6 @@
 #include "../../../crazypod_runtime_font.h"
 #include "../../../crazypod_music.h"
 #include "../../../crazypod_playlist.h"
-#include "../../presentation/crazypod_preview_ambient.h"
 #include "../../presentation/crazypod_preview_motion.h"
 #include "../../presentation/crazypod_preview_primitives.h"
 #include "../../presentation/crazypod_ui_widgets.h"
@@ -37,9 +36,6 @@ static bool copy_current_track(struct crazypod_track *track)
         ? crazypod_music_find_track(path) : -1;
     return crazypod_music_copy_track(index, track);
 }
-
-typedef struct crazypod_preview_ambient_spec ambient_spec;
-
 
 /* A soft light band that glides across a sleeve and is clipped by it. */
 

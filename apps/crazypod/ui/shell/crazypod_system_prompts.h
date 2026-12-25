@@ -21,7 +21,6 @@ bool crazypod_system_prompts_handle_power(
 bool crazypod_system_prompts_handle_power_hold(long button);
 void crazypod_system_prompts_begin_power_hold(long start_tick);
 void crazypod_system_prompts_tick(void);
-void crazypod_system_prompts_dismiss_power(void);
 #ifdef SIMULATOR
 void crazypod_system_prompts_show_power(void);
 #endif

@@ -289,11 +289,6 @@ void crazypod_system_prompts_tick(void)
         crazypod_coverflow_set_compositing_suspended(true);
 }
 
-void crazypod_system_prompts_dismiss_power(void)
-{
-    crazypod_power_prompt_dismiss();
-}
-
 #ifdef SIMULATOR
 void crazypod_system_prompts_show_power(void)
 {
