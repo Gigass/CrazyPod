@@ -8,7 +8,6 @@
 #include "lvgl.h"
 
 #include "../presentation/crazypod_ui_widgets.h"
-#include "crazypod_preview_ambient.h"
 #include "crazypod_preview_primitives.h"
 #include "crazypod_preview_motion.h"
 
@@ -448,7 +447,6 @@ static void settle_menu_preview_motion(void)
     menu_preview_motion_phase = MENU_PREVIEW_MOTION_IDLE;
     menu_preview_media_deferred = false;
     menu_preview_media_refresh_pending = false;
-    crazypod_preview_ambient_stop(true);
     settle_menu_preview_scene(&menu_preview_scene);
 }
 
@@ -470,19 +468,16 @@ static void menu_preview_timeline_completed(lv_anim_t *animation)
         settle_menu_preview_scene(&menu_preview_scene);
         if(menu_preview_media_deferred) {
             /* The artwork re-render is one tick away and rebuilds the
-             * scene; the ambient session starts there instead. */
+             * scene. */
             menu_preview_media_deferred = false;
             menu_preview_media_refresh_pending = true;
             menu_preview_media_due = motion_host.now() + 1;
         }
-        else
-            crazypod_preview_motion_start_ambient();
         return;
     }
     if(completed_phase != MENU_PREVIEW_MOTION_EXITING)
         return;
 
-    crazypod_preview_ambient_reset();
     if(lv_obj_is_valid(content))
         lv_obj_delete(content);
     menu_preview_content = NULL;
@@ -514,7 +509,6 @@ static bool start_menu_preview_timeline(int duration)
 static void reset_menu_preview_root(void)
 {
     menu_preview_motion_phase = MENU_PREVIEW_MOTION_IDLE;
-    crazypod_preview_ambient_reset();
     if(menu_preview_root == NULL) {
         menu_preview_root = lv_obj_create(motion_parent);
         crazypod_ui_widget_make_plain(menu_preview_root);
@@ -596,8 +590,6 @@ static void start_menu_preview_scene_exit(void)
 
     if(menu_preview_content == NULL)
         return;
-    /* Leave the ambient pose where it is and exit from there. */
-    crazypod_preview_ambient_stop(false);
     for(index = 0; index < menu_preview_scene.part_count; ++index) {
         struct menu_preview_motion_part *part =
             &menu_preview_scene.parts[index];
@@ -679,16 +671,6 @@ void crazypod_preview_motion_start_exit(void)
     start_menu_preview_scene_exit();
 }
 
-void crazypod_preview_motion_start_ambient(void)
-{
-    if(menu_preview_content == NULL ||
-       menu_preview_motion_phase != MENU_PREVIEW_MOTION_IDLE ||
-       menu_preview_motion_profile != CRAZYPOD_PREVIEW_PROFILE_MUSIC ||
-       crazypod_preview_motion_reduced())
-        return;
-    (void)crazypod_preview_ambient_start(menu_preview_content);
-}
-
 bool crazypod_preview_motion_active(void)
 {
     return menu_preview_motion_active();
@@ -732,7 +714,6 @@ bool crazypod_preview_motion_has_content(void)
 
 void crazypod_preview_motion_forget(void)
 {
-    crazypod_preview_ambient_reset();
     menu_preview_root = NULL;
     menu_preview_content = NULL;
     memset(&menu_preview_scene, 0, sizeof(menu_preview_scene));
