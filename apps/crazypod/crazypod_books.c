@@ -1551,19 +1551,6 @@ const struct crazypod_book *crazypod_book_get(int index)
     return index >= 0 && index < book_count ? &books[index] : NULL;
 }
 
-int crazypod_book_index(const struct crazypod_book *book)
-{
-    int i;
-
-    if(book == NULL)
-        return -1;
-    for(i = 0; i < book_count; ++i) {
-        if(book == &books[i])
-            return i;
-    }
-    return -1;
-}
-
 /* Same order the old per-position rank scan produced:
  * distinct sequences descending, lowest catalog index
  * winning a tie (a book sharing another's sequence

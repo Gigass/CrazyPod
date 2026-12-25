@@ -17,9 +17,6 @@
 #define CRAZYPOD_READER_TOOLBAR_Y 206
 #define CRAZYPOD_READER_TEXT_HEIGHT \
     (CRAZYPOD_READER_TOOLBAR_Y - CRAZYPOD_READER_TEXT_Y)
-/* Small font renders at 224/256 scale, so its unscaled label
- * height grows by the inverse to cover the same area. */
-#define CRAZYPOD_READER_SMALL_TEXT_HEIGHT 194
 /* Visual line height per font size (small, default,
  * large): the text area holds 11/10/8 lines. An
  * illustration reserves a fixed block of lines (the
@@ -91,7 +88,6 @@ bool crazypod_books_scan_needed(void);
 void crazypod_books_invalidate_scan(void);
 int crazypod_books_count(void);
 const struct crazypod_book *crazypod_book_get(int index);
-int crazypod_book_index(const struct crazypod_book *book);
 int crazypod_books_recent_index(void);
 /* True when the most recent book has a saved position
  * to continue from (the Books menu Continue row). */
