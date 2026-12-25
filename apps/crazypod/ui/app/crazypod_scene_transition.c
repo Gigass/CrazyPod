@@ -202,8 +202,17 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
     transition.prepared = false;
     lv_obj_move_foreground(transition.overlay);
     apply_layout(0);
-    lv_refr_now(NULL);
-    crazypod_present_queue_full();
+    /* At progress 0 the from page covers the panel
+     * exactly as the frame already presented, for every
+     * motion kind. Refreshing and presenting that
+     * identical frame here cost a full-screen overlay
+     * redraw (two images plus the edge shadow), a
+     * full flush and a TE wait inside the caller's
+     * synchronous section -- on unlock that was the
+     * visible hitch between the lock animation ending
+     * and the desktop starting to move. The first
+     * animation frame renders and presents through the
+     * normal timer path instead. */
 
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, transition.overlay);
@@ -244,11 +253,25 @@ void crazypod_scene_transition_service(void)
     if((int32_t)(crazypod_present_sequence() -
                  transition.finish_sequence) < 0)
         return;
+    /* The panel already shows the final transition
+     * frame, which is the destination page. Destroying
+     * the overlay and invalidating the page lets the
+     * next main-loop turn redraw the real page and
+     * merge it with the native icon band into one
+     * present. Refreshing and presenting here instead
+     * pushed a full frame of the page without its
+     * native icons, then the icon band a turn later:
+     * an extra full present and a visible icon-less
+     * flash at the end of every transition. */
+    if(transition.overlay != NULL &&
+       lv_obj_is_valid(transition.overlay)) {
+        lv_obj_t *parent = lv_obj_get_parent(
+            transition.overlay);
+
+        if(parent != NULL)
+            lv_obj_invalidate(parent);
+    }
     destroy_overlay();
-    /* Reveal the real page underneath in the same frame. */
-    lv_refr_now(NULL);
-    crazypod_present_queue_full();
-    crazypod_present_flush();
 }
 
 void crazypod_scene_transition_finish(void)

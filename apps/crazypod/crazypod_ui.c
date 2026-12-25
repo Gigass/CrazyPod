@@ -321,7 +321,14 @@ static void lock_screen_unlocked(bool transition_started)
     crazypod_playback_request_refresh_after_unlock(
         crazypod_present_sequence(), false);
     if(!product_active)
-        crazypod_desktop_native_invalidate(true);
+        /* Keep the captured backdrop: the icon band
+         * holds only wallpaper, and every path that
+         * changes the wallpaper or appearance already
+         * discards it. Discarding here forced a 66 KB
+         * recapture inside the unlock transition. The
+         * reveal redraw after the transition refreshes
+         * the backdrop from the framebuffer anyway. */
+        crazypod_desktop_native_invalidate(false);
     lv_obj_invalidate(target);
     if(!transition_started)
         return;
@@ -354,6 +361,7 @@ static void create_lock_screen(void)
         .lock_inhibited =
             crazypod_music_library_preparing_artwork,
         .prewarm_desktop = prewarm_desktop,
+        .lock_shown = crazypod_desktop_prewarm_reset,
     };
     lv_obj_t *root = crazypod_lock_screen_create(
         crazypod_desktop_screen(), &callbacks);

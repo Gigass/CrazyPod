@@ -816,6 +816,8 @@ void crazypod_lock_screen_show(bool turn_display_off)
        lock_state.callbacks.lock_inhibited())
         return;
     lock_state.locked = true;
+    if(lock_state.callbacks.lock_shown != NULL)
+        lock_state.callbacks.lock_shown();
 #ifdef HAVE_WHEEL_POSITION
     wheel_set_backlight_on_touch(false);
     wheel_send_events(true);
@@ -909,12 +911,17 @@ void crazypod_lock_screen_process(void)
      * unlock and scroll do not pay that disk work inside
      * the transition. This runs only after the lock
      * screen is up, so boot-to-lock time is unchanged,
-     * and it stops the moment an unlock press starts.
+     * It keeps running through the unlock hold: that
+     * 500 ms is otherwise idle, the hold timer is
+     * tick-based so a slow icon read cannot delay the
+     * unlock, and unlocking straight after boot then
+     * still finds its icons warm instead of reading
+     * them synchronously in the transition. It stops
+     * for the opening animation itself.
      * One icon is a 100 KB read plus scaling; the tick
      * budget keeps a slow disk from delaying input or
      * the clock by more than a few ticks per slice. */
-    if(backlight_is_on && !lock_state.unlock_pressed &&
-       !lock_state.opening &&
+    if(backlight_is_on && !lock_state.opening &&
        lock_state.callbacks.prewarm_desktop != NULL) {
         long slice_start = current_tick;
         int steps = 0;

@@ -699,9 +699,19 @@ static bool render_desktop(
         dirty = false;
         return false;
     }
-    restore_backdrop_rect(
-        framebuffer, dirty_left, dirty_top,
-        dirty_right - dirty_left, dirty_bottom - dirty_top);
+    /* A snapshot render follows a full LVGL refresh of
+     * the desktop, so the band already holds clean
+     * wallpaper with no old icons to erase; restoring
+     * the backdrop would copy the wallpaper over itself
+     * (or worse, an older wallpaper over a newer one).
+     * Ordinary renders keep the restore: there the
+     * framebuffer may still hold icons at their
+     * previous centres. */
+    if(queue_present)
+        restore_backdrop_rect(
+            framebuffer, dirty_left, dirty_top,
+            dirty_right - dirty_left,
+            dirty_bottom - dirty_top);
     for(slot = 0; slot < icon_count; ++slot) {
         int app_index = app_indices[slot];
 

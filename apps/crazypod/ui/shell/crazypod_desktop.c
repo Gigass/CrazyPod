@@ -711,41 +711,72 @@ void crazypod_desktop_render_icon_snapshot(int tile_size)
     render_desktop_icons(tile_size, false, true);
 }
 
+void crazypod_desktop_prewarm_reset(void)
+{
+    prewarm_cursor = 0;
+}
+
 bool crazypod_desktop_prewarm_step(int tile_size)
 {
     int count = crazypod_apps_visible_count();
-    int distance;
-    int index;
+    int index = -1;
 
     if(screen == NULL || count <= 0)
-        return false;
-    if(prewarm_cursor >= count)
         return false;
     /* Nearest to the selection first: the selected icon
      * and its visible neighbours are what the unlock
      * transition and the first scroll need; the rest
-     * follow while the lock screen stays up. */
-    do {
-        distance = (prewarm_cursor + 1) / 2;
-        index = (prewarm_cursor % 2 == 0)
+     * follow while the lock screen stays up. The cursor
+     * walks attempts, not icons: with the selection at
+     * an edge half the attempts land out of range, and
+     * counting them against the icon total used to stop
+     * halfway through the catalogue, leaving the far
+     * icons to load from disk mid-scroll. Walk until a
+     * real icon is found; 2 * count attempts always
+     * cover every index. */
+    while(prewarm_cursor < 2 * count) {
+        int distance = (prewarm_cursor + 1) / 2;
+        int candidate = (prewarm_cursor % 2 == 0)
             ? selected_app + distance
             : selected_app - distance;
+
         ++prewarm_cursor;
-    } while((index < 0 || index >= count) &&
-            prewarm_cursor < count);
-    if(index >= 0 && index < count) {
+        if(candidate >= 0 && candidate < count) {
+            index = candidate;
+            break;
+        }
+    }
+    if(index < 0)
+        return false;
+    {
         int app_index = crazypod_app_catalog_index(
             crazypod_apps_visible_id(index));
 
         /* Prewarm at the size this icon is first drawn
          * at, so the centred icon does not re-scale on
-         * the unlock frame. */
+         * the unlock frame. Already-warm icons at the
+         * right size return immediately, so re-walking
+         * the catalogue each lock is cheap and only the
+         * icons whose centred/neighbour size changed
+         * with a new selection actually re-scale. */
         (void)crazypod_desktop_native_prewarm_icon(
             app_index,
             desktop_icon_size(tile_size, index,
                               selected_app * HOME_POSITION_ONE));
     }
-    return prewarm_cursor < count;
+    /* More remain while an unvisited attempt could
+     * still land on a real icon. */
+    while(prewarm_cursor < 2 * count) {
+        int distance = (prewarm_cursor + 1) / 2;
+        int candidate = (prewarm_cursor % 2 == 0)
+            ? selected_app + distance
+            : selected_app - distance;
+
+        if(candidate >= 0 && candidate < count)
+            return true;
+        ++prewarm_cursor;
+    }
+    return false;
 }
 
 #endif

@@ -16,6 +16,7 @@ struct crazypod_lock_screen_callbacks {
     void (*unlocked)(bool transition_started);
     bool (*lock_inhibited)(void);
     bool (*prewarm_desktop)(void);
+    void (*lock_shown)(void);
 };
 
 struct crazypod_lock_media_snapshot {

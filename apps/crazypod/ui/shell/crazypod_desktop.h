@@ -33,7 +33,10 @@ void crazypod_desktop_render_icon(
     int tile_size, bool blocked);
 void crazypod_desktop_render_icon_snapshot(int tile_size);
 /* Prewarm one desktop icon (nearest to the selection
- * first); returns true while more remain. */
+ * first); returns true while more remain. Reset when
+ * the lock screen shows so a selection change since
+ * the last lock re-checks centred/neighbour sizes. */
 bool crazypod_desktop_prewarm_step(int tile_size);
+void crazypod_desktop_prewarm_reset(void);
 
 #endif
