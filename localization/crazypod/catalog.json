@@ -1304,13 +1304,6 @@
         "apps/crazypod/ui/features/customize/crazypod_wallpaper_crop_screen.c:80"
       ]
     },
-    "CrazyPod": {
-      "locations": [
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:65",
-        "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:68"
-      ],
-      "keepEnglish": true
-    },
     "Create a local event": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_utility_preview.c:182"
@@ -2375,8 +2368,6 @@
     },
     "Local Music": {
       "locations": [
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:184",
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:68",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:183",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:71",
         "apps/crazypod/ui/features/now_playing/crazypod_now_playing_overlay.c:477",

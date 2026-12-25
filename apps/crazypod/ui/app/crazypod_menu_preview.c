@@ -220,8 +220,7 @@ void crazypod_menu_preview_render(
     }
     else if(state->route == MUSIC_ROUTE_MENU) {
         crazypod_music_feature_render_root_preview(
-            preview_parent(), state->selected,
-            preview.defer_media);
+            preview_parent(), state->selected);
     }
     else if(state->route == PHOTOS_ROUTE_MENU)
         render_photos(state, false);
