@@ -84,8 +84,6 @@ void crazypod_now_playing_navigation_configure(
     const struct crazypod_now_playing_navigation_host *host);
 void crazypod_now_playing_navigation_initialize(void);
 void crazypod_now_playing_request_open(void);
-int crazypod_now_playing_artwork_slot(
-    const struct crazypod_track *track);
 void crazypod_now_playing_artwork_sync(void);
 void crazypod_now_playing_artwork_set_source_size(int source_size);
 const lv_image_dsc_t *crazypod_now_playing_artwork_committed(

@@ -519,14 +519,6 @@ bool crazypod_music_feature_item_is_current(
         strcmp(track.path, current_path) == 0;
 }
 
-void crazypod_music_feature_render_album_flow(
-    lv_obj_t *parent, const struct route_state *state,
-    const lv_font_t *metadata_font)
-{
-    crazypod_album_flow_screen_render(
-        parent, state, metadata_font);
-}
-
 void crazypod_music_feature_reset_view(void)
 {
     crazypod_album_flow_screen_reset();
@@ -608,10 +600,9 @@ bool crazypod_music_feature_handle_input(
 }
 
 void crazypod_music_feature_render_root_preview(
-    lv_obj_t *parent, int selected, bool defer_media)
+    lv_obj_t *parent, int selected)
 {
-    crazypod_music_root_preview_render(
-        parent, selected, defer_media);
+    crazypod_music_root_preview_render(parent, selected);
 }
 
 void crazypod_music_feature_render_item_preview(

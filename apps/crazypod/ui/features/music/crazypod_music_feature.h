@@ -64,9 +64,6 @@ bool crazypod_music_feature_copy_route_track(
     struct crazypod_track *track);
 bool crazypod_music_feature_item_is_current(
     const struct route_state *state, int index);
-void crazypod_music_feature_render_album_flow(
-    lv_obj_t *parent, const struct route_state *state,
-    const lv_font_t *metadata_font);
 void crazypod_music_feature_reset_view(void);
 int crazypod_music_feature_sync_album_flow(void);
 bool crazypod_music_feature_render_special(
@@ -85,7 +82,7 @@ bool crazypod_music_feature_handle_input(
     const struct crazypod_input_event *event,
     const struct crazypod_feature_input_context *context);
 void crazypod_music_feature_render_root_preview(
-    lv_obj_t *parent, int selected, bool defer_media);
+    lv_obj_t *parent, int selected);
 void crazypod_music_feature_render_item_preview(
     lv_obj_t *parent, const struct route_state *state,
     const struct crazypod_track *track,

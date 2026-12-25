@@ -302,19 +302,6 @@ void crazypod_now_playing_artwork_set_source_size(int source_size)
     navigation.source_size = source_size;
 }
 
-int crazypod_now_playing_artwork_slot(
-    const struct crazypod_track *track)
-{
-    int index = track != NULL
-        ? slot_index_for_path(track->path) : -1;
-
-    if(index < 0)
-        index = navigation.target_slot;
-    if(index < 0 || index >= NOW_ARTWORK_SLOT_COUNT)
-        index = 0;
-    return now_artwork_slots[index];
-}
-
 void crazypod_now_playing_artwork_sync(void)
 {
     struct crazypod_track track;

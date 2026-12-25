@@ -295,7 +295,6 @@ void crazypod_now_screen_render(
     const lv_image_dsc_t *presentation_backdrop = NULL;
     uint32_t content_color = COLOR_WHITE;
     lv_obj_t *backdrop;
-    lv_obj_t *shade;
     lv_obj_t *title;
     lv_obj_t *artist;
     enum crazypod_ui_icon mode_icon;
@@ -344,10 +343,9 @@ void crazypod_now_screen_render(
         lv_obj_set_style_bg_grad_dir(
             backdrop, LV_GRAD_DIR_VER, 0);
     }
-    shade = make_box(
+    (void)make_box(
         context->parent, 0, 0, 320, 240, 0,
         CRAZYPOD_NOW_SHADE_COLOR, CRAZYPOD_NOW_SHADE_OPA);
-    (void)shade;
 
     {
         const char *previous = "";

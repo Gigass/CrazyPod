@@ -221,7 +221,7 @@ static struct flow_cache_entry *cache_entry_for(int album_index)
     return NULL;
 }
 
-static struct flow_cache_entry *cache_slot_for(int album_index)
+static struct flow_cache_entry *cache_slot_for(void)
 {
     struct flow_cache_entry *farthest = NULL;
     int farthest_distance = -1;
@@ -248,7 +248,6 @@ static struct flow_cache_entry *cache_slot_for(int album_index)
             farthest_distance = distance;
         }
     }
-    (void)album_index;
     return farthest;
 }
 
@@ -320,7 +319,7 @@ static bool prefetch_covers(bool include_distant)
             continue;
         entry = cache_entry_for(album_index);
         if(entry == NULL) {
-            entry = cache_slot_for(album_index);
+            entry = cache_slot_for();
             if(entry == NULL)
                 continue;
             entry->album_index = album_index;
@@ -1149,13 +1148,12 @@ static void sample_wheel_position(long now, uint32_t now_usec)
 #endif
 }
 
-static void advance_position(long now, uint32_t now_usec)
+static void advance_position(uint32_t now_usec)
 {
     uint32_t elapsed_usec = now_usec - last_physics_usec;
     int count = crazypod_music_album_count();
     int center;
 
-    (void)now;
     last_physics_usec = now_usec;
     if(elapsed_usec > FLOW_PHYSICS_MAX_USEC)
         elapsed_usec = FLOW_PHYSICS_MAX_USEC;
@@ -1243,7 +1241,7 @@ void crazypod_coverflow_tick(void)
        (wheel_tracking || animating)) {
         int32_t previous_position_q16 = motion.position_q16;
 
-        advance_position(current_tick, now_usec);
+        advance_position(now_usec);
         if(motion.position_q16 != previous_position_q16)
             flow_dirty = true;
         animating = position_animating();

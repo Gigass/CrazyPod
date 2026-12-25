@@ -11,23 +11,13 @@
 #include "../../../crazypod_runtime_font.h"
 #include "../../../crazypod_music.h"
 #include "../../../crazypod_playlist.h"
-#include "../../presentation/crazypod_preview_ambient.h"
 #include "../../presentation/crazypod_preview_motion.h"
 #include "../../presentation/crazypod_preview_primitives.h"
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_music_root_preview.h"
 
 #define COLOR_WHITE 0xFFFFFF
-#define COLOR_CYAN 0x26CFF5
-#define CRAZYPOD_METADATA_FONT (&lv_font_source_han_sans_sc_14_cjk)
-#define CRAZYPOD_MENU_NOW_ARTWORK_SIZE 68
-#define CRAZYPOD_MENU_FLOW_ARTWORK_SIZE 58
-#define CRAZYPOD_MENU_FLOW_ARTWORK_SLOT_BASE \
-    (CRAZYPOD_COVERFLOW_ARTWORK_SLOTS - 3)
-#define CRAZYPOD_MENU_ALBUM_ARTWORK_SIZE 67
 #define CRAZYPOD_MENU_ARTWORK_PRIORITY 20
-
-static bool defer_media;
 
 static bool copy_current_track(struct crazypod_track *track)
 {
@@ -38,17 +28,9 @@ static bool copy_current_track(struct crazypod_track *track)
     return crazypod_music_copy_track(index, track);
 }
 
-typedef struct crazypod_preview_ambient_spec ambient_spec;
-
-
-/* A soft light band that glides across a sleeve and is clipped by it. */
-
-/* Asymmetric ticks so a spinning disc or reel visibly turns. */
-
 static lv_obj_t *make_procedural_record_sleeve(
     lv_obj_t *parent, const struct crazypod_track *track,
-    int x, int y, int size, int seed,
-    int artwork_slot, bool cache_only)
+    int x, int y, int size, int artwork_slot)
 {
     /* No-cover placeholder is a flat dark gray: the old
      * per-album orange/red gradient fought the dark card
@@ -59,8 +41,6 @@ static lv_obj_t *make_procedural_record_sleeve(
     lv_obj_t *label;
     const lv_image_dsc_t *descriptor = NULL;
 
-    (void)defer_media;
-    (void)cache_only;
     if(track != NULL) {
         /* Never decode artwork synchronously while rendering
          * the music home: a cold cover used to block the UI
@@ -73,7 +53,6 @@ static lv_obj_t *make_procedural_record_sleeve(
             *crazypod_preview_motion_media_deferred_flag() = true;
     }
 
-    (void)seed;
     lv_obj_set_style_border_width(sleeve, 1, 0);
     lv_obj_set_style_border_color(
         sleeve, lv_color_hex(0xF3F5F6), 0);
@@ -125,7 +104,7 @@ static void add_flat_text(
 }
 
 void crazypod_music_root_preview_render(
-    lv_obj_t *parent, int selected, bool defer_media_value)
+    lv_obj_t *parent, int selected)
 {
     static const char *const labels[] = {
         CP_TR("Now Playing"), CP_TR("Album Flow"),
@@ -144,8 +123,6 @@ void crazypod_music_root_preview_render(
 
     if(selected < 0 || selected > 7)
         selected = 0;
-    defer_media = defer_media_value;
-
     /* The card used to ignore the selection and always show
      * Now Playing, so scrolling the music home gave no
      * feedback about the highlighted entry. Show the entry
@@ -282,8 +259,8 @@ void crazypod_music_root_preview_render(
      * fully inside the 192px card; at y=180 its 10px
      * text was clipped by the card's bottom edge. */
     (void)make_procedural_record_sleeve(
-        card, have_track ? &track : NULL, 17, 12, 106, 0,
-        CRAZYPOD_PREVIEW_ARTWORK_SLOT, false);
+        card, have_track ? &track : NULL, 17, 12, 106,
+        CRAZYPOD_PREVIEW_ARTWORK_SLOT);
 
     add_flat_text(
         card, title, 14, 126, 112,

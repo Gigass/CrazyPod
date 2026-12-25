@@ -115,7 +115,6 @@ struct now_progress_popup_view {
     lv_obj_t *fill;
     lv_obj_t *elapsed;
     lv_obj_t *duration;
-    lv_obj_t *icon;
     int fill_max_width;
     int applied_width;
 };
@@ -1493,7 +1492,7 @@ static void show_now_progress_popup(bool begin_session)
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 14, title_y);
-    now_progress_view.icon = crazypod_ui_widget_icon(
+    (void)crazypod_ui_widget_icon(
         now_overlay_panel, 22, track_y - 3,
         CRAZYPOD_UI_ICON_BARS, COLOR_CYAN, LV_OPA_COVER);
     track = crazypod_ui_widget_box(
