@@ -10,7 +10,6 @@
 #include "../../presentation/crazypod_ui_widgets.h"
 #include "crazypod_clock_screen.h"
 
-#define COLOR_WHITE 0xFFFFFF
 
 static lv_obj_t *make_clock_hand(
     lv_obj_t *dial, int center, int length, int width,

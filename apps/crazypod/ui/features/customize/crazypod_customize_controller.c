@@ -1,7 +1,5 @@
 #include "config.h"
 
-#include "../../../crazypod_l10n.h"
-
 #ifdef IPOD_6G
 
 #include <string.h>
@@ -165,117 +163,6 @@ crazypod_customize_controller_select(
         return result(
             CRAZYPOD_CUSTOMIZE_COMMAND_NONE, route, 0, 0);
     }
-}
-
-int crazypod_customize_overlay_count(
-    enum crazypod_customize_overlay overlay, int field)
-{
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_ICONS)
-        return CRAZYPOD_ICON_THEME_COUNT;
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE)
-        return crazypod_customize_choice_count(
-            (enum crazypod_appearance_field)field);
-    return CRAZYPOD_APPEARANCE_COLOR_COUNT + 2;
-}
-
-int crazypod_customize_overlay_current(
-    enum crazypod_customize_overlay overlay, int field)
-{
-    const struct crazypod_appearance *appearance =
-        crazypod_appearance_get();
-    const char *path;
-
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_ICONS)
-        return appearance->icon_theme;
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE)
-        return crazypod_customize_choice_index(
-            (enum crazypod_appearance_field)field);
-    path = crazypod_customize_background_wallpaper(
-        appearance, (enum crazypod_appearance_field)field);
-    return path[0] != '\0'
-        ? CRAZYPOD_APPEARANCE_COLOR_COUNT + 1
-        : crazypod_customize_field_value(
-            (enum crazypod_appearance_field)field);
-}
-
-const char *crazypod_customize_overlay_title(
-    enum crazypod_customize_overlay overlay, int field)
-{
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_ICONS)
-        return CP_TR("ICON THEME");
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE)
-        return crazypod_customize_field_title(
-            (enum crazypod_appearance_field)field);
-    return crazypod_customize_background_title(
-        (enum crazypod_appearance_field)field);
-}
-
-const char *crazypod_customize_overlay_item_title(
-    enum crazypod_customize_overlay overlay, int field, int index)
-{
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_ICONS)
-        return crazypod_icon_theme_name(index);
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE)
-        return crazypod_customize_choice_title(
-            (enum crazypod_appearance_field)field, index);
-    if(index == 0)
-        return CP_TR("Default");
-    if(index <= CRAZYPOD_APPEARANCE_COLOR_COUNT)
-        return crazypod_appearance_color_name(index - 1);
-    return CP_TR("Choose Picture");
-}
-
-bool crazypod_customize_overlay_item_color(
-    enum crazypod_customize_overlay overlay, int field,
-    int index, uint32_t *color)
-{
-    enum crazypod_appearance_field appearance_field =
-        (enum crazypod_appearance_field)field;
-
-    if(color == NULL)
-        return false;
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE &&
-       (appearance_field == CRAZYPOD_APPEARANCE_PRIMARY ||
-        appearance_field == CRAZYPOD_APPEARANCE_SECONDARY)) {
-        *color = crazypod_appearance_color(
-            crazypod_customize_choice_value(
-                appearance_field, index));
-        return true;
-    }
-    if(overlay != CRAZYPOD_CUSTOMIZE_OVERLAY_BACKGROUND)
-        return false;
-    *color = index > 0 &&
-             index <= CRAZYPOD_APPEARANCE_COLOR_COUNT
-        ? crazypod_appearance_color(index - 1)
-        : crazypod_customize_background_default_color(
-            appearance_field);
-    return true;
-}
-
-struct crazypod_customize_command_result
-crazypod_customize_overlay_apply(
-    enum crazypod_customize_overlay overlay, int field, int selected)
-{
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_ICONS) {
-        crazypod_appearance_set_icon_theme(selected);
-        return result(
-            CRAZYPOD_CUSTOMIZE_COMMAND_APPEARANCE_CHANGED,
-            DIY_ROUTE_ICONS, 0, 0);
-    }
-    if(overlay == CRAZYPOD_CUSTOMIZE_OVERLAY_APPEARANCE) {
-        enum crazypod_appearance_field appearance_field =
-            (enum crazypod_appearance_field)field;
-
-        crazypod_appearance_set_value(
-            appearance_field,
-            crazypod_customize_choice_value(
-                appearance_field, selected));
-        return result(
-            CRAZYPOD_CUSTOMIZE_COMMAND_APPEARANCE_CHANGED,
-            DIY_ROUTE_CHOICES, 0, 0);
-    }
-    return crazypod_customize_controller_select(
-        DIY_ROUTE_BACKGROUND_CHOICES, selected, field);
 }
 
 #endif

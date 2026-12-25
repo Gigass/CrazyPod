@@ -695,16 +695,4 @@ bool crazypod_screen_recording_active(void)
     return active;
 }
 
-uint32_t crazypod_screen_recording_dropped_frames(void)
-{
-    uint32_t dropped;
-
-    if(!recording.initialized)
-        return 0;
-    mutex_lock(&recording.mutex);
-    dropped = recording.dropped_frames;
-    mutex_unlock(&recording.mutex);
-    return dropped;
-}
-
 #endif

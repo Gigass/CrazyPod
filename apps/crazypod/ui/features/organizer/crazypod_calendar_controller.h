@@ -41,7 +41,6 @@ void crazypod_calendar_controller_shift_editor_time(int direction);
 void crazypod_calendar_controller_insert_editor_text(const char *text);
 void crazypod_calendar_controller_backspace_editor_text(void);
 void crazypod_calendar_controller_move_editor_cursor(int direction);
-void crazypod_calendar_controller_clear_error(void);
 uint32_t crazypod_calendar_controller_commit(void);
 
 #endif

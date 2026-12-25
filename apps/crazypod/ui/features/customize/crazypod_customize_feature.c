@@ -629,11 +629,6 @@ void crazypod_customize_feature_reset_view(void)
     crazypod_wallpaper_crop_screen_reset();
 }
 
-const char *crazypod_customize_feature_menu_symbol(int index)
-{
-    return crazypod_customize_menu_symbols[index];
-}
-
 int crazypod_customize_feature_choice_count(int field)
 {
     return crazypod_customize_choice_count(field);

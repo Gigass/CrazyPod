@@ -71,7 +71,6 @@ void crazypod_wallpaper_crop_runtime_configure(
 bool crazypod_wallpaper_crop_runtime_handle_input(
     const struct crazypod_input_event *event, long now);
 void crazypod_wallpaper_crop_runtime_service(long now);
-const char *crazypod_customize_feature_menu_symbol(int index);
 int crazypod_customize_feature_choice_count(int field);
 int crazypod_customize_feature_choice_index(int field);
 const char *crazypod_customize_feature_choice_title(

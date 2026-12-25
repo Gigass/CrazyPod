@@ -40,12 +40,6 @@ int crazypod_miniapp_runtime_prepare(void)
     return runtime.last_error;
 }
 
-void crazypod_miniapp_runtime_rescan(void)
-{
-    runtime.rescan_requested = false;
-    runtime.last_error = crazypod_miniapps_rescan();
-}
-
 void crazypod_miniapp_runtime_request_rescan(void)
 {
     runtime.rescan_requested = true;

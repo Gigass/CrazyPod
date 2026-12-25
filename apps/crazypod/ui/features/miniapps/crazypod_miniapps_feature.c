@@ -186,12 +186,6 @@ void crazypod_miniapps_feature_note_opened(void)
     crazypod_miniapp_runtime_opened();
 }
 
-void crazypod_miniapps_feature_push_wheel(
-    const struct cp_input_event *event)
-{
-    crazypod_miniapp_runtime_push_wheel(event);
-}
-
 void crazypod_miniapps_feature_push_wheel_coalesced(
     const struct cp_input_event *event)
 {
@@ -352,11 +346,6 @@ void crazypod_miniapps_feature_reset_input(void)
     crazypod_miniapp_screen_cancel_menu_hold();
     crazypod_miniapp_runtime_reset_input();
     crazypod_miniapp_input_reset_state();
-}
-
-void crazypod_miniapps_feature_rescan(void)
-{
-    crazypod_miniapp_runtime_rescan();
 }
 
 void crazypod_miniapps_feature_request_rescan(void)

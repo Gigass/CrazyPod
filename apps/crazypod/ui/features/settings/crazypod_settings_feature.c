@@ -412,11 +412,6 @@ bool crazypod_settings_feature_handle_input(
     return true;
 }
 
-const char *crazypod_settings_feature_menu_symbol(int index)
-{
-    return crazypod_settings_menu_symbols[index];
-}
-
 int crazypod_settings_feature_choice_count(int item)
 {
     return crazypod_ui_settings_choice_count(item);

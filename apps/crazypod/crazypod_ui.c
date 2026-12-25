@@ -120,12 +120,9 @@
 #include "crazypod_workouts.h"
 
 #define CRAZYPOD_STATUS_BAR_HEIGHT 32
-#define CRAZYPOD_MENU_PANEL_Y CRAZYPOD_STATUS_BAR_HEIGHT
-#define CRAZYPOD_PREVIEW_SETTLE_TICKS \
-    ((HZ * 120 / 1000) > 0 ? (HZ * 120 / 1000) : 1)
 /* One boost request covers running work plus the deferred
- * work it schedules (longest: the 120 ms preview settle
- * above). Still-active animations/workers/scan renew the
+ * work it schedules (longest: the 120 ms preview settle).
+ * Still-active animations/workers/scan renew the
  * deadline every iteration, so a longer request only
  * lengthens the boosted idle tail after the work ends. */
 #define CRAZYPOD_CPU_BOOST_MAX_TICKS \

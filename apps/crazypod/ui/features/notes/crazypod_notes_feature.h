@@ -64,7 +64,6 @@ void crazypod_notes_feature_toggle_editor_field(void);
 void crazypod_notes_feature_begin_editor(
     uint32_t id, bool resume_draft);
 void crazypod_notes_feature_load_reader(uint32_t id);
-bool crazypod_notes_feature_editor_dirty(void);
 void crazypod_notes_feature_service_editor(void);
 uint32_t crazypod_notes_feature_commit_editor(void);
 bool crazypod_notes_feature_draft_available(void);
