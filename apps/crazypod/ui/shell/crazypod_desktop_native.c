@@ -49,6 +49,21 @@ static uint8_t scaled_span_first
     [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
 static uint8_t scaled_span_last
     [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
+/* Per-row span of pixels with alpha > 0, plus the
+ * icon's overall alpha bounding box (left, top, right,
+ * bottom; right/bottom exclusive, icon-local). Icons
+ * carry wide transparent margins, so the draw loops
+ * clamp to the alpha span instead of checking every
+ * transparent corner pixel, and a frame only restores
+ * and presents the previous/next alpha boxes instead
+ * of the full icon-band union rectangle. An empty row
+ * has first >= last; an icon with no alpha at all has
+ * left >= right. */
+static uint8_t scaled_alpha_first
+    [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
+static uint8_t scaled_alpha_last
+    [CRAZYPOD_ICON_COUNT][NATIVE_MAX_ICON_SIZE];
+static uint8_t scaled_alpha_bounds[CRAZYPOD_ICON_COUNT][4];
 /* Per-icon cached size: the centred icon is drawn a
  * few pixels larger than its neighbours and the two
  * icons crossing the centre trade sizes as the spring
@@ -58,12 +73,18 @@ static uint8_t scaled_span_last
  * when its own quantized size changes. */
 static int scaled_sizes[CRAZYPOD_ICON_COUNT];
 static bool preserve_modal_underlay;
+/* Alpha boxes (left, top, width, height) of the icons
+ * last drawn into the band. Restoring exactly these
+ * erases the previous frame; everything outside them
+ * already holds backdrop pixels. Invalid whenever the
+ * framebuffer band may hold pixels these boxes do not
+ * describe (backdrop recapture, LVGL flush into the
+ * band, discarded backdrop). */
 static bool rendered_bounds_valid;
 static bool modal_restore_full_present;
-static int rendered_left;
-static int rendered_top;
-static int rendered_width;
-static int rendered_height;
+static int rendered_rects
+    [CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE][4];
+static int rendered_rect_count;
 static bool dirty;
 static bool backdrop_ready;
 static bool overlay_active;
@@ -421,6 +442,10 @@ static bool prepare_scaled_icon(int app_index, int size)
     source_y_step = (source_height << 16) / size;
     source_y_q16 =
         ((source_height << 15) / size) - 32768;
+    scaled_alpha_bounds[app_index][0] = (uint8_t)size;
+    scaled_alpha_bounds[app_index][1] = (uint8_t)size;
+    scaled_alpha_bounds[app_index][2] = 0;
+    scaled_alpha_bounds[app_index][3] = 0;
     for(y = 0; y < size; ++y) {
         int sy = source_y_q16 >> 16;
         int sy1;
@@ -458,44 +483,77 @@ static bool prepare_scaled_icon(int app_index, int size)
             destination += 4;
         }
         source_y_q16 += source_y_step;
-    }
-    for(y = 0; y < size; ++y) {
-        const uint8_t *row = scaled +
-            y * NATIVE_MAX_ICON_SIZE * 4;
-        int first = size;
-        int last = 0;
+        /* Scan the row just written, while it is still
+         * cache-hot, for its alpha span and opaque span
+         * instead of re-reading the whole scaled icon in
+         * a second pass. */
+        {
+            const uint8_t *row = scaled +
+                y * NATIVE_MAX_ICON_SIZE * 4;
+            int alpha_first = size;
+            int alpha_last = 0;
+            int first = size;
+            int last = 0;
 
-        for(x = 0; x < size; ++x) {
-            if(row[x * 4 + 3] == 255) {
-                if(x < first)
-                    first = x;
-                last = x + 1;
+            for(x = 0; x < size; ++x) {
+                int alpha = row[x * 4 + 3];
+
+                if(alpha == 0)
+                    continue;
+                if(x < alpha_first)
+                    alpha_first = x;
+                alpha_last = x + 1;
+                if(alpha == 255) {
+                    if(x < first)
+                        first = x;
+                    last = x + 1;
+                }
+            }
+            /* A non-opaque hole inside the span would be
+             * packed as opaque by the fast path; shrink
+             * the span to the longest opaque run touching
+             * the row centre instead of trusting
+             * first/last. */
+            if(first < last) {
+                int centre = size / 2;
+
+                if(row[centre * 4 + 3] != 255) {
+                    first = size;
+                    last = 0;
+                }
+                else {
+                    first = centre;
+                    while(first > 0 &&
+                          row[(first - 1) * 4 + 3] == 255)
+                        --first;
+                    last = centre + 1;
+                    while(last < size &&
+                          row[last * 4 + 3] == 255)
+                        ++last;
+                }
+            }
+            scaled_span_first[app_index][y] = (uint8_t)first;
+            scaled_span_last[app_index][y] = (uint8_t)last;
+            scaled_alpha_first[app_index][y] =
+                (uint8_t)alpha_first;
+            scaled_alpha_last[app_index][y] =
+                (uint8_t)alpha_last;
+            if(alpha_first < alpha_last) {
+                if(alpha_first <
+                   scaled_alpha_bounds[app_index][0])
+                    scaled_alpha_bounds[app_index][0] =
+                        (uint8_t)alpha_first;
+                if(y < scaled_alpha_bounds[app_index][1])
+                    scaled_alpha_bounds[app_index][1] =
+                        (uint8_t)y;
+                if(alpha_last >
+                   scaled_alpha_bounds[app_index][2])
+                    scaled_alpha_bounds[app_index][2] =
+                        (uint8_t)alpha_last;
+                scaled_alpha_bounds[app_index][3] =
+                    (uint8_t)(y + 1);
             }
         }
-        /* A non-opaque hole inside the span would be
-         * packed as opaque by the fast path; shrink the
-         * span to the longest opaque run touching the
-         * row centre instead of trusting first/last. */
-        if(first < last) {
-            int centre = size / 2;
-
-            if(row[centre * 4 + 3] != 255) {
-                first = size;
-                last = 0;
-            }
-            else {
-                first = centre;
-                while(first > 0 &&
-                      row[(first - 1) * 4 + 3] == 255)
-                    --first;
-                last = centre + 1;
-                while(last < size &&
-                      row[last * 4 + 3] == 255)
-                    ++last;
-            }
-        }
-        scaled_span_first[app_index][y] = (uint8_t)first;
-        scaled_span_last[app_index][y] = (uint8_t)last;
     }
     scaled_sizes[app_index] = size;
     scaled_valid[app_index] = true;
@@ -525,7 +583,7 @@ bool crazypod_desktop_native_prewarm_icon(
 }
 
 static void draw_desktop_icon(int app_index, int center_x, int center_y,
-                              int size)
+                              int size, bool prepared)
 {
     fb_data *pixels =
         (fb_data *)crazypod_platform_display_framebuffer();
@@ -540,7 +598,7 @@ static void draw_desktop_icon(int app_index, int center_x, int center_y,
         ? NATIVE_BOTTOM - top : size;
     int y;
 
-    if(!prepare_scaled_icon(app_index, size)) {
+    if(!prepared) {
         draw_desktop_placeholder(
             app_index, center_x, center_y, size, 255);
         return;
@@ -550,15 +608,24 @@ static void draw_desktop_icon(int app_index, int center_x, int center_y,
        left < overlay_right && left + size > overlay_left &&
        top < overlay_bottom && top + size > overlay_top) {
         /* A notification overlaps this icon: keep the
-         * exact per-pixel occlusion path. */
+         * exact per-pixel occlusion path, clamped to
+         * each row's alpha span. */
         for(y = first_y; y < last_y; ++y) {
-            const uint8_t *source_pixel = source +
-                (y * NATIVE_MAX_ICON_SIZE + first_x) * 4;
-            fb_data *destination =
-                pixels + (top + y) * LCD_WIDTH + left + first_x;
+            int row_first = scaled_alpha_first[app_index][y];
+            int row_last = scaled_alpha_last[app_index][y];
+            const uint8_t *source_pixel;
+            fb_data *destination;
             int x;
 
-            for(x = first_x; x < last_x; ++x) {
+            if(row_first < first_x)
+                row_first = first_x;
+            if(row_last > last_x)
+                row_last = last_x;
+            source_pixel = source +
+                (y * NATIVE_MAX_ICON_SIZE + row_first) * 4;
+            destination =
+                pixels + (top + y) * LCD_WIDTH + left + row_first;
+            for(x = row_first; x < row_last; ++x) {
                 int alpha = source_pixel[3];
 
                 if(alpha > 0 &&
@@ -578,49 +645,128 @@ static void draw_desktop_icon(int app_index, int center_x, int center_y,
             y * NATIVE_MAX_ICON_SIZE * 4;
         fb_data *destination =
             pixels + (top + y) * LCD_WIDTH + left;
+        int row_first = scaled_alpha_first[app_index][y];
+        int row_last = scaled_alpha_last[app_index][y];
         int span_first = scaled_span_first[app_index][y];
         int span_last = scaled_span_last[app_index][y];
+        const uint8_t *source_pixel;
+        fb_data *target;
         int x;
 
-        if(span_first < first_x)
-            span_first = first_x;
-        if(span_first > last_x)
-            span_first = last_x;
+        if(row_first < first_x)
+            row_first = first_x;
+        if(row_last > last_x)
+            row_last = last_x;
+        if(row_first >= row_last)
+            continue;
+        if(span_first < row_first)
+            span_first = row_first;
+        if(span_first > row_last)
+            span_first = row_last;
         if(span_last < span_first)
             span_last = span_first;
-        if(span_last > last_x)
-            span_last = last_x;
-        for(x = first_x; x < span_first; ++x) {
-            const uint8_t *source_pixel = row + x * 4;
+        if(span_last > row_last)
+            span_last = row_last;
+        source_pixel = row + row_first * 4;
+        target = destination + row_first;
+        for(x = row_first; x < span_first; ++x) {
             int alpha = source_pixel[3];
 
             if(alpha > 0)
-                destination[x] = blend_icon_premultiplied(
+                *target = blend_icon_premultiplied(
                     source_pixel[2], source_pixel[1],
                     source_pixel[0], alpha,
-                    destination[x], 255);
+                    *target, 255);
+            source_pixel += 4;
+            ++target;
         }
         /* Opaque interior: pack directly, no alpha load,
          * no background read, no occlusion test. */
         for(x = span_first; x < span_last; ++x) {
-            const uint8_t *source_pixel = row + x * 4;
-
-            destination[x] = LCD_RGBPACK(
+            *target = LCD_RGBPACK(
                 source_pixel[2], source_pixel[1],
                 source_pixel[0]);
+            source_pixel += 4;
+            ++target;
         }
-        for(x = span_last > span_first ? span_last : span_first;
-            x < last_x; ++x) {
-            const uint8_t *source_pixel = row + x * 4;
+        for(x = span_last; x < row_last; ++x) {
             int alpha = source_pixel[3];
 
             if(alpha > 0)
-                destination[x] = blend_icon_premultiplied(
+                *target = blend_icon_premultiplied(
                     source_pixel[2], source_pixel[1],
                     source_pixel[0], alpha,
-                    destination[x], 255);
+                    *target, 255);
+            source_pixel += 4;
+            ++target;
         }
     }
+}
+
+/* Screen-space box of the pixels draw_desktop_icon()
+ * can write for this slot: the icon's alpha bounding
+ * box clipped to the screen and band, or the full icon
+ * bounds for the placeholder. Prepares (scales) the
+ * icon when needed and reports that through prepared,
+ * so the draw itself does not prepare twice. Returns
+ * false when nothing can be written. */
+static bool icon_draw_rect(
+    int app_index, int center_x, int size,
+    int *rect, bool *prepared)
+{
+    int left;
+    int top;
+    int right;
+    int bottom;
+
+    *prepared = prepare_scaled_icon(app_index, size);
+    if(*prepared) {
+        const uint8_t *bounds = scaled_alpha_bounds[app_index];
+
+        if(bounds[0] >= bounds[2] || bounds[1] >= bounds[3])
+            return false;
+        left = center_x - size / 2 + bounds[0];
+        top = NATIVE_ICON_CENTER_Y - size / 2 + bounds[1];
+        right = center_x - size / 2 + bounds[2];
+        bottom = NATIVE_ICON_CENTER_Y - size / 2 + bounds[3];
+    }
+    else {
+        icon_bounds(
+            center_x, NATIVE_ICON_CENTER_Y, size,
+            &left, &top, &right, &bottom);
+        right += left;
+        bottom += top;
+    }
+    if(left < 0)
+        left = 0;
+    if(top < NATIVE_TOP)
+        top = NATIVE_TOP;
+    if(right > LCD_WIDTH)
+        right = LCD_WIDTH;
+    if(bottom > NATIVE_BOTTOM)
+        bottom = NATIVE_BOTTOM;
+    if(left >= right || top >= bottom)
+        return false;
+    rect[0] = left;
+    rect[1] = top;
+    rect[2] = right - left;
+    rect[3] = bottom - top;
+    return true;
+}
+
+static void union_rect(
+    const int *rect, int *left, int *top,
+    int *right, int *bottom, bool *any)
+{
+    if(rect[0] < *left)
+        *left = rect[0];
+    if(rect[1] < *top)
+        *top = rect[1];
+    if(rect[0] + rect[2] > *right)
+        *right = rect[0] + rect[2];
+    if(rect[1] + rect[3] > *bottom)
+        *bottom = rect[1] + rect[3];
+    *any = true;
 }
 
 static bool render_desktop(
@@ -630,15 +776,15 @@ static bool render_desktop(
 {
     fb_data *framebuffer =
         (fb_data *)crazypod_platform_display_framebuffer();
-    int left[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
-    int top[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
-    int width[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
-    int height[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+    int rects[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE][4];
+    bool prepared[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
+    bool drawable[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
     int dirty_left = LCD_WIDTH;
     int dirty_top = NATIVE_BOTTOM;
     int dirty_right = 0;
     int dirty_bottom = NATIVE_TOP;
     bool any_bounds = false;
+    int rect_count = 0;
     int slot;
 
     if(blocked || !dirty)
@@ -685,36 +831,69 @@ static bool render_desktop(
         }
     }
     for(slot = 0; slot < icon_count; ++slot) {
-        icon_bounds(
-            centers_x[slot], NATIVE_ICON_CENTER_Y,
-            clamp_icon_size(icon_sizes[slot]),
-            &left[slot], &top[slot], &width[slot], &height[slot]);
+        drawable[slot] = false;
+        prepared[slot] = false;
         if(app_indices[slot] < 0 ||
            app_indices[slot] >= CRAZYPOD_ICON_COUNT)
             continue;
-        if(left[slot] < dirty_left)
-            dirty_left = left[slot];
-        if(top[slot] < dirty_top)
-            dirty_top = top[slot];
-        if(left[slot] + width[slot] > dirty_right)
-            dirty_right = left[slot] + width[slot];
-        if(top[slot] + height[slot] > dirty_bottom)
-            dirty_bottom = top[slot] + height[slot];
-        any_bounds = true;
+        if(rendered_bounds_valid) {
+            /* Previous alpha boxes describe every icon
+             * pixel in the band, so this frame only has
+             * to erase those and present their union with
+             * the new alpha boxes. */
+            drawable[slot] = icon_draw_rect(
+                app_indices[slot], centers_x[slot],
+                clamp_icon_size(icon_sizes[slot]),
+                rects[rect_count], &prepared[slot]);
+            if(drawable[slot]) {
+                union_rect(
+                    rects[rect_count], &dirty_left, &dirty_top,
+                    &dirty_right, &dirty_bottom, &any_bounds);
+                ++rect_count;
+            }
+        }
+        else {
+            /* The band may hold pixels no alpha box
+             * describes (an LVGL flush, a modal underlay):
+             * keep the full icon-bounds union for the
+             * restore and present, as before. */
+            int left;
+            int top;
+            int width;
+            int height;
+            int rect[4];
+
+            icon_bounds(
+                centers_x[slot], NATIVE_ICON_CENTER_Y,
+                clamp_icon_size(icon_sizes[slot]),
+                &left, &top, &width, &height);
+            rect[0] = left;
+            rect[1] = top;
+            rect[2] = width;
+            rect[3] = height;
+            if(width > 0 && height > 0) {
+                union_rect(
+                    rect, &dirty_left, &dirty_top,
+                    &dirty_right, &dirty_bottom, &any_bounds);
+                drawable[slot] = icon_draw_rect(
+                    app_indices[slot], centers_x[slot],
+                    clamp_icon_size(icon_sizes[slot]),
+                    rects[rect_count], &prepared[slot]);
+                if(drawable[slot])
+                    ++rect_count;
+                else
+                    /* Nothing to draw, but the slot still
+                     * counts as covered by the union
+                     * restore above. */
+                    drawable[slot] = true;
+            }
+        }
     }
     if(rendered_bounds_valid) {
-        int rendered_right = rendered_left + rendered_width;
-        int rendered_bottom = rendered_top + rendered_height;
-
-        if(rendered_left < dirty_left)
-            dirty_left = rendered_left;
-        if(rendered_top < dirty_top)
-            dirty_top = rendered_top;
-        if(rendered_right > dirty_right)
-            dirty_right = rendered_right;
-        if(rendered_bottom > dirty_bottom)
-            dirty_bottom = rendered_bottom;
-        any_bounds = true;
+        for(slot = 0; slot < rendered_rect_count; ++slot)
+            union_rect(
+                rendered_rects[slot], &dirty_left, &dirty_top,
+                &dirty_right, &dirty_bottom, &any_bounds);
     }
     if(!any_bounds) {
         dirty = false;
@@ -728,26 +907,38 @@ static bool render_desktop(
      * Ordinary renders keep the restore: there the
      * framebuffer may still hold icons at their
      * previous centres. */
-    if(queue_present)
-        restore_backdrop_rect(
-            framebuffer, dirty_left, dirty_top,
-            dirty_right - dirty_left,
-            dirty_bottom - dirty_top);
+    if(queue_present) {
+        if(rendered_bounds_valid) {
+            for(slot = 0; slot < rendered_rect_count; ++slot)
+                restore_backdrop_rect(
+                    framebuffer,
+                    rendered_rects[slot][0],
+                    rendered_rects[slot][1],
+                    rendered_rects[slot][2],
+                    rendered_rects[slot][3]);
+        }
+        else {
+            restore_backdrop_rect(
+                framebuffer, dirty_left, dirty_top,
+                dirty_right - dirty_left,
+                dirty_bottom - dirty_top);
+        }
+    }
     for(slot = 0; slot < icon_count; ++slot) {
-        int app_index = app_indices[slot];
-
-        if(app_index < 0 || app_index >= CRAZYPOD_ICON_COUNT)
+        if(!drawable[slot])
             continue;
         draw_desktop_icon(
-            app_index, centers_x[slot],
+            app_indices[slot], centers_x[slot],
             NATIVE_ICON_CENTER_Y,
-            clamp_icon_size(icon_sizes[slot]));
+            clamp_icon_size(icon_sizes[slot]),
+            prepared[slot]);
     }
     rendered_bounds_valid = true;
-    rendered_left = dirty_left;
-    rendered_top = dirty_top;
-    rendered_width = dirty_right - dirty_left;
-    rendered_height = dirty_bottom - dirty_top;
+    rendered_rect_count = rect_count;
+    for(slot = 0; slot < rect_count; ++slot)
+        memcpy(
+            rendered_rects[slot], rects[slot],
+            sizeof(rendered_rects[slot]));
     frame_cache_valid = true;
     frame_cache_count = icon_count;
     frame_cache_overlay_active = overlay_active;
