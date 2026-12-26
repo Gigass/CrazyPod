@@ -863,6 +863,14 @@ static bool image_hidden(
     bool extracted = false;
     bool hidden;
 
+    /* A strong decorative name hides at any size:
+     * probing it cost an open + 16 KiB read per
+     * chapter-title banner in a directory book, and
+     * a zip scan + extract + remove for a zip book's
+     * PNG, only to reach the same verdict. */
+    if(crazypod_epub_image_name_decorative(
+           relative, alt))
+        return true;
     fd = open(resolved, O_RDONLY);
     if(fd < 0 && png && !prepared_is_directory) {
         extracted = crazypod_epub_extraction_entry(
@@ -1114,6 +1122,45 @@ bool crazypod_epub_ensure_chapter(
     return true;
 }
 
+/* True when the page at offset can load without
+ * extracting its chapter: the chapter text and its
+ * sidecar are already cached and the offset lies
+ * inside the chapter (an offset at the chapter end
+ * would advance into the next chapter). Checking
+ * marks a cached chapter extracted, exactly as the
+ * background pass does, so the load that follows
+ * does not stat it again. */
+bool crazypod_epub_offset_ready(uint32_t offset)
+{
+    static char cache_path[MAX_PATH];
+    static char sidecar_path[MAX_PATH];
+    int chapter = (int)(offset /
+        CRAZYPOD_EPUB_CHAPTER_STRIDE);
+    uint32_t local = offset %
+        CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    uint32_t size;
+
+    if(!prepared_valid || chapter < 0 ||
+       chapter >= epub_chapter_count)
+        return false;
+    if(!chapter_extracted[chapter]) {
+        if(!chapter_cache_path(
+               chapter, cache_path, sizeof(cache_path)) ||
+           !chapter_sidecar_path(
+               chapter, sidecar_path,
+               sizeof(sidecar_path)))
+            return false;
+        size = existing_file_size(cache_path);
+        if(size == 0 || !file_exists(sidecar_path))
+            return false;
+        chapter_extracted[chapter] = true;
+        chapter_text_sizes[chapter] =
+            size < CRAZYPOD_EPUB_CHAPTER_STRIDE
+                ? size : CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    }
+    return local < chapter_text_sizes[chapter];
+}
+
 int crazypod_epub_chapter_images(
     int chapter, const struct crazypod_epub_image **images)
 {
@@ -1293,39 +1340,6 @@ void crazypod_epub_background_anchor(uint32_t offset)
     if(background_cursor < background_anchor ||
        background_cursor >= background_window_end())
         background_cursor = background_anchor;
-}
-
-bool crazypod_epub_ensure_range(
-    uint32_t offset, uint32_t byte_count)
-{
-    int chapter = (int)(offset /
-        CRAZYPOD_EPUB_CHAPTER_STRIDE);
-    uint32_t local = offset %
-        CRAZYPOD_EPUB_CHAPTER_STRIDE;
-    uint32_t ready = 0;
-
-    if(!prepared_valid || epub_chapter_count == 0)
-        return false;
-    crazypod_epub_background_anchor(offset);
-    if(chapter >= epub_chapter_count)
-        chapter = epub_chapter_count - 1;
-    while(chapter < epub_chapter_count &&
-          ready < byte_count) {
-        uint32_t size = 0;
-
-        if(!crazypod_epub_ensure_chapter(
-               chapter, NULL, 0, &size))
-            return ready > 0;
-        ready += size > local ? size - local : 0;
-        local = 0;
-        ++chapter;
-        report_prepare_progress(
-            72 + (ready >= byte_count
-                      ? 20
-                      : (int)(ready * 20 / byte_count)),
-            CP_TR("Preparing first pages"));
-    }
-    return true;
 }
 
 /* First-pages slice state. Keyed by offset only, so
@@ -1713,9 +1727,16 @@ bool crazypod_epub_prepare(const char *epub_path,
     if(crazypod_epub_cache_load_book(
            epub_path, source_size, source_mtime, paths.text,
            paths.metadata, &cache_book, epub_chapters) &&
-       cache_book.chapter_count > 0 &&
-       load_chapter_paths(
-           paths.metadata, (int)cache_book.chapter_count)) {
+       cache_book.chapter_count > 0) {
+        if(!load_chapter_paths(
+               paths.metadata,
+               (int)cache_book.chapter_count)) {
+            /* The metadata record verified this book's
+             * identity, so its chapter cache is still
+             * this book's; only the paths file is torn.
+             * Re-parse below and keep the chapters. */
+            goto parse_package;
+        }
         epub_chapter_count = (int)cache_book.chapter_count;
         snprintf(epub_title, sizeof(epub_title),
                  "%s", cache_book.title);
@@ -1728,6 +1749,28 @@ bool crazypod_epub_prepare(const char *epub_path,
         report_prepare_progress(100, CP_TR("Book ready"));
         return true;
     }
+    /* No valid metadata record for this identity: the
+     * chapter and extract caches are keyed by path
+     * hash alone, so a book replaced at the same path
+     * (or a hash collision) would otherwise keep
+     * serving the previous book's chapter text,
+     * sidecars and extracted images forever, while
+     * the new package parsed around them. Drop both
+     * caches; chapters re-extract lazily from the
+     * current package. A first open pays two failed
+     * directory lookups for caches that do not exist
+     * yet. */
+    crazypod_epub_extraction_remove_tree(
+        paths.chapter_dir);
+    crazypod_epub_extraction_remove_tree(
+        paths.extract_root);
+    memset(chapter_extracted, 0,
+           sizeof(chapter_extracted));
+    memset(chapter_text_sizes, 0,
+           sizeof(chapter_text_sizes));
+    chapter_images_chapter = -1;
+    chapter_images_count = 0;
+parse_package:
     prepared_valid = false;
     report_prepare_progress(15, CP_TR("Opening EPUB package"));
     if(!directory_book) {
@@ -1766,23 +1809,26 @@ bool crazypod_epub_prepare(const char *epub_path,
     snprintf(cache_book.author, sizeof(cache_book.author),
              "%s", epub_author);
     mkdir(paths.chapter_dir);
-    success = save_chapter_paths(paths.metadata) &&
-        crazypod_epub_cache_save_book(
-            epub_path, source_size, source_mtime,
-            paths.metadata, &cache_book, epub_chapters);
-    if(success) {
-        remember_prepared(epub_path, source_size, source_mtime);
-        if(text_size != NULL)
-            *text_size = cache_book.text_size;
-        memset(&info, 0, sizeof(info));
-        snprintf(info.title, sizeof(info.title),
-                 "%s", cache_book.title);
-        snprintf(info.author, sizeof(info.author),
-                 "%s", cache_book.author);
-        crazypod_epub_cache_save_info(
-            epub_path, source_size, source_mtime,
-            paths.info, &info);
-    }
+    /* The package parsed: a cache record that cannot
+     * be saved (full disk, torn directory) must not
+     * make a readable book unreadable. The next open
+     * re-parses and retries the save. */
+    (void)save_chapter_paths(paths.metadata);
+    (void)crazypod_epub_cache_save_book(
+        epub_path, source_size, source_mtime,
+        paths.metadata, &cache_book, epub_chapters);
+    success = true;
+    remember_prepared(epub_path, source_size, source_mtime);
+    if(text_size != NULL)
+        *text_size = cache_book.text_size;
+    memset(&info, 0, sizeof(info));
+    snprintf(info.title, sizeof(info.title),
+             "%s", cache_book.title);
+    snprintf(info.author, sizeof(info.author),
+             "%s", cache_book.author);
+    crazypod_epub_cache_save_info(
+        epub_path, source_size, source_mtime,
+        paths.info, &info);
 
 done:
     report_prepare_progress(

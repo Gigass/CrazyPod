@@ -302,16 +302,12 @@ bool crazypod_book_image_load(
     key = image_key(book_index, image->offset);
     if(key == 0 || slot_for(key) != NULL)
         return false;
-    count = crazypod_epub_chapter_images(
-        image->chapter, &images);
-    if(image->image_index < 0 ||
-       image->image_index >= count ||
-       images[image->image_index].offset +
-               (uint32_t)image->chapter *
-                   CRAZYPOD_EPUB_CHAPTER_STRIDE !=
-           image->offset)
-        return false;
-
+    /* Claim the slot before validating, so a stale
+     * sidecar (image list no longer matching the
+     * page) is remembered as failed like a decode
+     * failure. Returning unclaimed left needs_load
+     * true forever: the background service retried
+     * every tick and the main loop never slept. */
     slot = evict_slot();
     if(slot->valid)
         lv_image_cache_drop(&slot->descriptor);
@@ -320,6 +316,17 @@ bool crazypod_book_image_load(
     slot->pinned = false;
     slot->key = key;
     slot->last_used = ++image_use_counter;
+    count = crazypod_epub_chapter_images(
+        image->chapter, &images);
+    if(image->image_index < 0 ||
+       image->image_index >= count ||
+       images[image->image_index].offset +
+               (uint32_t)image->chapter *
+                   CRAZYPOD_EPUB_CHAPTER_STRIDE !=
+           image->offset) {
+        slot->failed = true;
+        return false;
+    }
 
     decoded = crazypod_epub_image_file(
                   images[image->image_index].path,

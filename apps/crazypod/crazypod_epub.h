@@ -31,14 +31,15 @@ bool crazypod_epub_prepare(const char *epub_path,
 bool crazypod_epub_ensure_chapter(
     int chapter, char *text_path, size_t text_path_size,
     uint32_t *text_size);
-/* Extract chapters from the one containing offset until at
- * least byte_count readable bytes follow it (first pages). */
-bool crazypod_epub_ensure_range(
-    uint32_t offset, uint32_t byte_count);
-/* One slice of ensure_range: extract a single chapter
- * toward byte_count readable bytes from offset, so the
- * caller can yield to the UI between chapters. Sets
- * *done when enough is ready (or chapters run out).
+/* True when the page at a virtual offset loads from
+ * the chapter cache without extracting anything, so
+ * the caller can open synchronously instead of
+ * showing the loading page for a chapter jump. */
+bool crazypod_epub_offset_ready(uint32_t offset);
+/* Extract a single chapter toward byte_count
+ * readable bytes from offset, so the caller can
+ * yield to the UI between chapters. Sets *done
+ * when enough is ready (or chapters run out).
  * A new offset restarts the slice state. */
 bool crazypod_epub_first_pages_step(
     uint32_t offset, uint32_t byte_count,

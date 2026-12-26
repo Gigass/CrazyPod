@@ -506,18 +506,25 @@ void crazypod_books_workflow_begin_reader(
     book = crazypod_book_get(index);
     if(book == NULL)
         return;
-    if(book->format != CRAZYPOD_BOOK_EPUB ||
-       crazypod_book_is_prepared(index)) {
-        /* Fast path: already prepared (or plain text);
-         * open synchronously as before. */
+    if(book->content_size > 0 &&
+       offset >= book->content_size)
+        offset = 0;
+    if(crazypod_book_offset_ready(index, offset)) {
+        /* Fast path: plain text, or the EPUB chapter
+         * at the offset is already extracted. A
+         * prepared book jumped to an unextracted
+         * chapter used to extract ~20 KB of chapters
+         * synchronously here, freezing the chapter
+         * list with no loading page; that now takes
+         * the sliced opening below, and prefetch plus
+         * the background pass warm what follows. */
         bool ready;
 
         opening_started_tick =
             workflow_host.now != NULL ? workflow_host.now() : 0;
         opening_log_reset();
         opening_log("begin", index);
-        ready = crazypod_book_prepare_at(
-            index, offset, NULL, NULL);
+        ready = crazypod_book_prepare(index);
 
         book = crazypod_book_get(index);
         if(book == NULL)

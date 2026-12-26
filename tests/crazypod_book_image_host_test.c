@@ -399,6 +399,18 @@ static void test_cache(void)
         assert(crazypod_book_image_load(0, &image));
         assert(crazypod_book_image_get(0, 400) != NULL);
     }
+    /* A page image the sidecar no longer lists is
+     * remembered as failed, not retried every tick
+     * by the background service. */
+    image = page_image(0);
+    image.offset = 999;
+    retain[0] = 999;
+    crazypod_book_image_retain(0, retain, 1);
+    assert(crazypod_book_image_needs_load(0, 999));
+    assert(!crazypod_book_image_load(0, &image));
+    assert(crazypod_book_image_failed(0, 999));
+    assert(!crazypod_book_image_needs_load(0, 999));
+    assert(jpeg_calls == 2);
     printf("image cache: 2 slots current+next, "
            "previous evicted, jpeg_calls=%d\n",
            jpeg_calls);

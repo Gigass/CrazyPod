@@ -35,6 +35,13 @@
 #define BOOKS_SCAN_DEPTH 6
 #define BOOK_PAGE_INPUT_SIZE 1536
 #define BOOK_ENCODING_SAMPLE_SIZE 4096
+/* Cap the search for the first non-ASCII byte: a
+ * pure-ASCII book used to be read end to end on
+ * first open just to conclude it was UTF-8. GBK
+ * text after more than this much ASCII preamble
+ * is misread as UTF-8; real books declare their
+ * encoding long before here. */
+#define BOOK_ENCODING_SCAN_MAX (64 * 1024)
 
 enum book_text_encoding {
     BOOK_TEXT_ENCODING_UNKNOWN,
@@ -413,6 +420,7 @@ static bool gbk_valid(const unsigned char *data, size_t count,
 static enum book_text_encoding detect_text_encoding(int fd, bool *has_bom)
 {
     size_t sample_count = 0;
+    size_t scanned = 0;
     bool found_high_byte = false;
     bool at_file_start = true;
 
@@ -435,12 +443,15 @@ static enum book_text_encoding detect_text_encoding(int fd, bool *has_bom)
         }
         at_file_start = false;
         if(!found_high_byte) {
+            scanned += (size_t)count;
             for(i = 0; i < (size_t)count; ++i) {
                 if(encoding_sample[i] >= 0x80)
                     break;
             }
             if(i == (size_t)count) {
                 sample_count = 0;
+                if(scanned >= BOOK_ENCODING_SCAN_MAX)
+                    break;
                 continue;
             }
             memmove(encoding_sample, encoding_sample + i,
@@ -2108,11 +2119,19 @@ static bool prepare_epub_book(int index)
     if(active_epub_index == index && book->content_size > 0 &&
        book->details_loaded)
         return true;
+    if(book->prepare_failed)
+        return false;
     previous_content_size = book->content_size;
     if(!crazypod_epub_prepare(
            book->path, book->size, book->mtime,
-           text_path, sizeof(text_path), &book->content_size))
+           text_path, sizeof(text_path), &book->content_size)) {
+        /* Chapter count/title rendering reaches here
+         * per frame; without this flag a damaged book
+         * re-extracted its container, OPF and
+         * navigation on every render. */
+        book->prepare_failed = true;
         return false;
+    }
     active_epub_index = index;
     /* Retain (or start) this book's weight table under
      * its final content size, so the library percent
@@ -2228,38 +2247,16 @@ bool crazypod_book_prepare_with_progress(
     return result;
 }
 
-bool crazypod_book_prepare_at(
-    int index, uint32_t offset,
-    crazypod_book_progress_callback callback, void *context)
+bool crazypod_book_offset_ready(int index, uint32_t offset)
 {
-    struct crazypod_book *book =
-        index >= 0 && index < book_count ? &books[index] : NULL;
-    struct book_prepare_progress_bridge bridge = {
-        .callback = callback,
-        .context = context,
-    };
+    const struct crazypod_book *book = crazypod_book_get(index);
 
     if(book == NULL)
         return false;
     if(book->format != CRAZYPOD_BOOK_EPUB)
-        return crazypod_book_probe(index);
-    if(!crazypod_book_prepare_with_progress(
-           index, callback, context))
-        return false;
-    if(offset >= book->content_size)
-        offset = 0;
-    /*
-     * First pages first: extract from the reading
-     * position until about 20 pages are ready, then let
-     * the background pass take over. A page is roughly
-     * 700-1000 bytes here; 20 KB covers it with margin.
-     */
-    crazypod_epub_set_progress_callback(
-        callback != NULL ? book_prepare_epub_progress : NULL,
-        callback != NULL ? &bridge : NULL);
-    (void)crazypod_epub_ensure_range(offset, 20 * 1024);
-    crazypod_epub_set_progress_callback(NULL, NULL);
-    return true;
+        return true;
+    return crazypod_book_is_prepared(index) &&
+        crazypod_epub_offset_ready(offset);
 }
 
 bool crazypod_book_first_pages_step(
