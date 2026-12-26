@@ -38,6 +38,8 @@ static struct {
     bool finishing;
     bool reveal_static;
     uint32_t finish_sequence;
+    bool layout_applied;
+    struct crazypod_scene_motion_layout last_layout;
 } transition;
 
 
@@ -61,6 +63,7 @@ static void destroy_overlay(void)
     transition.finishing = false;
     transition.reveal_static = false;
     transition.finish_sequence = 0;
+    transition.layout_applied = false;
     if(overlay != NULL && lv_obj_is_valid(overlay)) {
         lv_anim_delete(overlay, NULL);
         lv_obj_delete(overlay);
@@ -106,13 +109,39 @@ static void apply_layout(int progress)
         return;
     crazypod_scene_motion_layout(
         transition.kind, progress, LCD_HEIGHT, &layout);
-    lv_obj_set_pos(
-        transition.from_page, layout.from_x, layout.from_y);
-    lv_obj_set_pos(transition.to_page, layout.to_x, layout.to_y);
-    shadow_page = transition.kind == CRAZYPOD_SCENE_MOTION_POP
-        ? transition.from_page : transition.to_page;
-    lv_obj_set_style_shadow_opa(
-        shadow_page, layout.edge_shadow_opacity, 0);
+    /* The ease-out tail quantizes to the same pixel
+     * layout for the last animation tick (and the
+     * early-apply tick repeats the commit layout).
+     * lv_obj_set_pos already no-ops on an unchanged
+     * position, but lv_obj_set_style_shadow_opa does
+     * not: it invalidates the whole page even for the
+     * same opacity, so the duplicate final tick used
+     * to redraw and re-flush an identical full frame
+     * (two image blits plus a 153.6 KB flush copy)
+     * before the completion present. Skip setters
+     * whose value is already applied. */
+    if(!transition.layout_applied ||
+       layout.from_x != transition.last_layout.from_x ||
+       layout.from_y != transition.last_layout.from_y)
+        lv_obj_set_pos(
+            transition.from_page,
+            layout.from_x, layout.from_y);
+    if(!transition.layout_applied ||
+       layout.to_x != transition.last_layout.to_x ||
+       layout.to_y != transition.last_layout.to_y)
+        lv_obj_set_pos(
+            transition.to_page, layout.to_x, layout.to_y);
+    if(!transition.layout_applied ||
+       layout.edge_shadow_opacity !=
+           transition.last_layout.edge_shadow_opacity) {
+        shadow_page =
+            transition.kind == CRAZYPOD_SCENE_MOTION_POP
+            ? transition.from_page : transition.to_page;
+        lv_obj_set_style_shadow_opa(
+            shadow_page, layout.edge_shadow_opacity, 0);
+    }
+    transition.last_layout = layout;
+    transition.layout_applied = true;
 }
 
 static void transition_anim(void *context, int32_t value)
@@ -204,6 +233,7 @@ static bool transition_commit(
 
     transition.active = true;
     transition.prepared = false;
+    transition.layout_applied = false;
     transition.reveal_static = reveal_static;
     lv_obj_move_foreground(transition.overlay);
     apply_layout(0);

@@ -156,10 +156,17 @@ void crazypod_render_scheduler_service(long now)
 
     if(scheduler.route_pending &&
        !TIME_BEFORE(now, scheduler.route_due)) {
+        /* Consume the request before rendering: the
+         * wired render resets the scheduler itself, but
+         * an unwired render_route is a no-op here and
+         * leaving route_pending set would keep
+         * blocked() true and the wait at one tick,
+         * spinning the main loop on a static screen.
+         * Clearing first also preserves a route render
+         * scheduled re-entrantly by the render. */
+        scheduler.route_pending = false;
         if(scheduler_route_available())
             scheduler_render_route();
-        else
-            scheduler.route_pending = false;
     }
     if(scheduler.preview_pending &&
        !TIME_BEFORE(now, scheduler.preview_due)) {

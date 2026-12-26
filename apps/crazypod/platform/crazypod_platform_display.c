@@ -11,10 +11,16 @@
 
 #include "crazypod_platform_display.h"
 
-/* 80 rows halves the partial-render strip count for a
- * full frame (3 strips instead of 6) at a BSS cost of
- * 320 * 40 * 2 = 25.6 KB over the previous 40 rows. */
-#define DRAW_ROWS 80
+/* 120 rows renders a full frame in 2 partial-render
+ * strips instead of 3 at 80 rows (and any dirty band
+ * of 81..120 rows in one strip instead of two). Each
+ * strip re-walks the LVGL object tree, re-runs the
+ * cover check and re-enters display_flush, so the
+ * strip count is pure per-frame overhead on a
+ * 216 MHz CPU with no GPU; the flush bytes are the
+ * same either way. BSS cost over 80 rows is
+ * 320 * 40 * 2 = 25.6 KB. */
+#define DRAW_ROWS 120
 #define DISPLAY_REFRESH_PERIOD_MS 20
 
 static struct crazypod_platform_display_host display_host;
@@ -53,9 +59,9 @@ static void display_flush(
     if(x == 0 && width == LCD_WIDTH &&
        source_stride == LCD_WIDTH) {
         /* Full-width strip (the common full-frame case:
-         * three 80-row strips): source and destination
-         * are both contiguous, so one copy replaces 80
-         * row copies per strip. */
+         * two 120-row strips): source and destination
+         * are both contiguous, so one copy replaces a
+         * row copy per strip row. */
         memcpy(destination, source,
                (size_t)width * (size_t)height *
                    sizeof(fb_data));
