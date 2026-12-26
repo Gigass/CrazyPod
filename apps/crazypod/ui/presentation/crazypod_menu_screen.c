@@ -228,6 +228,9 @@ void crazypod_menu_screen_render(
         lv_obj_t *label;
         lv_obj_t *marker;
         const char *title;
+        const char *detail = NULL;
+        const char *marker_text;
+        enum crazypod_menu_icon icon_id;
         int text_x = 12;
         int text_width = wide ? 272 : 120;
 
@@ -263,7 +266,7 @@ void crazypod_menu_screen_render(
         }
 
         {
-            enum crazypod_menu_icon icon_id =
+            icon_id =
                 crazypod_route_query_item_icon(state, index);
             const lv_image_dsc_t *icon_asset =
                 crazypod_menu_icon_asset(icon_id);
@@ -310,13 +313,14 @@ void crazypod_menu_screen_render(
                            selected ? 255 : 195);
         lv_obj_set_width(label, text_width);
         if(wide) {
-            const char *detail = context->item_detail != NULL
+            /* Query the detail once per row: some
+             * features format it into a static buffer,
+             * so a second query is pure repeat work. */
+            detail = context->item_detail != NULL
                 ? context->item_detail(state, index) : NULL;
-            bool has_detail =
-                detail != NULL && detail[0] != '\0';
-
             lv_obj_set_pos(label, text_x,
-                           has_detail ? 4 : 8);
+                           detail != NULL && detail[0] != '\0'
+                               ? 4 : 8);
         }
         else {
             crazypod_ui_widget_align_row_label(
@@ -325,8 +329,6 @@ void crazypod_menu_screen_render(
         crazypod_marquee_configure(label, selected);
 
         if(wide) {
-            const char *detail = context->item_detail != NULL
-                ? context->item_detail(state, index) : NULL;
             lv_obj_t *sub = make_label(
                 row_box, detail != NULL ? detail : "",
                 context->detail_font != NULL
@@ -341,11 +343,11 @@ void crazypod_menu_screen_render(
             crazypod_marquee_configure(sub, selected);
             crazypod_menu_list_bind_detail(row, sub);
         }
-        marker = make_label(row_box,
-                            context->item_is_current(state, index)
-                                ? LV_SYMBOL_OK :
-                            light ? "" :
-                            selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET,
+        marker_text = context->item_is_current(state, index)
+            ? LV_SYMBOL_OK :
+            light ? "" :
+            selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET;
+        marker = make_label(row_box, marker_text,
                             &lv_font_montserrat_8,
                             row_text_ink(context, selected),
                             selected ? 205 : 140);
@@ -353,6 +355,22 @@ void crazypod_menu_screen_render(
             marker, wide ? row_width - 16 : 128,
             CRAZYPOD_UI_ROW_LABEL_MARKER);
         crazypod_menu_list_bind_row(row, row_box, label, marker);
+        /* Seed the applied state with exactly what was
+         * just drawn, in the values the incremental
+         * refresh passes (crazypod_menu_rows_refresh:
+         * primary/secondary are its fixed highlight,
+         * not the context's, and dark rows carry no
+         * detail). Without this the first scroll step
+         * after every full render re-applied all rows. */
+        crazypod_menu_list_seed_row(
+            row, true, title, wide ? detail : "",
+            selected, light, selected ? 255 : 195,
+            context->panel_color,
+            light ? 0xE4E4E8 : 0x26262C,
+            light ? 0xE4E4E8 : 0x26262C,
+            context->gradient_highlight, icon_id,
+            selected ? 255 : 170, marker_text,
+            selected ? 205 : 140);
     }
 
     {
@@ -392,6 +410,12 @@ void crazypod_menu_screen_render(
         }
         crazypod_menu_list_bind_scroll_track(track);
         crazypod_menu_list_bind_scroll_thumb(bar);
+        /* Same seeding as the rows, in the refresh
+         * path's values: a fitting list reports
+         * height 0 there, not the track height. */
+        crazypod_menu_list_seed_scroll(
+            thumb_y, count > visible ? thumb_height : 0,
+            count > visible);
     }
 
 }
