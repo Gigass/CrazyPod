@@ -55,6 +55,12 @@ struct video_catalog_header {
 static struct crazypod_video_catalog_entry
     entries[CRAZYPOD_VIDEO_MAX_FILES];
 static int entry_count;
+/* Disk records are read/written in batches instead of one call per
+ * 276-byte record. Shared by the state/catalog load/save paths,
+ * which never run at the same time. */
+#define VIDEO_DISK_BATCH_RECORDS 16
+static struct video_resume_disk_entry
+    disk_batch[VIDEO_DISK_BATCH_RECORDS];
 
 static uint32_t checksum_update(uint32_t hash, const void *data, size_t size)
 {
@@ -173,6 +179,7 @@ static void scan_directory(const char *path, int depth)
 {
     DIR *directory;
     struct dirent *entry;
+    int scanned = 0;
 
     if(depth > VIDEO_DIRECTORY_DEPTH ||
        entry_count >= CRAZYPOD_VIDEO_MAX_FILES)
@@ -187,14 +194,16 @@ static void scan_directory(const char *path, int depth)
     }
     while(entry_count < CRAZYPOD_VIDEO_MAX_FILES &&
           (entry = readdir(directory)) != NULL) {
-        struct dirinfo info = dir_get_info(directory, entry);
+        struct dirinfo info;
         char child[MAX_PATH];
 
+        /* Skip dot entries before paying for dir_get_info. */
         if(entry->d_name[0] == '.')
             continue;
         if(path_append(child, path, entry->d_name, sizeof(child)) >=
            (int)sizeof(child))
             continue;
+        info = dir_get_info(directory, entry);
         if(info.attribute & ATTR_DIRECTORY)
             scan_directory(child, depth + 1);
         else if(crazypod_video_catalog_path_supported(child)) {
@@ -204,20 +213,32 @@ static void scan_directory(const char *path, int depth)
 #endif
             insert_entry(child, &info);
         }
-        yield();
+        if((++scanned & 15) == 0)
+            yield();
     }
     closedir(directory);
 }
 
+static bool entry_matches(int index, const char *path,
+                          uint32_t size, uint32_t mtime)
+{
+    return entries[index].size == size &&
+        entries[index].mtime == mtime &&
+        strcmp(entries[index].path, path) == 0;
+}
+
 static int index_for_path(
-    const char *path, uint32_t size, uint32_t mtime)
+    const char *path, uint32_t size, uint32_t mtime, int hint)
 {
     int index;
 
+    /* State records are written in entry order, so record N usually
+     * still belongs to entry N; try that slot before scanning. */
+    if(hint >= 0 && hint < entry_count &&
+       entry_matches(hint, path, size, mtime))
+        return hint;
     for(index = 0; index < entry_count; ++index) {
-        if(entries[index].size == size &&
-           entries[index].mtime == mtime &&
-           strcmp(entries[index].path, path) == 0)
+        if(index != hint && entry_matches(index, path, size, mtime))
             return index;
     }
     return -1;
@@ -227,7 +248,7 @@ static void load_state(void)
 {
     struct video_resume_file_header header;
     int fd = open(VIDEO_STATE_PATH, O_RDONLY);
-    uint32_t record;
+    uint32_t record = 0;
 
     if(fd < 0)
         return;
@@ -239,21 +260,48 @@ static void load_state(void)
         close(fd);
         return;
     }
-    for(record = 0; record < header.count; ++record) {
-        struct video_resume_disk_entry disk_entry;
-        int index;
+    while(record < header.count) {
+        uint32_t chunk = header.count - record;
+        size_t want;
+        size_t got = 0;
+        uint32_t complete;
+        uint32_t offset;
 
-        if(!read_exact(fd, &disk_entry, sizeof(disk_entry)))
-            break;
-        if(memchr(disk_entry.path, '\0',
-                  sizeof(disk_entry.path)) == NULL)
-            continue;
-        index = index_for_path(
-            disk_entry.path, disk_entry.size, disk_entry.mtime);
-        if(index >= 0) {
-            entries[index].resume_ticks = disk_entry.resume_ticks;
-            entries[index].duration_ticks = disk_entry.duration_ticks;
+        if(chunk > VIDEO_DISK_BATCH_RECORDS)
+            chunk = VIDEO_DISK_BATCH_RECORDS;
+        want = (size_t)chunk * sizeof(disk_batch[0]);
+        while(got < want) {
+            ssize_t count = read(fd, (uint8_t *)disk_batch + got,
+                                 want - got);
+
+            if(count <= 0)
+                break;
+            got += (size_t)count;
         }
+        /* Apply whole records only; a truncated tail record is
+         * dropped, matching the old per-record read. */
+        complete = (uint32_t)(got / sizeof(disk_batch[0]));
+        for(offset = 0; offset < complete; ++offset) {
+            struct video_resume_disk_entry *disk_entry =
+                &disk_batch[offset];
+            int index;
+
+            if(memchr(disk_entry->path, '\0',
+                      sizeof(disk_entry->path)) == NULL)
+                continue;
+            index = index_for_path(
+                disk_entry->path, disk_entry->size,
+                disk_entry->mtime, (int)(record + offset));
+            if(index >= 0) {
+                entries[index].resume_ticks =
+                    disk_entry->resume_ticks;
+                entries[index].duration_ticks =
+                    disk_entry->duration_ticks;
+            }
+        }
+        record += chunk;
+        if(got < want)
+            break;
     }
     close(fd);
 }
@@ -274,18 +322,18 @@ static bool save_state(void)
     header.entry_size = sizeof(struct video_resume_disk_entry);
     header.count = (uint32_t)entry_count;
     complete = write_exact(fd, &header, sizeof(header));
-    for(index = 0; complete && index < entry_count; ++index) {
-        struct video_resume_disk_entry disk_entry;
+    for(index = 0; complete && index < entry_count;) {
+        int chunk = entry_count - index;
+        int offset;
 
-        memset(&disk_entry, 0, sizeof(disk_entry));
-        memcpy(disk_entry.path, entries[index].path,
-               sizeof(disk_entry.path));
-        disk_entry.path[sizeof(disk_entry.path) - 1] = '\0';
-        disk_entry.size = entries[index].size;
-        disk_entry.mtime = entries[index].mtime;
-        disk_entry.resume_ticks = entries[index].resume_ticks;
-        disk_entry.duration_ticks = entries[index].duration_ticks;
-        complete = write_exact(fd, &disk_entry, sizeof(disk_entry));
+        if(chunk > VIDEO_DISK_BATCH_RECORDS)
+            chunk = VIDEO_DISK_BATCH_RECORDS;
+        for(offset = 0; offset < chunk; ++offset)
+            disk_entry_from_catalog(&disk_batch[offset],
+                                    &entries[index + offset]);
+        complete = write_exact(
+            fd, disk_batch, (size_t)chunk * sizeof(disk_batch[0]));
+        index += chunk;
     }
     if(complete)
         complete = fsync(fd) >= 0;
@@ -323,7 +371,7 @@ static bool load_catalog(void)
 {
     struct video_catalog_header header;
     uint32_t hash;
-    uint32_t record;
+    uint32_t record = 0;
     int marker_fd = open(MEDIA_INVALID_PATH, O_RDONLY);
     int fd;
 
@@ -350,37 +398,47 @@ static bool load_catalog(void)
             2166136261u, &checksum_header,
             sizeof(checksum_header));
     }
-    for(record = 0; record < header.count; ++record) {
-        struct video_resume_disk_entry disk_entry;
-        struct crazypod_video_catalog_entry *entry =
-            &entries[record];
+    while(record < header.count) {
+        uint32_t chunk = header.count - record;
+        uint32_t offset;
 
-        if(!read_exact(fd, &disk_entry, sizeof(disk_entry))) {
+        if(chunk > VIDEO_DISK_BATCH_RECORDS)
+            chunk = VIDEO_DISK_BATCH_RECORDS;
+        if(!read_exact(fd, disk_batch,
+                       (size_t)chunk * sizeof(disk_batch[0]))) {
             close(fd);
             return false;
         }
-        hash = checksum_update(
-            hash, &disk_entry, sizeof(disk_entry));
-        if(memchr(disk_entry.path, '\0',
-                  sizeof(disk_entry.path)) == NULL ||
-           disk_entry.path[0] != '/' ||
-           !crazypod_video_catalog_path_supported(
-               disk_entry.path)) {
-            close(fd);
-            return false;
+        for(offset = 0; offset < chunk; ++offset) {
+            struct video_resume_disk_entry *disk_entry =
+                &disk_batch[offset];
+            struct crazypod_video_catalog_entry *entry =
+                &entries[record + offset];
+
+            hash = checksum_update(
+                hash, disk_entry, sizeof(*disk_entry));
+            if(memchr(disk_entry->path, '\0',
+                      sizeof(disk_entry->path)) == NULL ||
+               disk_entry->path[0] != '/' ||
+               !crazypod_video_catalog_path_supported(
+                   disk_entry->path)) {
+                close(fd);
+                return false;
+            }
+            memset(entry, 0, sizeof(*entry));
+            snprintf(entry->path, sizeof(entry->path), "%s",
+                     disk_entry->path);
+            poster_path(
+                entry->poster_path, sizeof(entry->poster_path),
+                entry->path);
+            name_from_path(
+                entry->name, sizeof(entry->name), entry->path);
+            entry->size = disk_entry->size;
+            entry->mtime = disk_entry->mtime;
+            entry->resume_ticks = disk_entry->resume_ticks;
+            entry->duration_ticks = disk_entry->duration_ticks;
         }
-        memset(entry, 0, sizeof(*entry));
-        snprintf(entry->path, sizeof(entry->path), "%s",
-                 disk_entry.path);
-        poster_path(
-            entry->poster_path, sizeof(entry->poster_path),
-            entry->path);
-        name_from_path(
-            entry->name, sizeof(entry->name), entry->path);
-        entry->size = disk_entry.size;
-        entry->mtime = disk_entry.mtime;
-        entry->resume_ticks = disk_entry.resume_ticks;
-        entry->duration_ticks = disk_entry.duration_ticks;
+        record += chunk;
     }
     close(fd);
     if(hash != header.checksum)
@@ -392,7 +450,6 @@ static bool load_catalog(void)
 static bool save_catalog(void)
 {
     struct video_catalog_header header;
-    struct video_resume_disk_entry disk_entry;
     bool complete;
     int index;
     int fd;
@@ -402,7 +459,7 @@ static bool save_catalog(void)
     memset(&header, 0, sizeof(header));
     header.magic = VIDEO_CATALOG_MAGIC;
     header.version = VIDEO_CATALOG_VERSION;
-    header.entry_size = sizeof(disk_entry);
+    header.entry_size = sizeof(disk_batch[0]);
     header.count = (uint32_t)entry_count;
     header.checksum = catalog_checksum(&header);
     remove(VIDEO_CATALOG_TMP);
@@ -411,10 +468,18 @@ static bool save_catalog(void)
     if(fd < 0)
         return false;
     complete = write_exact(fd, &header, sizeof(header));
-    for(index = 0; complete && index < entry_count; ++index) {
-        disk_entry_from_catalog(&disk_entry, &entries[index]);
+    for(index = 0; complete && index < entry_count;) {
+        int chunk = entry_count - index;
+        int offset;
+
+        if(chunk > VIDEO_DISK_BATCH_RECORDS)
+            chunk = VIDEO_DISK_BATCH_RECORDS;
+        for(offset = 0; offset < chunk; ++offset)
+            disk_entry_from_catalog(&disk_batch[offset],
+                                    &entries[index + offset]);
         complete = write_exact(
-            fd, &disk_entry, sizeof(disk_entry));
+            fd, disk_batch, (size_t)chunk * sizeof(disk_batch[0]));
+        index += chunk;
     }
     if(complete)
         complete = fsync(fd) >= 0;
@@ -474,6 +539,9 @@ bool crazypod_video_catalog_update_playback(
         return false;
     entries[index].resume_ticks = resume_ticks;
     entries[index].duration_ticks = duration_ticks;
+    /* Both files are written on purpose (crash consistency between
+     * the resume state and the catalog cache); each save is batched
+     * internally instead of dropping one write. */
     return save_state() && save_catalog();
 }
 
