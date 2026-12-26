@@ -56,9 +56,12 @@ static bool is_podcast_path(const char *path)
 int crazypod_music_podcast_track_index(int position)
 {
     int visible = 0;
+    int tracks = crazypod_music_track_count();
     int index;
 
-    for(index = 0; index < crazypod_music_track_count(); ++index) {
+    if(position < 0)
+        return -1;
+    for(index = 0; index < tracks; ++index) {
         struct crazypod_track track;
 
         if(crazypod_music_copy_track(index, &track) &&
@@ -104,7 +107,7 @@ static struct crazypod_music_activation_result activate_menu(
 static struct crazypod_music_activation_result activate_search(
     int selected)
 {
-    if(selected < EDITOR_CHARACTER_COUNT)
+    if(selected >= 0 && selected < EDITOR_CHARACTER_COUNT)
         crazypod_ui_text_append(
             search_query, sizeof(search_query),
             editor_characters[selected]);
