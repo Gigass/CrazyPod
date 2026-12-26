@@ -1077,9 +1077,24 @@ void crazypod_ui_run(void)
     /* Composition config resolves the 18 px metadata
      * font; it is a boot-deferred stage. Feature/app
      * input wiring is struct setup the lock screen's
-     * first input needs, so it stays. */
+     * first input needs, so it stays. The system
+     * prompts host must also be wired now, not in the
+     * deferred composition stage: the main loop ticks
+     * it from the first iteration, and its now()
+     * callback was still NULL then, crashing the UI
+     * thread under the lock screen. Composition
+     * re-configures the same host in its stage. */
     configure_feature_input();
     configure_app_input();
+    {
+        const struct crazypod_system_prompts_host prompts = {
+            .now = ui_now,
+            .close_product = close_product,
+            .present = crazypod_present_now,
+        };
+
+        crazypod_system_prompts_configure(&prompts);
+    }
     create_lock_screen();
     update_status_bars(NULL);
     lv_timer_create(update_status_bars, 1000, NULL);

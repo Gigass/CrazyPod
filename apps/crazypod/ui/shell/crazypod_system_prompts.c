@@ -56,6 +56,15 @@ static struct {
 
 static void dismissed(void);
 
+/* The host is wired before the main loop starts, but
+ * never dereference it unchecked: a NULL now() here
+ * crashed the UI thread under the lock screen when
+ * composition config was boot-deferred. */
+static long prompts_now(void)
+{
+    return prompts.host.now != NULL ? prompts.host.now() : 0;
+}
+
 static void before_show(void)
 {
     crazypod_desktop_native_prepare_modal();
@@ -121,7 +130,7 @@ static void dismissed(void)
 
 static void execute(enum shutdown_type type)
 {
-    (void)crazypod_screen_recording_stop(prompts.host.now());
+    (void)crazypod_screen_recording_stop(prompts_now());
     if(crazypod_miniapps_feature_is_open()) {
         crazypod_miniapps_feature_reset_input();
         crazypod_miniapps_feature_close();
@@ -272,7 +281,7 @@ bool crazypod_system_prompts_handle_power_hold(long button)
 {
     configure_power();
     return crazypod_power_prompt_handle_play_hold(
-        button, prompts.host.now(), POWER_HOLD_TICKS);
+        button, prompts_now(), POWER_HOLD_TICKS);
 }
 
 void crazypod_system_prompts_begin_power_hold(long start_tick)
@@ -284,7 +293,7 @@ void crazypod_system_prompts_begin_power_hold(long start_tick)
 void crazypod_system_prompts_tick(void)
 {
     crazypod_power_prompt_tick(
-        prompts.host.now(), POWER_HOLD_TICKS);
+        prompts_now(), POWER_HOLD_TICKS);
     if(crazypod_power_prompt_hold_feedback_visible())
         crazypod_coverflow_set_compositing_suspended(true);
 }
@@ -367,14 +376,15 @@ void crazypod_system_prompts_usb_extracted(unsigned request)
 void crazypod_system_prompts_usb_connected(intptr_t data)
 {
     crazypod_headphone_popup_dismiss(false);
-    (void)crazypod_screen_recording_stop(prompts.host.now());
+    (void)crazypod_screen_recording_stop(prompts_now());
     /*
      * The host may replace any storage-backed catalog while it owns mass
      * storage. Drop every product route now so stale numeric selections
      * cannot target a different book, contact or calendar event afterward.
      * close_product() is a no-op when Home is already visible.
      */
-    prompts.host.close_product();
+    if(prompts.host.close_product != NULL)
+        prompts.host.close_product();
     if(crazypod_miniapps_feature_is_open()) {
         crazypod_miniapps_feature_reset_input();
         crazypod_miniapps_feature_close();
@@ -386,7 +396,7 @@ void crazypod_system_prompts_usb_connected(intptr_t data)
     crazypod_lock_screen_update_media(NULL);
     prompts.storage_active = true;
     crazypod_music_library_schedule_rescan(
-        prompts.host.now() + HZ / 2);
+        prompts_now() + HZ / 2);
     crazypod_artwork_suspend();
     crazypod_photos_suspend();
     crazypod_videos_suspend();
@@ -435,7 +445,7 @@ void crazypod_system_prompts_usb_disconnected(void)
     crazypod_videos_resume();
     crazypod_miniapps_feature_request_rescan();
     crazypod_music_library_schedule_rescan(
-        prompts.host.now() + HZ / 2);
+        prompts_now() + HZ / 2);
 }
 
 void crazypod_system_prompts_power_off(void)
