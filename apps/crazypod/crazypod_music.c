@@ -541,25 +541,45 @@ static void title_from_path(char *title, size_t size, const char *path)
     title[length] = '\0';
 }
 
-static const char *extension(const char *path)
-{
-    const char *dot = strrchr(path_basename_local(path), '.');
-    return dot != NULL ? dot + 1 : "";
-}
+enum music_entry_kind {
+    MUSIC_ENTRY_OTHER,
+    MUSIC_ENTRY_PLAYLIST,
+    MUSIC_ENTRY_ARTWORK,
+};
 
-static bool is_playlist_file(const char *path)
+/*
+ * Classify a directory entry by name in one extension
+ * extraction. The count/scan/validate walks used to extract
+ * the extension from the full child path twice per file
+ * (playlist check, then artwork check), each extraction
+ * scanning the whole path for '/' and '.' again. The entry
+ * name is the basename, so its extension is the same.
+ */
+static enum music_entry_kind classify_entry_name(const char *name)
 {
-    const char *ext = extension(path);
-    return compare_text(ext, "m3u") == 0 || compare_text(ext, "m3u8") == 0;
-}
+    const char *dot = strrchr(name, '.');
+    const char *ext = dot != NULL ? dot + 1 : "";
+    size_t length = strlen(ext);
 
-static bool is_artwork_file(const char *path)
-{
-    const char *ext = extension(path);
-
-    return compare_text(ext, "jpeg") == 0 ||
-        compare_text(ext, "jpg") == 0 ||
-        compare_text(ext, "bmp") == 0;
+    switch(tolower((unsigned char)ext[0])) {
+    case 'm':
+        if((length == 3 && compare_text(ext, "m3u") == 0) ||
+           (length == 4 && compare_text(ext, "m3u8") == 0))
+            return MUSIC_ENTRY_PLAYLIST;
+        break;
+    case 'j':
+        if((length == 3 && compare_text(ext, "jpg") == 0) ||
+           (length == 4 && compare_text(ext, "jpeg") == 0))
+            return MUSIC_ENTRY_ARTWORK;
+        break;
+    case 'b':
+        if(length == 3 && compare_text(ext, "bmp") == 0)
+            return MUSIC_ENTRY_ARTWORK;
+        break;
+    default:
+        break;
+    }
+    return MUSIC_ENTRY_OTHER;
 }
 
 static bool should_skip_directory(const char *name)
@@ -570,16 +590,45 @@ static bool should_skip_directory(const char *name)
            compare_text(name, "RECYCLER") == 0;
 }
 
-static bool append_path(char *output, size_t size, const char *directory,
-                        const char *name)
-{
-    int written;
+/*
+ * Child-path prefix for one directory walk: the directory
+ * length is measured once, then each child is two memcpy()s.
+ * This replaces a snprintf("%s/%s") per entry, which
+ * re-scanned the directory path through the formatter for
+ * every file. Truncation matches the old check exactly: a
+ * child is accepted only when its full length fits.
+ */
+struct child_path_prefix {
+    size_t directory_length;
+    size_t prefix_length;
+    bool valid;
+};
 
-    if(strcmp(directory, "/") == 0)
-        written = snprintf(output, size, "/%s", name);
-    else
-        written = snprintf(output, size, "%s/%s", directory, name);
-    return written > 0 && (size_t)written < size;
+static struct child_path_prefix make_child_path_prefix(
+    const char *directory)
+{
+    struct child_path_prefix prefix;
+
+    prefix.directory_length = strcmp(directory, "/") == 0
+        ? 0 : strlen(directory);
+    prefix.prefix_length = prefix.directory_length + 1;
+    prefix.valid = prefix.prefix_length < MAX_PATH;
+    return prefix;
+}
+
+static bool append_child_path(char *output, const char *directory,
+                              const struct child_path_prefix *prefix,
+                              const char *name)
+{
+    size_t name_length = strlen(name);
+
+    if(!prefix->valid ||
+       prefix->prefix_length + name_length >= MAX_PATH)
+        return false;
+    memcpy(output, directory, prefix->directory_length);
+    output[prefix->directory_length] = '/';
+    memcpy(output + prefix->prefix_length, name, name_length + 1);
+    return true;
 }
 
 static int compare_tracks(const void *left_ptr, const void *right_ptr)
@@ -646,6 +695,7 @@ static bool count_directory_tracks(
     DIR *directory;
     struct DIRENT *entry;
     unsigned visited = 0;
+    struct child_path_prefix prefix = make_child_path_prefix(path);
 
     if(depth > CRAZYPOD_SCAN_DEPTH)
         return true;
@@ -668,7 +718,7 @@ static bool count_directory_tracks(
            strcmp(entry->d_name, "..") == 0 ||
            entry->d_name[0] == '.')
             continue;
-        if(!append_path(child, sizeof(child), path, entry->d_name))
+        if(!append_child_path(child, path, &prefix, entry->d_name))
             continue;
 
         info = dir_get_info(directory, entry);
@@ -679,9 +729,12 @@ static bool count_directory_tracks(
                 return false;
             }
         }
-        else if(!is_playlist_file(child) &&
-                !is_artwork_file(child) &&
-                probe_file_format(child) != AFMT_UNKNOWN) {
+        /* probe_file_format() reads only the extension after
+         * the last '.', so the entry name gives the same
+         * answer as the full child path without scanning it. */
+        else if(classify_entry_name(entry->d_name) ==
+                    MUSIC_ENTRY_OTHER &&
+                probe_file_format(entry->d_name) != AFMT_UNKNOWN) {
             if(*count >= INT_MAX) {
                 scan_failure = CRAZYPOD_MUSIC_SCAN_NO_MEMORY;
                 closedir(directory);
@@ -778,6 +831,7 @@ static void scan_directory(const char *path, int depth,
     DIR *directory;
     struct DIRENT *entry;
     unsigned visited = 0;
+    struct child_path_prefix prefix = make_child_path_prefix(path);
 
     if(depth > CRAZYPOD_SCAN_DEPTH)
         return;
@@ -802,7 +856,7 @@ static void scan_directory(const char *path, int depth,
             continue;
         if(entry->d_name[0] == '.')
             continue;
-        if(!append_path(child, sizeof(child), path, entry->d_name))
+        if(!append_child_path(child, path, &prefix, entry->d_name))
             continue;
 
         info = dir_get_info(directory, entry);
@@ -811,25 +865,33 @@ static void scan_directory(const char *path, int depth,
                 scan_directory(
                     child, depth + 1, catalog_content);
         }
-        else if(catalog_content && is_playlist_file(child)) {
-            fingerprint_add(
-                &scan_fingerprint, child,
-                info.size, info.mtime, 2);
-            remember_playlist(child);
-        }
-        else if(is_artwork_file(child))
-            fingerprint_add(
-                &scan_fingerprint, child,
-                info.size, info.mtime, 3);
-        else if(catalog_content) {
-            int format = probe_file_format(child);
+        else {
+            enum music_entry_kind kind =
+                classify_entry_name(entry->d_name);
 
-            if(format != AFMT_UNKNOWN) {
+            if(catalog_content && kind == MUSIC_ENTRY_PLAYLIST) {
                 fingerprint_add(
                     &scan_fingerprint, child,
-                    info.size, info.mtime, 1);
-                add_track(
-                    child, info.size, info.mtime, format);
+                    info.size, info.mtime, 2);
+                remember_playlist(child);
+            }
+            else if(kind == MUSIC_ENTRY_ARTWORK)
+                fingerprint_add(
+                    &scan_fingerprint, child,
+                    info.size, info.mtime, 3);
+            else if(catalog_content &&
+                    kind == MUSIC_ENTRY_OTHER) {
+                /* Extension-only probe: entry name and full
+                 * child path give the same answer. */
+                int format = probe_file_format(entry->d_name);
+
+                if(format != AFMT_UNKNOWN) {
+                    fingerprint_add(
+                        &scan_fingerprint, child,
+                        info.size, info.mtime, 1);
+                    add_track(
+                        child, info.size, info.mtime, format);
+                }
             }
         }
 
@@ -851,6 +913,7 @@ static bool validate_directory(
     DIR *directory;
     struct DIRENT *entry;
     unsigned visited = 0;
+    struct child_path_prefix prefix = make_child_path_prefix(path);
 
     if(depth > CRAZYPOD_SCAN_DEPTH)
         return true;
@@ -872,7 +935,7 @@ static bool validate_directory(
            strcmp(entry->d_name, "..") == 0 ||
            entry->d_name[0] == '.')
             continue;
-        if(!append_path(child, sizeof(child), path, entry->d_name))
+        if(!append_child_path(child, path, &prefix, entry->d_name))
             continue;
 
         info = dir_get_info(directory, entry);
@@ -885,16 +948,23 @@ static bool validate_directory(
                 return false;
             }
         }
-        else if(catalog_content && is_playlist_file(child))
-            fingerprint_add(
-                fingerprint, child, info.size, info.mtime, 2);
-        else if(is_artwork_file(child))
-            fingerprint_add(
-                fingerprint, child, info.size, info.mtime, 3);
-        else if(catalog_content &&
-                probe_file_format(child) != AFMT_UNKNOWN)
-            fingerprint_add(
-                fingerprint, child, info.size, info.mtime, 1);
+        else {
+            enum music_entry_kind kind =
+                classify_entry_name(entry->d_name);
+
+            if(catalog_content && kind == MUSIC_ENTRY_PLAYLIST)
+                fingerprint_add(
+                    fingerprint, child, info.size, info.mtime, 2);
+            else if(kind == MUSIC_ENTRY_ARTWORK)
+                fingerprint_add(
+                    fingerprint, child, info.size, info.mtime, 3);
+            else if(catalog_content &&
+                    kind == MUSIC_ENTRY_OTHER &&
+                    probe_file_format(entry->d_name) !=
+                        AFMT_UNKNOWN)
+                fingerprint_add(
+                    fingerprint, child, info.size, info.mtime, 1);
+        }
 
         if((++visited & 15) == 0)
             yield();
