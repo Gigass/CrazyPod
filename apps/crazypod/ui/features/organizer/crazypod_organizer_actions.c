@@ -139,7 +139,8 @@ crazypod_organizer_actions_activate(
         }
         return action(CRAZYPOD_ORGANIZER_ACTION_COMMIT_EDITOR);
     case CALENDAR_ROUTE_TITLE_EDITOR:
-        if(state->selected < EDITOR_CHAR_COUNT)
+        if(state->selected >= 0 &&
+           state->selected < EDITOR_CHAR_COUNT)
             crazypod_calendar_controller_insert_editor_text(
                 editor_characters[state->selected]);
         else if(state->selected == EDITOR_CHAR_COUNT)

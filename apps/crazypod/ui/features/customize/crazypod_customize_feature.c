@@ -27,17 +27,35 @@ static unsigned photo_generation_seen;
 static unsigned photo_thumbnail_generation_seen;
 static unsigned photo_view_generation_seen;
 
-static const char *const editor_characters[EDITOR_CHARACTER_COUNT] = {
+/* Labels keep CP_TR for display; input is plain ASCII,
+ * never CP_TR: the tagged form carries a leading
+ * localization marker byte, and appending it put that
+ * marker into the preset name itself, so the saved name
+ * carried an invisible marker before every typed letter
+ * (only X and the digits, which were untagged, stayed
+ * clean) and backspace removed the letter but left the
+ * marker behind. Every locale maps these letters to
+ * themselves. */
+static const char *const
+editor_character_labels[EDITOR_CHARACTER_COUNT] = {
     CP_TR("A"), CP_TR("B"), CP_TR("C"), CP_TR("D"), CP_TR("E"), CP_TR("F"), CP_TR("G"), CP_TR("H"), CP_TR("I"), CP_TR("J"),
     CP_TR("K"), CP_TR("L"), CP_TR("M"), CP_TR("N"), CP_TR("O"), CP_TR("P"), CP_TR("Q"), CP_TR("R"), CP_TR("S"), CP_TR("T"),
     CP_TR("U"), CP_TR("V"), CP_TR("W"), "X", CP_TR("Y"), CP_TR("Z"),
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 
+static const char *const
+editor_character_inputs[EDITOR_CHARACTER_COUNT] = {
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+    "U", "V", "W", "X", "Y", "Z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+};
+
 static const char *editor_title(int index)
 {
     if(index >= 0 && index < EDITOR_CHARACTER_COUNT)
-        return editor_characters[index];
+        return editor_character_labels[index];
     if(index == EDITOR_CHARACTER_COUNT)
         return CP_TR("Space");
     if(index == EDITOR_CHARACTER_COUNT + 1)
@@ -447,7 +465,7 @@ bool crazypod_customize_feature_activate(
         const char *character =
             state->selected >= 0 &&
             state->selected < EDITOR_CHARACTER_COUNT
-                ? editor_characters[state->selected] : NULL;
+                ? editor_character_inputs[state->selected] : NULL;
         const struct crazypod_preset_command_result preset =
             crazypod_preset_controller_select(
                 state->route, state->selected,
