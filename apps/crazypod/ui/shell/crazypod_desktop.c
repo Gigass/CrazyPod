@@ -492,6 +492,13 @@ void crazypod_desktop_tick(long now)
     advance_motion(now);
 }
 
+void crazypod_desktop_tick_motion(long now)
+{
+    if(!desktop_active)
+        return;
+    advance_motion(now);
+}
+
 bool crazypod_desktop_motion_active(void)
 {
     return desktop_active &&

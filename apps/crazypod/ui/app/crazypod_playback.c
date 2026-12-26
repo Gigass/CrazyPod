@@ -35,6 +35,7 @@
 #include "crazypod_choice_coordinator.h"
 #include "crazypod_menu_preview.h"
 #include "crazypod_playback.h"
+#include "crazypod_scene_transition.h"
 
 #define PREVIOUS_RESTART_THRESHOLD_MS 5000
 #define SEEK_MAX_STEP_PERCENT 3
@@ -1098,6 +1099,12 @@ void crazypod_playback_update_timer(lv_timer_t *timer)
         return;
     }
     if(playback.unlock_refresh_pending)
+        return;
+    /* Capsule/artwork updates under a transition overlay
+     * only stale the captured destination and compete
+     * with its frames; the next 250 ms tick after the
+     * reveal picks them up. */
+    if(crazypod_scene_transition_active())
         return;
     if(crazypod_music_library_update())
         return;

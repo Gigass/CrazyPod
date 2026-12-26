@@ -20,6 +20,9 @@ void crazypod_desktop_set_selected(int selected, bool animated);
 void crazypod_desktop_move_selection(int direction);
 void crazypod_desktop_set_active(bool active, long now);
 void crazypod_desktop_tick(long now);
+/* Advance the selection spring without sampling the
+ * wheel (scene transitions drop wheel input). */
+void crazypod_desktop_tick_motion(long now);
 bool crazypod_desktop_motion_active(void);
 bool crazypod_desktop_wheel_touch_active(void);
 int crazypod_desktop_take_wheel_feedback(void);

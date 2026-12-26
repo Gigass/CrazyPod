@@ -775,11 +775,19 @@ bool crazypod_desktop_native_render_snapshot(
         false, false);
 
     if(rendered) {
+        /* The snapshot fed a transition capture; the
+         * transition presents that capture full-screen,
+         * so the band reaches the panel with it. Keep
+         * the frame cache: the first ordinary render
+         * after the reveal then recognises the identical
+         * band and skips restoring the backdrop,
+         * redrawing the icons and presenting the band
+         * again. Anything that moves a centre, changes
+         * the backdrop or overlaps a notification still
+         * misses the cache and redraws. If the commit
+         * fails, the queued full present of the capture
+         * frame still puts the band on the panel. */
         dirty = true;
-        /* The snapshot fed a transition capture, not the
-         * panel; the next ordinary render must still
-         * present the band even at the same centres. */
-        frame_cache_valid = false;
     }
     return rendered;
 }

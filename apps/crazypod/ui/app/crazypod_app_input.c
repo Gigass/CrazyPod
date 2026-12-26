@@ -36,6 +36,7 @@
 #include "crazypod_menu_preview.h"
 #include "crazypod_playback.h"
 #include "crazypod_route_actions.h"
+#include "crazypod_scene_transition.h"
 
 static struct crazypod_app_input_host host;
 static bool play_short_press_pending;
@@ -728,7 +729,17 @@ void crazypod_app_input_tick(long now, bool locked)
     home_active = home_active && !host.usb_prompt_visible();
 #endif
     crazypod_desktop_set_active(home_active, now);
-    crazypod_desktop_tick(now);
+    /* The wheel is not sampled while a scene transition
+     * runs: button input is already dropped then, and a
+     * selection change under the overlay would stale the
+     * captured desktop (title and icon centres). The
+     * spring still advances so a settling selection does
+     * not jump at the reveal; sampling resumes from the
+     * resting wheel position afterwards. */
+    if(crazypod_scene_transition_active())
+        crazypod_desktop_tick_motion(now);
+    else
+        crazypod_desktop_tick(now);
     feedback = crazypod_desktop_take_wheel_feedback();
     if(feedback != 0)
         wheel_feedback(feedback < 0

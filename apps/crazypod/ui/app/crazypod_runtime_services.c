@@ -296,10 +296,18 @@ void crazypod_runtime_services_tick(
      * (the capsule and lock screen read it), then one
      * package of the mini-app scan. Entry points complete
      * either synchronously, so this only warms them. */
-    if(crazypod_music_catalog_load_pending())
+    /* The catalog load is a synchronous disk read and
+     * parse; keep it out of the unlock hold/opening and
+     * scene transitions, where it would land inside an
+     * animation frame. It still runs while the lock
+     * screen sits idle, and right after the reveal. */
+    if(crazypod_music_catalog_load_pending() &&
+       !crazypod_scene_transition_active() &&
+       !crazypod_lock_screen_motion_active())
         (void)crazypod_music_ensure_catalog_loaded();
     else if(!crazypod_desktop_motion_active() &&
-            !crazypod_scene_transition_active()) {
+            !crazypod_scene_transition_active() &&
+            !crazypod_lock_screen_motion_active()) {
         /* A changed package's CRC/extract step is the
          * heavy slice; keep it out of desktop scrolling
          * and scene transitions. It resumes when idle,
@@ -356,9 +364,13 @@ void crazypod_runtime_services_tick(
         crazypod_photos_runtime_service(state, now);
     if(!locked)
         crazypod_wallpaper_crop_runtime_service(now);
-    crazypod_music_library_service(
-        now, locked ||
-             crazypod_system_prompts_storage_active());
+    /* Starting a scan or artwork preparation waits out
+     * the transition instead of competing with its
+     * frames for disk and CPU. */
+    if(!crazypod_scene_transition_active())
+        crazypod_music_library_service(
+            now, locked ||
+                 crazypod_system_prompts_storage_active());
     crazypod_route_actions_service_notes();
     /* Background chapter extraction must never starve a
      * scene transition's first/final frames: one slice can
