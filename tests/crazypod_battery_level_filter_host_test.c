@@ -665,6 +665,44 @@ static void test_rest_window_calibration(void)
            display_points(&quiet) + 0.5);
 }
 
+/* Deep idle stretches the power thread step from 0.5 s to 2 s.
+ * The filter counts nominal 2 Hz steps, so powermgmt replays
+ * each held sample for the four nominal steps that elapsed.
+ * Same wall-clock scenario as the rest-window test (display 80,
+ * unplug raw 70, ten quiet minutes): one step per 2 s wake
+ * leaves the +10 anchor almost untouched, the replayed feed
+ * calibrates like the normal 2 Hz feed. */
+static void test_deep_idle_replay_restores_wall_time(void)
+{
+    struct battery_level_filter stretched;
+    struct battery_level_filter replayed;
+    int i;
+    int step;
+
+    battery_level_filter_init(&stretched);
+    battery_level_filter_init(&replayed);
+    for (i = 0; i < 400; i++) {
+        battery_level_filter_step_voltage(&stretched, 80, false, 3980);
+        battery_level_filter_step_voltage(&replayed, 80, false, 3980);
+    }
+    for (i = 0; i < 10; i++) {
+        battery_level_filter_step_voltage(&stretched, 40, true, 4170);
+        battery_level_filter_step_voltage(&replayed, 40, true, 4170);
+    }
+    /* Ten minutes of 2 s deep-idle wakes. */
+    for (i = 0; i < 300; i++) {
+        battery_level_filter_step_voltage(&stretched, 70, false, 3920);
+        for (step = 0; step < 4; step++)
+            battery_level_filter_step_voltage(
+                &replayed, 70, false, 3920);
+    }
+    printf("deep idle replay: stretched %.2f replayed %.2f\n",
+           display_points(&stretched), display_points(&replayed));
+    assert(display_points(&stretched) > 79.0);
+    assert(display_points(&replayed) < 71.5);
+    assert(display_points(&replayed) >= 69.5);
+}
+
 /* Low-battery announcements re-arm after the percentage recovers
  * (charging back up, then discharging again), with hysteresis so
  * jitter around a threshold does not repeat them. */
@@ -724,6 +762,7 @@ int main(void)
     test_full_charge_converges();
     test_slow_discharge_tracks_table();
     test_rest_window_calibration();
+    test_deep_idle_replay_restores_wall_time();
     test_battery_level_event_rearms();
     puts("battery_level_filter=ok");
     return 0;

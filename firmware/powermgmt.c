@@ -926,7 +926,31 @@ static inline void power_thread_step(int slept_ticks)
 #else
     average_step(percent_now < 15);
 #endif
-    battery_status_update();
+    {
+        /* The display filter and the time estimate count
+         * nominal HZ/2 steps: every rate and window in
+         * battery-level-filter.h (movement, offset decay,
+         * flip debounce, seed period, rest-window quiet
+         * time) is expressed in 2 Hz steps.  A deep-idle
+         * step sleeps four nominal steps, so feeding the
+         * filter once per wake stretched all of them 4x in
+         * wall time: ten locked minutes at a quiet rested
+         * voltage left an anchored +10 point offset almost
+         * untouched (display 79.9 against a rested raw 70),
+         * and the correction then ran visibly after unlock.
+         * Replay the held sample for the nominal steps that
+         * elapsed instead; the wake frequency and the ADC
+         * sampling stay stretched, only the cheap filter
+         * arithmetic catches up. */
+        int nominal_steps = HZ > 0 ?
+            (slept_ticks * 2) / HZ : 1;
+        int step;
+
+        if (nominal_steps < 1)
+            nominal_steps = 1;
+        for (step = 0; step < nominal_steps; step++)
+            battery_status_update();
+    }
 
     if (!shutdown_timeout && query_force_shutdown()) {
         sys_poweroff();
@@ -936,6 +960,9 @@ static inline void power_thread_step(int slept_ticks)
 static void power_thread(void)
 {
     long next_power_hist;
+#if CONFIG_CHARGING
+    int charger_transitions = 0;
+#endif
 
     /* Delay reading the first battery level */
 #ifdef MROBE_100
@@ -991,9 +1018,9 @@ static void power_thread(void)
 #endif
         power_thread_inputs = pwr;
 
-        if (!detect_charger(pwr))
+        if (!detect_charger(pwr)) {
+            charger_transitions = 0;
 #endif /* CONFIG_CHARGING */
-        {
             /* Steady state */
             int step_ticks = power_thread_step_ticks();
 
@@ -1001,7 +1028,24 @@ static void power_thread(void)
 
             /* Do common power tasks */
             power_thread_step(step_ticks);
+#if CONFIG_CHARGING
+        } else if (++charger_transitions > 2) {
+            /* A clean plug/unplug settles in two transitional
+             * passes.  More than that means the input is
+             * bouncing (flaky cable, VBUS toggling): the loop
+             * used to spin here without sleeping for as long
+             * as the bounce lasted, at system priority, with
+             * battery sampling and the shutdown deadline
+             * frozen because power_thread_step() never ran.
+             * Pace the retries at the normal step and keep
+             * sampling; the state machine still advances on
+             * the next read and broadcasts once it settles. */
+            int step_ticks = HZ / 2 > 0 ? HZ / 2 : 1;
+
+            sleep(step_ticks);
+            power_thread_step(step_ticks);
         }
+#endif /* CONFIG_CHARGING */
 
         /* Perform target tasks */
         charging_algorithm_step();
