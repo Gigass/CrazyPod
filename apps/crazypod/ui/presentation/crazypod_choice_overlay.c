@@ -133,8 +133,23 @@ static void set_content_hidden(bool hidden)
         return;
     }
     lv_obj_remove_flag(view.title, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(view.value, LV_OBJ_FLAG_HIDDEN);
+    /* The action layout keeps the value label hidden for
+     * the overlay's whole life; do not resurrect it. */
+    if(!view.action_layout)
+        lv_obj_remove_flag(view.value, LV_OBJ_FLAG_HIDDEN);
     lv_obj_remove_flag(view.scroll_track, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(view.scroll_thumb, LV_OBJ_FLAG_HIDDEN);
+    for(row = 0; row < CHOICE_ROWS; ++row)
+        lv_obj_remove_flag(view.rows[row], LV_OBJ_FLAG_HIDDEN);
+    /* Rows past the item count (or the dark layout's
+     * smaller cap) and the scroll bar when every item
+     * fits are hidden by refresh(), not by this helper.
+     * Let it re-apply that state so the restore above
+     * only undoes this helper's own hiding; no redraw
+     * happens in between, so nothing flashes. Without
+     * this, a failed receipt-panel allocation left the
+     * rows and thumb hidden for good. */
+    refresh();
 }
 
 static struct crazypod_popup_geometry calculate_geometry(void)
