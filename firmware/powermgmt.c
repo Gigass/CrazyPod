@@ -292,7 +292,7 @@ int battery_current(void)
     /* While charging we must report the charging current. */
     if (charging_state()) {
         current = CURRENT_MAX_CHG - current;
-        current = MIN(current, 1);
+        current = MAX(current, 1);
     }
 #endif
 
@@ -689,14 +689,13 @@ static inline void powermgmt_init_target(void)
  * charger that stops early cannot latch this. */
 #define CHARGE_FULL_VOLTAGE_STEPS (30 * 60 * 2)
 static int charge_full_voltage_steps;
+static int charge_idle_steps;
 
 /* Charging finished: the charger IC stopped charging while the battery
  * sits near the charge voltage. The voltage check keeps a suspended or
  * faulted charger (empty battery, CHRG pin idle) from reading as full. */
 static bool charge_complete_step(void)
 {
-    static int idle_steps;
-
     if (voltage_now >= percent_to_volt_charge[9]) {
         if (charge_full_voltage_steps < CHARGE_FULL_VOLTAGE_STEPS)
             charge_full_voltage_steps++;
@@ -705,14 +704,14 @@ static bool charge_complete_step(void)
     }
 
     if (charging_state() || voltage_now < percent_to_volt_charge[8]) {
-        idle_steps = 0;
+        charge_idle_steps = 0;
         return charge_full_voltage_steps >=
                CHARGE_FULL_VOLTAGE_STEPS;
     }
 
-    if (idle_steps < CHARGE_COMPLETE_STEPS)
-        idle_steps++;
-    return idle_steps >= CHARGE_COMPLETE_STEPS ||
+    if (charge_idle_steps < CHARGE_COMPLETE_STEPS)
+        charge_idle_steps++;
+    return charge_idle_steps >= CHARGE_COMPLETE_STEPS ||
            charge_full_voltage_steps >= CHARGE_FULL_VOLTAGE_STEPS;
 }
 #endif /* HAVE_CHARGE_COMPLETE_DETECT */
@@ -733,8 +732,11 @@ static inline void charging_algorithm_step(void)
         charge_state = DISCHARGING;
 #ifdef HAVE_CHARGE_COMPLETE_DETECT
         charge_done = false;
-        /* The full-voltage fallback needs one continuous plugged
-         * stretch, not a sum across plug cycles. */
+        /* Both completion counters need one continuous plugged
+         * stretch, not a sum across plug cycles: leftover idle
+         * steps would let the CHRG pin settling after re-plug
+         * read as charge complete. */
+        charge_idle_steps = 0;
         charge_full_voltage_steps = 0;
 #endif
         break;
