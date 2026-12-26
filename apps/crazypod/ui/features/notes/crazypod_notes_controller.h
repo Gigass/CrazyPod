@@ -11,7 +11,10 @@ int crazypod_notes_controller_reader_lines(void);
 
 const char *crazypod_notes_controller_query(void);
 void crazypod_notes_controller_clear_query(void);
-void crazypod_notes_controller_append_query(const char *text);
-void crazypod_notes_controller_backspace_query(void);
+/* Both report whether the query actually changed, so
+ * callers can skip a render for a full query or an
+ * empty backspace. */
+bool crazypod_notes_controller_append_query(const char *text);
+bool crazypod_notes_controller_backspace_query(void);
 
 #endif

@@ -31,10 +31,13 @@ void crazypod_notes_screen_render_reader(
     lv_obj_t *paper;
     lv_obj_t *label;
     char progress[32];
-    int maximum = lines > CRAZYPOD_NOTE_WINDOW_LINES
-        ? lines - CRAZYPOD_NOTE_WINDOW_LINES : 0;
+    int maximum;
     int first = first_line;
 
+    if(lines < 1)
+        lines = 1;
+    maximum = lines > CRAZYPOD_NOTE_WINDOW_LINES
+        ? lines - CRAZYPOD_NOTE_WINDOW_LINES : 0;
     if(first > maximum)
         first = maximum;
     if(first < 0)

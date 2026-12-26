@@ -29,10 +29,8 @@ bool crazypod_notes_input_handle(
     else if(event->base == BUTTON_MENU && event->repeated)
         actions->leave();
     else if(event->base == BUTTON_MENU && !event->repeated) {
-        if(crazypod_notes_controller_query()[0] != '\0') {
-            crazypod_notes_controller_backspace_query();
+        if(crazypod_notes_controller_backspace_query())
             actions->render();
-        }
         else
             actions->leave();
     }

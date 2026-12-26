@@ -42,14 +42,20 @@ void crazypod_notes_controller_clear_query(void)
     query[0] = '\0';
 }
 
-void crazypod_notes_controller_append_query(const char *text)
+bool crazypod_notes_controller_append_query(const char *text)
 {
+    size_t length = strlen(query);
+
     crazypod_ui_text_append(query, sizeof(query), text);
+    return strlen(query) != length;
 }
 
-void crazypod_notes_controller_backspace_query(void)
+bool crazypod_notes_controller_backspace_query(void)
 {
+    size_t length = strlen(query);
+
     crazypod_ui_text_backspace(query);
+    return strlen(query) != length;
 }
 
 #endif

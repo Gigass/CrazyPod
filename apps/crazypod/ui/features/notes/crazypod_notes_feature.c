@@ -4,6 +4,9 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
+#include <string.h>
+
 #include "../../../crazypod_notes.h"
 #include "crazypod_notes_actions.h"
 #include "crazypod_notes_controller.h"
@@ -34,29 +37,39 @@ static const char *search_title(int index)
     return "";
 }
 
-static const struct crazypod_note *menu_note(int index)
+/* The route group is the reader's identity; the
+ * controller caches its line count. If the two ever
+ * disagree (a restored or reused route), reload for
+ * the group instead of paging one note with another
+ * note's line count. The normal open path already
+ * loaded this id, so this is one comparison. */
+static int reader_lines(const struct route_state *state)
 {
-    return index < crazypod_notes_count()
-        ? crazypod_note_get(index) : NULL;
+    if(crazypod_notes_controller_reader_id() !=
+       (uint32_t)state->group)
+        crazypod_notes_controller_load_reader(
+            (uint32_t)state->group);
+    return crazypod_notes_controller_reader_lines();
 }
 
 int crazypod_notes_feature_item_count(
     const struct route_state *state)
 {
     switch(state->route) {
-    case NOTES_ROUTE_MENU:
+    case NOTES_ROUTE_MENU: {
+        int count = crazypod_notes_count();
+
         /* Zero notes shows the empty state instead of
          * a lone Search row. */
-        return crazypod_notes_count() > 0
-            ? crazypod_notes_count() + 1 : 0;
+        return count > 0 ? count + 1 : 0;
+    }
     case NOTES_ROUTE_SEARCH:
         return SEARCH_CHARACTER_COUNT + SEARCH_ACTION_COUNT;
     case NOTES_ROUTE_SEARCH_RESULTS:
         return crazypod_notes_search_count(
             crazypod_notes_controller_query());
     case NOTES_ROUTE_READER: {
-        int lines =
-            crazypod_notes_controller_reader_lines();
+        int lines = reader_lines(state);
 
         return lines > CRAZYPOD_NOTE_WINDOW_LINES
             ? lines - CRAZYPOD_NOTE_WINDOW_LINES + 1 : 1;
@@ -72,8 +85,26 @@ const char *crazypod_notes_feature_title(
     switch(state->route) {
     case NOTES_ROUTE_MENU:
         return CP_TR("NOTES");
-    case NOTES_ROUTE_SEARCH:
-        return CP_TR("SEARCH NOTES");
+    case NOTES_ROUTE_SEARCH: {
+        /* The header is the only place the typed query
+         * can show: the light list has no preview pane,
+         * so without this typing changed nothing on
+         * screen. Show the tail of a long query (the
+         * part just typed) instead of letting the
+         * header dots truncate it away. */
+        static char tail[28];
+        const char *query =
+            crazypod_notes_controller_query();
+        size_t length = strlen(query);
+
+        if(length == 0)
+            return CP_TR("SEARCH NOTES");
+        if(length <= 24)
+            return query;
+        snprintf(tail, sizeof(tail), "...%s",
+                 query + length - 24);
+        return tail;
+    }
     case NOTES_ROUTE_SEARCH_RESULTS:
         return CP_TR("RESULTS");
     case NOTES_ROUTE_READER: {
@@ -95,10 +126,14 @@ bool crazypod_notes_feature_item_detail(
 
     *detail = NULL;
     if(state->route == NOTES_ROUTE_MENU) {
-        if(index == crazypod_notes_count())
+        int count = crazypod_notes_count();
+
+        /* No Search row exists when the catalog is
+         * empty (item_count is 0 then). */
+        if(count > 0 && index == count)
             *detail = CP_TR("Search title and body");
         else
-            note = menu_note(index);
+            note = crazypod_note_get(index);
     }
     else if(state->route == NOTES_ROUTE_SEARCH_RESULTS)
         note = crazypod_notes_search_get(
@@ -116,11 +151,12 @@ bool crazypod_notes_feature_item_title(
     switch(state->route) {
     case NOTES_ROUTE_MENU: {
         const struct crazypod_note *note;
+        int count = crazypod_notes_count();
 
-        if(index == crazypod_notes_count())
+        if(count > 0 && index == count)
             *title = CP_TR("Search");
         else {
-            note = menu_note(index);
+            note = crazypod_note_get(index);
             *title = note != NULL ? note->title : "";
         }
         return true;
@@ -150,10 +186,15 @@ enum crazypod_menu_icon crazypod_notes_feature_item_icon(
     if(index < 0)
         return CRAZYPOD_MENU_ICON_NONE;
     switch(state->route) {
-    case NOTES_ROUTE_MENU:
-        return index == crazypod_notes_count()
+    case NOTES_ROUTE_MENU: {
+        int count = crazypod_notes_count();
+
+        if(index < count)
+            return CRAZYPOD_MENU_ICON_NOTE;
+        return count > 0 && index == count
             ? CRAZYPOD_MENU_ICON_SEARCH
-            : CRAZYPOD_MENU_ICON_NOTE;
+            : CRAZYPOD_MENU_ICON_NONE;
+    }
     case NOTES_ROUTE_SEARCH_RESULTS:
         return CRAZYPOD_MENU_ICON_NOTE;
     case NOTES_ROUTE_READER:
@@ -197,7 +238,7 @@ bool crazypod_notes_feature_render(
         return false;
     crazypod_notes_screen_render_reader(
         parent, (uint32_t)state->group, state->selected,
-        crazypod_notes_controller_reader_lines());
+        reader_lines(state));
     return true;
 }
 

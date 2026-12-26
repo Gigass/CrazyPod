@@ -1,7 +1,5 @@
 #include "config.h"
 
-#include "../../../crazypod_l10n.h"
-
 #ifdef IPOD_6G
 
 #include "../../../crazypod_notes.h"
@@ -10,10 +8,18 @@
 
 #define SEARCH_CHAR_COUNT 36
 
+/* Plain ASCII, never CP_TR: the tagged form carries a
+ * leading localization marker byte, and appending it
+ * put that marker into the query itself, so a typed
+ * letter could never match a title or body (only X
+ * and the digits, which were untagged, searched).
+ * The row labels in the feature file keep CP_TR for
+ * display; every locale maps these letters to
+ * themselves. */
 static const char *const search_characters[SEARCH_CHAR_COUNT] = {
-    CP_TR("A"), CP_TR("B"), CP_TR("C"), CP_TR("D"), CP_TR("E"), CP_TR("F"), CP_TR("G"), CP_TR("H"), CP_TR("I"), CP_TR("J"),
-    CP_TR("K"), CP_TR("L"), CP_TR("M"), CP_TR("N"), CP_TR("O"), CP_TR("P"), CP_TR("Q"), CP_TR("R"), CP_TR("S"), CP_TR("T"),
-    CP_TR("U"), CP_TR("V"), CP_TR("W"), "X", CP_TR("Y"), CP_TR("Z"),
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+    "U", "V", "W", "X", "Y", "Z",
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 
@@ -54,26 +60,45 @@ struct crazypod_notes_action crazypod_notes_actions_activate(
     const struct route_state *state)
 {
     switch(state->route) {
-    case NOTES_ROUTE_MENU:
+    case NOTES_ROUTE_MENU: {
+        int count = crazypod_notes_count();
+
         /* Notes first, Search last. With no notes the
-         * list is empty and shows the empty state. */
-        if(state->selected == crazypod_notes_count()) {
+         * list is empty and shows the empty state, so
+         * there is no Search row to activate either:
+         * selected == count == 0 must not open search
+         * over an empty catalog. */
+        if(count > 0 && state->selected == count) {
             crazypod_notes_controller_clear_query();
             return push(NOTES_ROUTE_SEARCH, -1);
         }
         return open_reader(
             crazypod_note_get(state->selected));
-    case NOTES_ROUTE_SEARCH:
-        if(state->selected < SEARCH_CHAR_COUNT)
-            crazypod_notes_controller_append_query(
+    }
+    case NOTES_ROUTE_SEARCH: {
+        bool changed;
+
+        /* A no-op edit (full query, empty backspace,
+         * View Results with nothing typed) must not
+         * rebuild the whole screen for no change. */
+        if(state->selected >= 0 &&
+           state->selected < SEARCH_CHAR_COUNT)
+            changed = crazypod_notes_controller_append_query(
                 search_characters[state->selected]);
         else if(state->selected == SEARCH_CHAR_COUNT)
-            crazypod_notes_controller_append_query(" ");
+            changed = crazypod_notes_controller_append_query(" ");
         else if(state->selected == SEARCH_CHAR_COUNT + 1)
-            crazypod_notes_controller_backspace_query();
-        else if(crazypod_notes_controller_query()[0] != '\0')
+            changed =
+                crazypod_notes_controller_backspace_query();
+        else if(state->selected == SEARCH_CHAR_COUNT + 2 &&
+                crazypod_notes_controller_query()[0] != '\0')
             return push(NOTES_ROUTE_SEARCH_RESULTS, -1);
-        return action(CRAZYPOD_NOTES_ACTION_RENDER);
+        else
+            return action(CRAZYPOD_NOTES_ACTION_NONE);
+        return action(changed
+            ? CRAZYPOD_NOTES_ACTION_RENDER
+            : CRAZYPOD_NOTES_ACTION_NONE);
+    }
     case NOTES_ROUTE_SEARCH_RESULTS:
         return open_reader(crazypod_notes_search_get(
             crazypod_notes_controller_query(), state->selected));
