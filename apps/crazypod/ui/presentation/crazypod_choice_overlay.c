@@ -646,7 +646,12 @@ bool crazypod_choice_overlay_move(int direction)
     if(!crazypod_choice_overlay_visible() ||
        view.receipt_visible || view.count <= 0)
         return false;
-    stop_hold_feedback(true);
+    /* No restore refresh here: stop already zeroes the
+     * hold fills, and the refresh below (or the caller's
+     * cancel path at the limit) repaints the rows.  The
+     * restoring variant refreshed twice per wheel step
+     * while a hold was active. */
+    stop_hold_feedback(false);
     next = view.selected + direction;
     if(next < 0)
         next = 0;
@@ -668,7 +673,10 @@ void crazypod_choice_overlay_begin_hold_feedback(int duration_ms)
        view.receipt_visible || row < 0 || row >= CHOICE_ROWS ||
        view.hold_fills[row] == NULL || duration_ms <= 0)
         return;
-    stop_hold_feedback(true);
+    /* Widths are reset by stop itself; a restore refresh
+     * only re-ran every row callback before the animation
+     * started. */
+    stop_hold_feedback(false);
     view.hold_feedback_active = true;
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, view.hold_fills[row]);
