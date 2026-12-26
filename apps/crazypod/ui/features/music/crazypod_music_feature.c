@@ -5,6 +5,7 @@
 #ifdef IPOD_6G
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../../../crazypod_collation.h"
@@ -50,6 +51,93 @@ static int podcast_cache_count;
 static int podcast_cache_indices[MUSIC_INDEX_CACHE_MAX];
 static int album_cache_count;
 static bool album_duplicate[MUSIC_INDEX_CACHE_MAX];
+static uint32_t album_title_hash[MUSIC_INDEX_CACHE_MAX];
+static int album_title_order[MUSIC_INDEX_CACHE_MAX];
+
+static uint32_t album_title_hash_of(const char *title)
+{
+    uint32_t hash = 2166136261u;
+
+    while(*title != '\0') {
+        hash ^= (unsigned char)*title++;
+        hash *= 16777619u;
+    }
+    return hash;
+}
+
+static int compare_album_title_order(const void *left,
+                                     const void *right)
+{
+    int a = *(const int *)left;
+    int b = *(const int *)right;
+
+    if(album_title_hash[a] != album_title_hash[b])
+        return album_title_hash[a] < album_title_hash[b] ? -1 : 1;
+    return a < b ? -1 : a > b;
+}
+
+/*
+ * Duplicate flags for the cached albums. Comparing every
+ * pair copied both album structs (152 bytes plus a catalog
+ * mutex round trip each) per pair: a duplicate-free library
+ * of 500 albums paid 250,000 copies on the first album row,
+ * 2,048 albums over four million. Hash each title once,
+ * sort the cached indices by hash, then walk every album
+ * once and exact-verify only the cached albums sharing its
+ * hash. Albums past the cache cap still count as duplicates
+ * of cached ones, exactly as the pairwise scan did.
+ */
+static void refresh_album_duplicates(int albums)
+{
+    int cached = albums < MUSIC_INDEX_CACHE_MAX
+        ? albums : MUSIC_INDEX_CACHE_MAX;
+    int ordered = 0;
+    int i;
+    int j;
+
+    album_cache_count = albums;
+    for(i = 0; i < cached; ++i) {
+        struct crazypod_album album;
+
+        album_duplicate[i] = false;
+        if(crazypod_music_copy_album(i, &album)) {
+            album_title_hash[i] =
+                album_title_hash_of(album.title);
+            album_title_order[ordered++] = i;
+        }
+    }
+    qsort(album_title_order, (size_t)ordered,
+          sizeof(album_title_order[0]),
+          compare_album_title_order);
+    for(j = 0; j < albums; ++j) {
+        struct crazypod_album album;
+        uint32_t hash;
+        int low = 0;
+        int high = ordered;
+
+        if(!crazypod_music_copy_album(j, &album))
+            continue;
+        hash = album_title_hash_of(album.title);
+        while(low < high) {
+            int middle = low + (high - low) / 2;
+
+            if(album_title_hash[album_title_order[middle]] < hash)
+                low = middle + 1;
+            else
+                high = middle;
+        }
+        for(i = low; i < ordered &&
+             album_title_hash[album_title_order[i]] == hash; ++i) {
+            int candidate = album_title_order[i];
+            struct crazypod_album other;
+
+            if(candidate != j && !album_duplicate[candidate] &&
+               crazypod_music_copy_album(candidate, &other) &&
+               strcmp(other.title, album.title) == 0)
+                album_duplicate[candidate] = true;
+        }
+    }
+}
 
 static void music_index_cache_refresh(void)
 {
@@ -74,25 +162,7 @@ static void music_index_cache_refresh(void)
             ++podcast_cache_count;
         }
     }
-    album_cache_count = albums;
-    for(i = 0; i < albums && i < MUSIC_INDEX_CACHE_MAX; ++i) {
-        struct crazypod_album album;
-        int j;
-
-        album_duplicate[i] = false;
-        if(!crazypod_music_copy_album(i, &album))
-            continue;
-        for(j = 0; j < albums; ++j) {
-            struct crazypod_album other;
-
-            if(j != i &&
-               crazypod_music_copy_album(j, &other) &&
-               strcmp(other.title, album.title) == 0) {
-                album_duplicate[i] = true;
-                break;
-            }
-        }
-    }
+    refresh_album_duplicates(albums);
 }
 
 static int podcast_count(void)
@@ -492,8 +562,12 @@ bool crazypod_music_feature_copy_route_track(
                 crazypod_music_find_track(path), track);
     }
     case PODCASTS_ROUTE_MENU:
+        /* The cached index, not the activation scan: this
+         * runs per visible row (item_is_current), and the
+         * uncached lookup copied every track in the
+         * catalog for each row. */
         return crazypod_music_copy_track(
-            crazypod_music_podcast_track_index(index), track);
+            podcast_track_index(index), track);
     default:
         return false;
     }

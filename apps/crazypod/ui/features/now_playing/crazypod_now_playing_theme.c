@@ -183,6 +183,8 @@ bool crazypod_now_playing_theme_select(int index)
     const struct crazypod_miniapp_metadata *metadata = NULL;
     const char *next = "";
 
+    if(index < 0)
+        return false;
     crazypod_now_playing_theme_prepare();
     if(crazypod_miniapps_prepare() < 0)
         return false;

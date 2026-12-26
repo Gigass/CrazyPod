@@ -356,6 +356,19 @@ static void set_now_volume_value(
         lv_label_set_text(now_volume_view.value, text);
 }
 
+static void arm_now_volume_hide_timer(void)
+{
+    if(now_volume_view.hide_timer == NULL)
+        now_volume_view.hide_timer = lv_timer_create(
+            now_volume_hide_timer, NOW_VOLUME_HUD_MS, NULL);
+    else {
+        lv_timer_set_period(
+            now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
+        lv_timer_reset(now_volume_view.hide_timer);
+        lv_timer_resume(now_volume_view.hide_timer);
+    }
+}
+
 static void refresh_now_volume_hud(int volume)
 {
     int minimum = sound_min(SOUND_VOLUME);
@@ -392,12 +405,12 @@ static void refresh_now_volume_hud(int volume)
     if(now_volume_view.applied_valid &&
        fill_height == now_volume_view.applied_fill_height) {
         set_now_volume_value(volume, minimum, range);
-        if(now_volume_view.hide_timer != NULL) {
-            lv_timer_set_period(
-                now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
-            lv_timer_reset(now_volume_view.hide_timer);
-            lv_timer_resume(now_volume_view.hide_timer);
-        }
+        /* Arm unconditionally: adjusting during the fade
+         * cancelled it above, but the timer that started
+         * the fade already fired and cleared itself, so
+         * only resetting an existing timer left the HUD
+         * on screen for good. */
+        arm_now_volume_hide_timer();
         return;
     }
     now_volume_view.applied_valid = true;
@@ -427,15 +440,7 @@ static void refresh_now_volume_hud(int volume)
      * the old and new fill/thumb/value rects; a whole-HUD
      * invalidate plus foreground move per wheel detent
      * only widens the repaint to the shadow and track. */
-    if(now_volume_view.hide_timer == NULL)
-        now_volume_view.hide_timer = lv_timer_create(
-            now_volume_hide_timer, NOW_VOLUME_HUD_MS, NULL);
-    else {
-        lv_timer_set_period(
-            now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
-        lv_timer_reset(now_volume_view.hide_timer);
-        lv_timer_resume(now_volume_view.hide_timer);
-    }
+    arm_now_volume_hide_timer();
 }
 
 static void begin_now_volume_hud_fade(void)

@@ -32,6 +32,8 @@ struct music_library_state {
     long scan_not_before;
     long loading_since;
     int loading_elapsed_shown;
+    int artwork_completed_shown;
+    int artwork_total_shown;
     char loading_detail_base[64];
 };
 
@@ -101,10 +103,16 @@ static void render_loading(void)
     lv_obj_set_width(title, 260);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 30, 132);
+    library.artwork_completed_shown = -1;
+    library.artwork_total_shown = -1;
     if(library.artwork_preparing) {
+        library.artwork_completed_shown =
+            crazypod_artwork_library_prime_completed();
+        library.artwork_total_shown =
+            crazypod_artwork_library_prime_total();
         snprintf(detail, sizeof(detail), CP_FMT("%d / %d albums"),
-                 crazypod_artwork_library_prime_completed(),
-                 crazypod_artwork_library_prime_total());
+                 library.artwork_completed_shown,
+                 library.artwork_total_shown);
     }
     else {
         snprintf(
@@ -379,12 +387,27 @@ bool crazypod_music_library_update(void)
     }
     if(library.artwork_preparing) {
         if(library.loading_detail != NULL) {
-            char progress[48];
+            int completed =
+                crazypod_artwork_library_prime_completed();
+            int total = crazypod_artwork_library_prime_total();
 
-            snprintf(progress, sizeof(progress), CP_FMT("%d / %d albums"),
-                     crazypod_artwork_library_prime_completed(),
-                     crazypod_artwork_library_prime_total());
-            CP_LV_LABEL_SET_TEXT(library.loading_detail, progress);
+            /* The 250 ms playback tick lands here while
+             * priming; an album takes far longer than one
+             * tick, and set_text reallocates and
+             * invalidates the label even when the counts
+             * have not moved. */
+            if(completed != library.artwork_completed_shown ||
+               total != library.artwork_total_shown) {
+                char progress[48];
+
+                library.artwork_completed_shown = completed;
+                library.artwork_total_shown = total;
+                snprintf(progress, sizeof(progress),
+                         CP_FMT("%d / %d albums"),
+                         completed, total);
+                CP_LV_LABEL_SET_TEXT(
+                    library.loading_detail, progress);
+            }
         }
         if(crazypod_artwork_library_prime_failed()) {
             library.artwork_preparing = false;
