@@ -386,31 +386,44 @@ static bool any_keyword(
     return false;
 }
 
+/* Names that only decoration carries. "chapter"
+ * or "title" alone is not here: a chapter-head
+ * illustration is real art and must show. */
+static const char *const strong_decorative_names[] = {
+    "logo", "ornament", "divider", "separator",
+    "fleuron", "dingbat", "spacer", "copyright",
+    "colophon", "publisher", "decoration",
+    "decorative", "chapter-title", "chapter_title",
+    "title-image", "title_image", "titlepage",
+    "title-page", "title_page", "header-image",
+    "header_image", "banner-title", "imprint",
+    "\xe5\x88\x86\xe9\x9a\x94", /* 分隔 */
+    "\xe8\x8a\xb1\xe8\xbe\xb9", /* 花边 */
+    "\xe7\x89\x88\xe6\x9d\x83", /* 版权 */
+    "\xe5\x87\xba\xe7\x89\x88\xe7\xa4\xbe", /* 出版社 */
+    "\xe8\xa3\x85\xe9\xa5\xb0", /* 装饰 */
+    "\xe7\xab\xa0\xe8\x8a\x82\xe6\xa0\x87\xe9\xa2\x98",
+    /* 章节标题 */
+    "\xe6\xa0\x87\xe9\xa2\x98\xe5\x9b\xbe", /* 标题图 */
+    "\xe5\x8d\xb7\xe9\xa6\x96", /* 卷首 */
+};
+
+/* A strong name hides regardless of pixel size, so
+ * the caller can skip probing (or, for a zip book's
+ * PNG, extracting) the image file entirely. */
+bool crazypod_epub_image_name_decorative(
+    const char *path, const char *alt)
+{
+    return any_keyword(
+        path, alt, strong_decorative_names,
+        sizeof(strong_decorative_names) /
+            sizeof(strong_decorative_names[0]));
+}
+
 bool crazypod_epub_image_decorative(
     const char *path, const char *alt,
     uint32_t offset, int width, int height)
 {
-    /* Names that only decoration carries. "chapter"
-     * or "title" alone is not here: a chapter-head
-     * illustration is real art and must show. */
-    static const char *const strong[] = {
-        "logo", "ornament", "divider", "separator",
-        "fleuron", "dingbat", "spacer", "copyright",
-        "colophon", "publisher", "decoration",
-        "decorative", "chapter-title", "chapter_title",
-        "title-image", "title_image", "titlepage",
-        "title-page", "title_page", "header-image",
-        "header_image", "banner-title", "imprint",
-        "\xe5\x88\x86\xe9\x9a\x94", /* 分隔 */
-        "\xe8\x8a\xb1\xe8\xbe\xb9", /* 花边 */
-        "\xe7\x89\x88\xe6\x9d\x83", /* 版权 */
-        "\xe5\x87\xba\xe7\x89\x88\xe7\xa4\xbe", /* 出版社 */
-        "\xe8\xa3\x85\xe9\xa5\xb0", /* 装饰 */
-        "\xe7\xab\xa0\xe8\x8a\x82\xe6\xa0\x87\xe9\xa2\x98",
-        /* 章节标题 */
-        "\xe6\xa0\x87\xe9\xa2\x98\xe5\x9b\xbe", /* 标题图 */
-        "\xe5\x8d\xb7\xe9\xa6\x96", /* 卷首 */
-    };
     /* Words decoration often carries but art can too;
      * they only hide with supporting geometry or a
      * chapter-head position. */
@@ -437,8 +450,7 @@ bool crazypod_epub_image_decorative(
     bool chapter_head = offset < 800;
     bool known = width > 0 && height > 0;
 
-    if(any_keyword(path, alt, strong,
-                   sizeof(strong) / sizeof(strong[0])))
+    if(crazypod_epub_image_name_decorative(path, alt))
         return true;
     if(known) {
         /* A rule or spacer strip, either way round. */

@@ -28,7 +28,8 @@
 
 /* --- fake filesystem (one chapter text file) --- */
 
-static char chapter_text[8192];
+static char chapter_text[200000];
+static size_t read_bytes;
 static size_t chapter_text_size;
 static int open_offset;
 static bool fail_rename;
@@ -52,6 +53,7 @@ ssize_t books_test_read(int fd, void *data, size_t size)
     available = chapter_text_size - (size_t)open_offset;
     if(size > available)
         size = available;
+    read_bytes += size;
     memcpy(data, chapter_text + open_offset, size);
     open_offset += (int)size;
     return (ssize_t)size;
@@ -198,11 +200,9 @@ bool crazypod_epub_ensure_chapter(
     return true;
 }
 
-bool crazypod_epub_ensure_range(uint32_t offset,
-                                uint32_t byte_count)
+bool crazypod_epub_offset_ready(uint32_t offset)
 {
     (void)offset;
-    (void)byte_count;
     return true;
 }
 
@@ -710,6 +710,39 @@ int main(void)
     assert(page.next == books[0].content_size);
     printf("txt encoding: bad GBK and truncated "
            "UTF-8 advance\n");
+
+    /* A pure-ASCII book is not read end to end to
+     * detect its encoding: the scan caps at 64 KiB,
+     * then the first page reads its own window. GBK
+     * after a long ASCII preamble inside the cap is
+     * still detected. */
+    chapter_reset();
+    for(i = 0; i < 15000; ++i)
+        chapter_add("0123456789");
+    books[0].content_size = (uint32_t)chapter_text_size;
+    book_text_encodings[0] = BOOK_TEXT_ENCODING_UNKNOWN;
+    book_utf8_bom[0] = false;
+    close_page_fd();
+    read_bytes = 0;
+    assert(read_page(0, &page));
+    assert(book_text_encodings[0] ==
+           BOOK_TEXT_ENCODING_UTF8);
+    assert(read_bytes <= 64 * 1024 + 1536);
+    printf("txt encoding: ascii scan read_bytes=%lu "
+           "of %lu\n", (unsigned long)read_bytes,
+           (unsigned long)chapter_text_size);
+    chapter_reset();
+    for(i = 0; i < 6000; ++i)
+        chapter_add("0123456789");
+    for(i = 0; i < 2500; ++i)
+        chapter_add("\xd6\xd0");
+    books[0].content_size = (uint32_t)chapter_text_size;
+    book_text_encodings[0] = BOOK_TEXT_ENCODING_UNKNOWN;
+    book_utf8_bom[0] = false;
+    close_page_fd();
+    assert(read_page(0, &page));
+    assert(book_text_encodings[0] ==
+           BOOK_TEXT_ENCODING_GBK);
 
     /* Restore the EPUB book for the state tests. */
     snprintf(books[0].path, sizeof(books[0].path),

@@ -676,7 +676,17 @@ static void reader_image_retain(void)
 static bool reader_image_needs_load(
     const struct crazypod_book_page_image *image)
 {
+    /* The image list belongs to the prepared book.
+     * After leaving the reader and preparing another
+     * book (its chapter list), the session image
+     * cannot decode against that book's sidecar:
+     * report no work instead of pending forever,
+     * waking the main loop every tick to retry a
+     * validation that cannot pass. Reopening the
+     * reader prepares its book again. */
     return image != NULL && image->present &&
+        crazypod_book_is_prepared(
+            crazypod_book_session_index()) &&
         crazypod_book_image_needs_load(
             crazypod_book_session_index(), image->offset);
 }

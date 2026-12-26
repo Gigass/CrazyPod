@@ -71,6 +71,11 @@ struct crazypod_book {
     bool favorite;
     bool details_loaded;
     bool probe_failed;
+    /* Package prepare failed once (damaged or
+     * encrypted): chapter lists render from this
+     * flag instead of re-extracting the package on
+     * every frame. A rescan retries. */
+    bool prepare_failed;
 };
 
 typedef void (*crazypod_book_progress_callback)(
@@ -165,10 +170,11 @@ bool crazypod_book_is_prepared(int index);
 bool crazypod_book_prepare(int index);
 bool crazypod_book_prepare_with_progress(
     int index, crazypod_book_progress_callback callback, void *context);
-/* Prepare plus extract the first ~20 pages from offset. */
-bool crazypod_book_prepare_at(
-    int index, uint32_t offset,
-    crazypod_book_progress_callback callback, void *context);
+/* True when opening at offset needs no chapter
+ * extraction (plain text, or the EPUB chapter is
+ * already cached), so the reader can open at once
+ * instead of behind the loading page. */
+bool crazypod_book_offset_ready(int index, uint32_t offset);
 /* One first-pages extraction slice (one chapter), for
  * the asynchronous opening flow. */
 bool crazypod_book_first_pages_step(

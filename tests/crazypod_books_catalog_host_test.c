@@ -37,6 +37,7 @@ static struct test_file library_temporary;
 static struct test_file library_backup;
 static struct test_file book_text;
 static int probe_call_count;
+static int prepare_call_count;
 static int catalog_write_count;
 static int fsync_call_count;
 static struct open_file handles[4];
@@ -241,11 +242,12 @@ bool crazypod_epub_prepare(
     const char *path, uint32_t size, uint32_t mtime,
     char *text_path, size_t text_path_size, uint32_t *text_size)
 {
-    (void)path;
     (void)size;
     (void)mtime;
     (void)text_path;
-    (void)text_path_size;
+    ++prepare_call_count;
+    if(strcmp(path, "/Books/Series.epub") == 0)
+        return false;
     if(text_path_size > 0)
         snprintf(text_path, text_path_size, "/cache/book.txt");
     if(text_size != NULL)
@@ -265,11 +267,9 @@ bool crazypod_epub_ensure_chapter(
     return true;
 }
 
-bool crazypod_epub_ensure_range(
-    uint32_t offset, uint32_t byte_count)
+bool crazypod_epub_offset_ready(uint32_t offset)
 {
     (void)offset;
-    (void)byte_count;
     return true;
 }
 
@@ -528,6 +528,16 @@ int main(void)
     assert(!crazypod_book_probe(1));
     assert(!crazypod_book_probe(1));
     assert(probe_call_count == 1);
+
+    /* A failed prepare is cached too: chapter lists
+     * render count/title per frame and must not
+     * re-extract a damaged package each time. */
+    prepare_call_count = 0;
+    assert(crazypod_book_chapter_count(1) == 0);
+    assert(crazypod_book_chapter_count(1) == 0);
+    assert(!crazypod_book_prepare(1));
+    assert(prepare_call_count == 1);
+    printf("prepare failure: cached, calls=1\n");
 
     directory_open_count = 0;
     crazypod_books_init();

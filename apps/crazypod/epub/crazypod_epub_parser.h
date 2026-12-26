@@ -53,5 +53,10 @@ bool crazypod_epub_png_header_interlaced(
 bool crazypod_epub_image_decorative(
     const char *path, const char *alt,
     uint32_t offset, int width, int height);
+/* Strong decorative name/alt alone (logo, divider,
+ * chapter-title art, ...): hides at any pixel size,
+ * so extraction need not probe the image file. */
+bool crazypod_epub_image_name_decorative(
+    const char *path, const char *alt);
 
 #endif

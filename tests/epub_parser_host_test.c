@@ -390,10 +390,19 @@ static bool test_directory_book(const char *root, const char *book)
        crazypod_epub_chapter_count() != 2)
         return false;
     /* Lazy: prepare must not extract chapter text yet;
-     * ensure_range extracts the first pages on demand. */
-    if(crazypod_epub_background_pending() != true ||
-       !crazypod_epub_ensure_range(0, 20 * 1024))
+     * first-pages slices extract it on demand. */
+    if(crazypod_epub_background_pending() != true)
         return false;
+    {
+        uint32_t ready = 0;
+        bool done = false;
+
+        while(!done) {
+            if(!crazypod_epub_first_pages_step(
+                   0, 2048, &ready, &done))
+                return false;
+        }
+    }
     {
         char chapter_text[MAX_PATH];
         uint32_t chapter_size = 0;
@@ -815,6 +824,18 @@ static bool test_image_classification(const char *root)
        crazypod_epub_image_name_supported("a.b/c") ||
        crazypod_epub_image_name_supported(""))
         return false;
+    /* Strong names hide without a header probe;
+     * weak/art names still need the geometry. */
+    if(!crazypod_epub_image_name_decorative(
+           "images/chapter-title.png", "") ||
+       !crazypod_epub_image_name_decorative(
+           "images/x.jpg", "publisher logo") ||
+       crazypod_epub_image_name_decorative(
+           "images/chapter-illus.jpg",
+           "Chapter illustration") ||
+       crazypod_epub_image_name_decorative(
+           "images/map.jpg", "Map"))
+        return false;
     {
         uint8_t header[29] = {
             137, 80, 78, 71, 13, 10, 26, 10,
@@ -1185,7 +1206,8 @@ int main(int argc, char **argv)
             fprintf(stderr, "selective reading cache failed\n");
             return 1;
         }
-        if(!crazypod_epub_ensure_range(0, 20 * 1024)) {
+        if(!crazypod_epub_ensure_chapter(
+               0, NULL, 0, NULL)) {
             fprintf(stderr, "first pages extraction failed\n");
             return 1;
         }
@@ -1256,6 +1278,54 @@ int main(int argc, char **argv)
                 return 1;
             }
         }
+    }
+    if(argc >= 3) {
+        /* A book replaced at the same path (new size
+         * and mtime) must not keep serving the old
+         * chapter cache, which is keyed by path hash
+         * alone. Poison the cached chapter, prepare
+         * under the new identity, and the chapter
+         * re-extracts from the package. */
+        char chapter_text[MAX_PATH];
+        uint32_t chapter_size = 0;
+        char head[16];
+        int chapter_fd;
+        ssize_t head_count;
+        struct stat source;
+
+        if(stat(argv[2], &source) != 0 ||
+           !crazypod_epub_offset_ready(0) ||
+           crazypod_epub_offset_ready(
+               (uint32_t)crazypod_epub_chapter_count() *
+                   CRAZYPOD_EPUB_CHAPTER_STRIDE) ||
+           !crazypod_epub_ensure_chapter(
+               0, chapter_text, sizeof(chapter_text),
+               &chapter_size) ||
+           chapter_size == 0 ||
+           !write_test_file(chapter_text, "STALE-STALE",
+                            11) ||
+           !crazypod_epub_prepare(
+               argv[2], (uint32_t)source.st_size + 1,
+               (uint32_t)source.st_mtime + 1,
+               chapter_text, sizeof(chapter_text),
+               &chapter_size) ||
+           crazypod_epub_offset_ready(0) ||
+           !crazypod_epub_ensure_chapter(
+               0, chapter_text, sizeof(chapter_text),
+               &chapter_size) ||
+           chapter_size <= 11 ||
+           !crazypod_epub_offset_ready(0))
+            return 1;
+        chapter_fd = open(chapter_text, O_RDONLY);
+        if(chapter_fd < 0)
+            return 1;
+        head_count = read(chapter_fd, head, sizeof(head));
+        close(chapter_fd);
+        if(head_count <= 0 ||
+           memcmp(head, "STALE", 5) == 0)
+            return 1;
+        printf("replaced book: stale chapter cache "
+               "dropped\n");
     }
     if(argc == 4) {
         if(!test_directory_book(argv[1], argv[3])) {
