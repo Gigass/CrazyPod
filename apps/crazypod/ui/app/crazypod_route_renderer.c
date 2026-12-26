@@ -184,6 +184,15 @@ static void render_menu(const struct route_state *state)
     int item_count = host.item_count(state);
     bool light = light_app_route(state);
     bool wide = light;   /* 音乐保留左右分栏 + 封面预览 */
+    /* Light lists have no preview pane, except the
+     * calendar title editor: its card shows the composed
+     * title and cursor help, so the full render must draw
+     * it too (the scroll-settle path already does, which
+     * is why the card used to appear only after
+     * scrolling). This mirrors the exception in
+     * crazypod_menu_preview_render(). */
+    bool preview = !wide ||
+        state->route == CALENDAR_ROUTE_TITLE_EDITOR;
     const struct crazypod_menu_screen_context context = {
         .parent = crazypod_shell_product_content(),
         .item_count = item_count,
@@ -215,10 +224,17 @@ static void render_menu(const struct route_state *state)
 
     if(!light)
         create_panel_backgrounds();
-    if(item_count <= 0 && !wide)
+    /* Empty lists draw the preview first so the empty
+     * state stays on top; with items the preview goes
+     * last, above the rows (the title-editor card
+     * overlays the wide list, as on the scroll path).
+     * animated stays false: a full render resets the
+     * preview motion state, so there is no entrance to
+     * animate from. */
+    if(item_count <= 0 && preview)
         crazypod_menu_preview_render(state, false);
     crazypod_menu_screen_render(state, &context);
-    if(item_count > 0 && !wide)
+    if(item_count > 0 && preview)
         crazypod_menu_preview_render(state, false);
 }
 
