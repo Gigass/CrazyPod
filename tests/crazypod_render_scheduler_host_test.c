@@ -42,7 +42,20 @@ int main(void)
         .render_route = render_route,
         .refresh_menu_rows = refresh_rows,
     };
+    /* Before composition config wires the host (a
+     * boot-deferred stage), scheduled work must drop
+     * quietly instead of dereferencing NULL callbacks,
+     * and must not fire stale after wiring. */
+    crazypod_render_scheduler_schedule_rows();
+    crazypod_render_scheduler_schedule_route(0);
+    crazypod_render_scheduler_schedule_preview(0);
+    crazypod_render_scheduler_refresh_rows();
+    crazypod_render_scheduler_service(1000);
+    assert(refreshes == 0 && previews == 0 && renders == 0);
     crazypod_render_scheduler_configure(&host);
+    crazypod_render_scheduler_refresh_rows();
+    crazypod_render_scheduler_service(1000);
+    assert(refreshes == 0 && previews == 0 && renders == 0);
     for(int i = 0; i < 16; ++i) {
         route.selected = i;
         crazypod_render_scheduler_schedule_rows();

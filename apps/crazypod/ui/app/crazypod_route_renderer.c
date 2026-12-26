@@ -179,9 +179,16 @@ static lv_obj_t *make_search_panel(
         CRAZYPOD_GLASS_TEXT_PANEL);
 }
 
+static int host_item_count(const struct route_state *state)
+{
+    /* Wired by boot-deferred composition config; an
+     * early render must not dereference a NULL host. */
+    return host.item_count != NULL ? host.item_count(state) : 0;
+}
+
 static void render_menu(const struct route_state *state)
 {
-    int item_count = host.item_count(state);
+    int item_count = host_item_count(state);
     bool light = light_app_route(state);
     bool wide = light;   /* 音乐保留左右分栏 + 封面预览 */
     /* Light lists have no preview pane, except the
@@ -244,7 +251,7 @@ static void render_music(const struct route_state *state)
         create_panel_backgrounds();
     if(crazypod_music_feature_render_special(
            crazypod_shell_product_content(), state,
-           host.metadata_font, host.item_count(state),
+           host.metadata_font, host_item_count(state),
            host.item_title, primary_color(), secondary_color(),
            COLOR_PANEL,
            crazypod_appearance_get()->highlight_style != 0,
@@ -365,7 +372,11 @@ void crazypod_route_renderer_render(
     bool transition)
 {
     const lv_image_dsc_t *menu_wallpaper;
-    bool book_reader = crazypod_route_registry_has_flag(
+    bool book_reader;
+
+    if(state == NULL)
+        return;
+    book_reader = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_BOOK_READER);
     bool fullscreen = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_FULLSCREEN);
@@ -395,6 +406,12 @@ void crazypod_route_renderer_render(
               CRAZYPOD_ROUTE_FLAG_DARK_STATUS)
             ? 0x0E0E0E : COLOR_WHITE;
     lv_obj_t *content = crazypod_shell_product_content();
+
+    /* The shell is created by boot-deferred composition
+     * config; before that there is no surface to render
+     * into and lv_obj_clean(NULL) would crash. */
+    if(content == NULL)
+        return;
 
     if(host.item_count != NULL) {
         int count = host.item_count(state);
@@ -498,6 +515,8 @@ void crazypod_route_renderer_render(
 
 void crazypod_route_renderer_prepare_loading(void)
 {
+    if(crazypod_shell_product_content() == NULL)
+        return;
     reset_feature_surfaces();
     lv_obj_clean(crazypod_shell_product_content());
     crazypod_status_bar_set_palette(

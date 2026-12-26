@@ -11,6 +11,7 @@
 void crazypod_desktop_native_reset(void);
 void crazypod_desktop_native_invalidate(bool discard_backdrop);
 void crazypod_desktop_native_invalidate_icons(void);
+bool crazypod_desktop_native_dirty(void);
 bool crazypod_desktop_native_prewarm_icon(
     int app_index, int icon_size);
 void crazypod_desktop_native_prepare_modal(void);
