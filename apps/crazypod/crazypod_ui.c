@@ -81,7 +81,6 @@
 #include "ui/presentation/crazypod_artwork_widget.h"
 #include "ui/presentation/crazypod_alpha_jump_hud.h"
 #include "ui/features/books/crazypod_books_feature.h"
-#include "ui/features/notes/crazypod_notes_feature.h"
 #include "ui/features/photos/crazypod_photos_feature.h"
 #include "ui/shell/crazypod_app_catalog.h"
 #include "ui/shell/crazypod_desktop.h"
@@ -471,13 +470,6 @@ static void render_current_route(bool transition)
     crazypod_music_library_begin(current_tick);
 }
 
-#ifdef SIMULATOR
-static void begin_note_composer(uint32_t id, bool resume_draft)
-{
-    crazypod_route_actions_begin_note(id, resume_draft);
-}
-#endif
-
 static void close_product(void)
 {
     bool captured;
@@ -602,60 +594,12 @@ static bool handle_confirmation(const struct route_state *state)
 {
     bool overlay =
         crazypod_choice_coordinator_owns_route_state(state);
-    struct crazypod_notes_confirmation_result notes =
-        crazypod_notes_feature_confirm(
-            state, crazypod_ui_routes_depth() +
-                (overlay ? 2 : 0));
     struct crazypod_books_confirmation_result books;
     struct crazypod_organizer_confirmation_result organizer;
 
     if(crazypod_route_actions_confirm_photos(
            state, current_tick))
         return true;
-    if(notes.handled) {
-        if(!notes.succeeded) {
-            if(overlay)
-                crazypod_choice_coordinator_show_receipt(
-                    CP_TR("Failed"), false,
-                    current_tick, false);
-            else
-                render_current_route(false);
-            if(!overlay)
-                crazypod_choice_coordinator_show_receipt(
-                    CP_TR("Failed"), false,
-                    current_tick, false);
-            return true;
-        }
-        if(notes.navigation ==
-           CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU) {
-            crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-        }
-        else if(notes.navigation ==
-                CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU_SHOW_DELETED) {
-            crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-            crazypod_ui_routes_push(NOTES_ROUTE_DELETED, -1, 0);
-        }
-        else if(notes.navigation ==
-                CRAZYPOD_NOTES_CONFIRMATION_TRUNCATE)
-            crazypod_ui_routes_truncate(notes.depth);
-        if(overlay) {
-            bool deleted =
-                state->route != NOTES_ROUTE_DISCARD_CONFIRM;
-
-            crazypod_choice_coordinator_show_receipt(
-                deleted ? CP_TR("Deleted") : CP_TR("Done"),
-                true, current_tick, true);
-        }
-        else {
-            render_current_route(true);
-            crazypod_choice_coordinator_show_receipt(
-                state->route != NOTES_ROUTE_DISCARD_CONFIRM
-                    ? CP_TR("Deleted") : CP_TR("Done"),
-                true, current_tick, false);
-        }
-        return true;
-    }
-
     books = crazypod_books_feature_confirm(state);
     if(books.handled) {
         if(books.deleted) {
@@ -924,7 +868,6 @@ static bool simulator_prepare_snapshot(void)
         .render = render_current_route,
         .activate_selected = activate_selected,
         .move_selection = move_selected,
-        .begin_note_composer = begin_note_composer,
         .show_calendar_day =
             crazypod_route_actions_show_calendar_day,
     };

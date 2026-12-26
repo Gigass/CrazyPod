@@ -185,7 +185,6 @@ crazypod/ui/shell/crazypod_home_actions.c
 crazypod/ui/shell/crazypod_home_input.c
 crazypod/ui/features/music/crazypod_music_activation.c
 crazypod/ui/features/music/crazypod_music_input.c
-crazypod/ui/features/notes/crazypod_notes_confirmation.c
 crazypod/ui/features/notes/crazypod_notes_input.c
 crazypod/ui/features/books/crazypod_book_reader_input.c
 crazypod/ui/features/organizer/crazypod_organizer_confirmation.c
@@ -223,7 +222,6 @@ crazypod/ui/presentation/crazypod_hold_feedback.c
 crazypod/ui/presentation/crazypod_empty_state.c
 crazypod/ui/features/photos/crazypod_photos_preview.c
 crazypod/ui/shell/crazypod_extras_preview.c
-crazypod/ui/features/notes/crazypod_notes_preview.c
 crazypod/ui/features/organizer/crazypod_utility_preview.c
 crazypod/ui/features/music/crazypod_music_item_preview.c
 crazypod/crazypod_ui.c

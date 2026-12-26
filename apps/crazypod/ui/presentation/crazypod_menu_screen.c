@@ -138,11 +138,11 @@ void crazypod_menu_screen_render(
                 LV_SYMBOL_FILE,
                 CP_TR("No Mini Apps"),
                 CP_TR("Copy a CPK directly to /MiniApps."));
-        else if(state->route == NOTES_ROUTE_DELETED)
+        else if(state->route == NOTES_ROUTE_MENU)
             render_empty(context, wide,
                 LV_SYMBOL_EDIT,
-                CP_TR("Deleted Is Empty"),
-                CP_TR("Deleted notes can be restored from here."));
+                CP_TR("No Notes"),
+                CP_TR("Add TXT or MD files to /Notes."));
         else if(state->route == BOOKS_ROUTE_LIBRARY)
             render_empty(context, wide,
                 LV_SYMBOL_FILE,

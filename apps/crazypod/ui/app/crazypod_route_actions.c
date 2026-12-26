@@ -265,40 +265,11 @@ static void play_selected_track(struct route_state *state)
     }
 }
 
-void crazypod_route_actions_begin_note(
-    uint32_t id, bool resume_draft)
-{
-    crazypod_notes_feature_begin_editor(id, resume_draft);
-    crazypod_route_actions_push_selected(
-        NOTES_ROUTE_COMPOSER, -1, 0);
-}
-
 static void open_note_reader(uint32_t id)
 {
     crazypod_notes_feature_load_reader(id);
     crazypod_route_actions_push_selected(
         NOTES_ROUTE_READER, (int)id, 0);
-}
-
-void crazypod_route_actions_service_notes(void)
-{
-    crazypod_notes_feature_service_editor();
-}
-
-static void commit_note_editor(void)
-{
-    bool transaction = overlay_dispatch;
-    uint32_t id = crazypod_notes_feature_commit_editor();
-
-    if(id == 0) {
-        transaction_failed();
-        return;
-    }
-    crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-    open_note_reader(id);
-    if(!transaction)
-        crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, current_tick, false);
 }
 
 static void begin_calendar_editor(uint32_t id, int date)
@@ -451,13 +422,6 @@ static void preset_deleted(void)
     transaction_render(false);
 }
 
-static void pop_note_composer(void)
-{
-    crazypod_route_actions_pop();
-    if(current_route()->route == NOTES_ROUTE_COMPOSER)
-        crazypod_route_actions_pop();
-}
-
 static void action_pop(void)
 {
     bool renamed = current_route() != NULL &&
@@ -471,22 +435,6 @@ static void action_pop(void)
     if(renamed)
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Saved"), true, current_tick, false);
-}
-
-static bool transition_needs_receipt(
-    const struct route_state *state)
-{
-    return state != NULL &&
-        ((state->route == NOTES_ROUTE_EXIT_ACTIONS &&
-          (state->selected == 0 || state->selected == 1)) ||
-         (state->route == NOTES_ROUTE_ACTIONS &&
-          state->selected == 2));
-}
-
-static void reset_open_note_reader(uint32_t id)
-{
-    crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-    open_note_reader(id);
 }
 
 static bool activate_music(
@@ -558,15 +506,8 @@ static bool activate_domain(
     if(feature->id == CRAZYPOD_FEATURE_NOTES) {
         const struct crazypod_notes_activation_host actions = {
             .render = transaction_render,
-            .operation_failed = transaction_failed,
             .push = crazypod_route_actions_push,
-            .pop = action_pop,
-            .pop_composer = pop_note_composer,
-            .open_composer =
-                crazypod_route_actions_begin_note,
             .open_reader = open_note_reader,
-            .reset_open_reader = reset_open_note_reader,
-            .commit_editor = commit_note_editor,
         };
 
         return crazypod_notes_feature_activate(
@@ -767,26 +708,11 @@ void crazypod_route_actions_activate_overlay_state(
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Failed"), false, now, false);
     }
-    else if(overlay_transition &&
-            transition_needs_receipt(&state)) {
-        crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
-    }
     else if(overlay_transition) {
         crazypod_choice_coordinator_dismiss(false);
         host.render(true);
     }
     else if(overlay_changed) {
-        if(state.route == NOTES_ROUTE_DELETED_ACTIONS) {
-            struct route_state *parent = current_route();
-            int count = parent != NULL
-                ? host.item_count(parent) : 0;
-
-            if(parent != NULL &&
-               parent->route == NOTES_ROUTE_DELETED &&
-               parent->selected >= count)
-                parent->selected = count > 0 ? count - 1 : 0;
-        }
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Saved"), true, now, true);
     }

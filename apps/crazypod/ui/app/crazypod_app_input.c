@@ -18,7 +18,6 @@
 #include "../../crazypod_screenshot.h"
 #include "../features/books/crazypod_books_feature.h"
 #include "../features/music/crazypod_music_feature.h"
-#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
 #include "../navigation/crazypod_alpha_jump.h"
 #include "../navigation/crazypod_input_event.h"
@@ -1201,7 +1200,6 @@ void crazypod_app_input_handle(
         bool list_route =
             state->route == MUSIC_ROUTE_SEARCH ||
             state->route == NOTES_ROUTE_SEARCH ||
-            state->route == NOTES_ROUTE_COMPOSER ||
             state->route == CALENDAR_ROUTE_EDITOR ||
             state->route == CALENDAR_ROUTE_TITLE_EDITOR;
 
@@ -1266,13 +1264,7 @@ void crazypod_app_input_handle(
     }
     else if(base == BUTTON_PLAY) {
         crazypod_alpha_jump_reset(&alpha_jump);
-        if(state->route == NOTES_ROUTE_COMPOSER &&
-           !repeated) {
-        crazypod_notes_feature_toggle_editor_field();
-            host.render(false);
-        }
-        else
-            host.toggle_playback();
+        host.toggle_playback();
     }
 }
 
