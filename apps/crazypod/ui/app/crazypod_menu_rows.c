@@ -57,39 +57,58 @@ bool crazypod_menu_rows_refresh(const struct route_state *state)
     start = crazypod_ui_menu_window_start(
         count, state->selected, visible_rows);
 
-    for(row = 0; row < VISIBLE_ROWS_DARK; ++row) {
-        int index = start + row;
-        bool visible = row < visible_rows && index < count;
-        bool selected = visible && index == state->selected;
-        enum crazypod_menu_icon icon = visible
-            ? crazypod_route_query_item_icon(state, index)
-            : CRAZYPOD_MENU_ICON_NONE;
-        const char *marker_text =
-            visible && crazypod_route_query_item_is_current(state, index)
-                ? LV_SYMBOL_OK :
-            light ? "" :
-            selected ? LV_SYMBOL_PLAY :
-            state->route == MUSIC_ROUTE_SEARCH ? "" : LV_SYMBOL_BULLET;
+    /* Hoisted out of the row loop: these getters
+     * cannot change mid-refresh, so querying them
+     * per row was repeat work on every scroll step.
+     * Rows at or past visible_rows are never bound
+     * by this route's full render, so the loop
+     * stops there instead of refreshing a phantom
+     * sixth row on light lists. */
+    {
+        const char *search_query =
+            crazypod_music_search_query();
+        bool stopwatch_running =
+            crazypod_organizer_feature_stopwatch_running();
+        bool workout_running =
+            crazypod_organizer_feature_workout_running();
 
-        crazypod_menu_list_refresh_row(
-            row, visible,
-            visible ? crazypod_route_query_item_title(
-                state, index, crazypod_music_search_query(),
-                crazypod_organizer_feature_stopwatch_running(),
-                crazypod_organizer_feature_workout_running()) : "",
-            visible ? crazypod_route_query_item_detail(
-                state, index) : "",
-            selected, light,
-            selected ? 255 : 195,
-            light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
-            /* Match the full render exactly: music dark
-             * rows use the fixed panel highlight, light
-             * rows the shallow selected fill, no gradient. */
-            light ? COLOR_LIGHT_SELECTED : 0x26262C,
-            light ? COLOR_LIGHT_SELECTED : 0x26262C,
-            false,
-            icon, selected ? 255 : 170,
-            marker_text, selected ? 205 : 140);
+        for(row = 0; row < visible_rows; ++row) {
+            int index = start + row;
+            bool visible = row < visible_rows && index < count;
+            bool selected = visible && index == state->selected;
+            enum crazypod_menu_icon icon = visible
+                ? crazypod_route_query_item_icon(state, index)
+                : CRAZYPOD_MENU_ICON_NONE;
+            const char *marker_text =
+                visible && crazypod_route_query_item_is_current(state, index)
+                    ? LV_SYMBOL_OK :
+                light ? "" :
+                selected ? LV_SYMBOL_PLAY :
+                state->route == MUSIC_ROUTE_SEARCH ? "" : LV_SYMBOL_BULLET;
+
+            crazypod_menu_list_refresh_row(
+                row, visible,
+                visible ? crazypod_route_query_item_title(
+                    state, index, search_query,
+                    stopwatch_running, workout_running) : "",
+                /* Dark lists bind no detail label and the
+                 * detail query returns NULL for them;
+                 * skip the per-row dispatch. */
+                visible && light
+                    ? crazypod_route_query_item_detail(state, index)
+                    : "",
+                selected, light,
+                selected ? 255 : 195,
+                light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+                /* Match the full render exactly: music dark
+                 * rows use the fixed panel highlight, light
+                 * rows the shallow selected fill, no gradient. */
+                light ? COLOR_LIGHT_SELECTED : 0x26262C,
+                light ? COLOR_LIGHT_SELECTED : 0x26262C,
+                false,
+                icon, selected ? 255 : 170,
+                marker_text, selected ? 205 : 140);
+        }
     }
     {
         int thumb_height = 0;

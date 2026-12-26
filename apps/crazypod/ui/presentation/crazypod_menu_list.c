@@ -182,6 +182,35 @@ static void row_state_store(
         state->marker, sizeof(state->marker), marker_text);
 }
 
+void crazypod_menu_list_seed_row(
+    int row, bool visible, const char *title, const char *detail,
+    bool selected, bool light,
+    lv_opa_t label_opa, uint32_t panel_color, uint32_t primary_color,
+    uint32_t secondary_color, bool gradient,
+    enum crazypod_menu_icon icon,
+    lv_opa_t icon_opa, const char *marker_text, lv_opa_t marker_opa)
+{
+    if(row < 0 || row >= CRAZYPOD_MENU_LIST_ROWS ||
+       view.rows[row] == NULL)
+        return;
+    row_state_store(
+        &view.applied[row], visible,
+        title != NULL ? title : "",
+        detail != NULL ? detail : "",
+        selected, light, label_opa, panel_color,
+        primary_color, secondary_color, gradient, icon,
+        icon_opa, marker_text != NULL ? marker_text : "",
+        marker_opa);
+}
+
+void crazypod_menu_list_seed_scroll(int y, int height, bool visible)
+{
+    view.scroll_valid = true;
+    view.scroll_y = y;
+    view.scroll_height = height;
+    view.scroll_visible = visible;
+}
+
 /* No selected fill, so selected text keeps the theme
  * ink in both themes. */
 static uint32_t row_text_ink(
@@ -320,14 +349,18 @@ void crazypod_menu_list_refresh_row(
     /* One selected style for full and incremental
      * renders, in every app and both themes: the
      * small accent bar only. No fill block, no
-     * border, no shadow. Apply the bar and the
-     * transparent background on every changed row,
-     * not gated on the cached previous state: the
-     * cache can disagree with the objects the full
-     * render just built, and a gated toggle then
-     * leaves the bar out of sync with the selection.
-     * Unchanged rows already returned above, so this
-     * still repaints only rows that actually moved. */
+     * border, no shadow. The bar flag setters
+     * early-return when the flag is already right,
+     * so toggling unconditionally cannot desync it
+     * from the selection. The five constant box
+     * styles are different: LVGL style setters do
+     * not short-circuit, each one refreshes style
+     * and invalidates the row. They only need
+     * applying when this row was never applied or
+     * was hidden (full): a visible row already
+     * carries them from its full render (seeded
+     * into the applied state) or an earlier refresh,
+     * and nothing else restyles the row box. */
     if(view.bars[row] != NULL) {
         if(selected)
             lv_obj_remove_flag(
@@ -335,11 +368,13 @@ void crazypod_menu_list_refresh_row(
         else
             lv_obj_add_flag(view.bars[row], LV_OBJ_FLAG_HIDDEN);
     }
-    lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
-    lv_obj_set_style_border_width(box, 0, 0);
-    lv_obj_set_style_shadow_width(box, 0, 0);
-    lv_obj_set_style_shadow_opa(box, LV_OPA_TRANSP, 0);
+    if(full) {
+        lv_obj_set_style_bg_opa(box, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_grad_dir(box, LV_GRAD_DIR_NONE, 0);
+        lv_obj_set_style_border_width(box, 0, 0);
+        lv_obj_set_style_shadow_width(box, 0, 0);
+        lv_obj_set_style_shadow_opa(box, LV_OPA_TRANSP, 0);
+    }
 
     if(view.circles[row] != NULL) {
         const lv_image_dsc_t *asset =
@@ -391,7 +426,11 @@ void crazypod_menu_list_refresh_row(
         }
     }
     if(view.markers[row] != NULL) {
-        if(strcmp(lv_label_get_text(view.markers[row]),
+        /* A previously applied row's marker text is the
+         * cached one; only a full row may disagree with
+         * the object the full render built. */
+        if(strcmp(full ? lv_label_get_text(view.markers[row])
+                       : previous.marker,
                   marker_text) != 0)
             CP_LV_LABEL_SET_TEXT(view.markers[row], marker_text);
         if(full || previous.marker_opa != marker_opa)
