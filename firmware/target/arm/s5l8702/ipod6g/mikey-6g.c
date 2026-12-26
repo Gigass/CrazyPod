@@ -49,6 +49,7 @@
 #include "kernel.h"
 #include "thread.h"
 #include "button.h"
+#include "powermgmt.h"
 #include "i2c-s5l8702.h"
 #include "mikey-target.h"
 
@@ -279,7 +280,15 @@ static void mikey_thread(void)
             naks = 0;
             mikey_decode_reset(&decode);
             mikey_btn = BUTTON_NONE;
-            sleep(HZ/2);   /* nothing to poll, check back at leisure */
+            /* Nothing to poll, check back at leisure.  In
+             * deep idle (locked, backlight off) insertion
+             * is still reported at once by the button tick;
+             * only remote readiness may wait out this
+             * longer check, so stretch it.  With headphones
+             * in, the 50 Hz poll below stays: volume edge
+             * events are only readable for ~100 ms and the
+             * remote is a wake path while locked. */
+            sleep(powermgmt_deep_idle() ? 2*HZ : HZ/2);
             continue;
         }
 

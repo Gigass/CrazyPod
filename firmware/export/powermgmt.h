@@ -171,6 +171,14 @@ bool get_sleep_timer_active(void);
 int get_sleep_timer(void);
 void set_keypress_restarts_sleep_timer(bool enable);
 void handle_auto_poweroff(void);
+/* Hold the idle auto-poweroff countdown at zero (lock screen
+ * up).  The low battery force shutdown and the sleep timer
+ * are not affected. */
+void powermgmt_set_idle_poweroff_inhibited(bool inhibited);
+/* Locked with the backlight off: the power thread may sample
+ * the battery at a reduced rate (see power-idle-policy.h). */
+void powermgmt_set_deep_idle(bool deep_idle);
+bool powermgmt_deep_idle(void);
 void set_car_adapter_mode(bool setting);
 void reset_poweroff_timer(void);
 void cancel_shutdown(void);

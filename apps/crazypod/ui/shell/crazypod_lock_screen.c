@@ -12,6 +12,7 @@
 #include "file.h"
 #include "kernel.h"
 #include "lcd.h"
+#include "powermgmt.h"
 #include "system.h"
 #include "timefuncs.h"
 
@@ -819,6 +820,9 @@ void crazypod_lock_screen_show(bool turn_display_off)
        lock_state.callbacks.lock_inhibited())
         return;
     lock_state.locked = true;
+    /* Locked and put away must not idle-poweroff; the low
+     * battery force shutdown in powermgmt is unaffected. */
+    powermgmt_set_idle_poweroff_inhibited(true);
     if(lock_state.callbacks.lock_shown != NULL)
         lock_state.callbacks.lock_shown();
 #ifdef HAVE_WHEEL_POSITION
@@ -850,6 +854,8 @@ static void finish_unlock(bool animate_transition)
         lock_state.callbacks.begin_unlock_transition();
 
     lock_state.locked = false;
+    powermgmt_set_idle_poweroff_inhibited(false);
+    powermgmt_set_deep_idle(false);
 #ifdef HAVE_WHEEL_POSITION
     wheel_set_backlight_on_touch(true);
 #endif

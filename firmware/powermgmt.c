@@ -34,6 +34,7 @@
 #include "usb.h"
 #include "powermgmt.h"
 #include "battery-level-filter.h"
+#include "power-idle-policy.h"
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -126,6 +127,27 @@ static int shutdown_timeout = 0;
 void handle_auto_poweroff(void);
 static int poweroff_timeout = 0;
 static long last_event_tick = 0;
+/* Set by the UI: lock screen up / locked with backlight off.
+ * Plain flags read by the power thread; a torn or one-step
+ * stale read only shifts a sampling step or the idle
+ * countdown by one step. */
+static volatile bool idle_poweroff_inhibited = false;
+static volatile bool deep_idle = false;
+
+void powermgmt_set_idle_poweroff_inhibited(bool inhibited)
+{
+    idle_poweroff_inhibited = inhibited;
+}
+
+void powermgmt_set_deep_idle(bool idle)
+{
+    deep_idle = idle;
+}
+
+bool powermgmt_deep_idle(void)
+{
+    return deep_idle;
+}
 
 #if BATTERY_CAPACITY_INC > 0
 static int battery_capacity = BATTERY_CAPACITY_DEFAULT;
@@ -830,12 +852,42 @@ static void collect_power_history(void)
  * Monitor the presence of a charger and perform critical frequent steps
  * such as running the battery voltage filter.
  */
-static inline void power_thread_step(void)
+/* How long the power thread sleeps before its next step.
+ * Deep idle stretches the step (see power-idle-policy.h);
+ * the caller passes the slept ticks back to
+ * power_thread_step() so the shutdown deadline still counts
+ * real time, not steps. */
+static int power_thread_step_ticks(void)
+{
+    int audio_stat = audio_status();
+    bool charging = false;
+    /* Without a voltage reading these stay 0, which the
+     * policy treats as low battery: never stretch. */
+    int voltage_mv = 0;
+    int disksafe_mv = 0;
+
+#if CONFIG_CHARGING
+    charging = charger_input_state != NO_CHARGER;
+#endif
+#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE) && \
+    (BATTERY_CAPACITY_DEFAULT > 0)
+    voltage_mv = voltage_now;
+    disksafe_mv = battery_level_disksafe;
+#endif
+    return power_idle_step_ticks(
+        deep_idle, charging,
+        (audio_stat & (AUDIO_STATUS_PLAY |
+                       AUDIO_STATUS_RECORD)) != 0,
+        shutdown_timeout != 0, percent_now,
+        voltage_mv, disksafe_mv, HZ);
+}
+
+static inline void power_thread_step(int slept_ticks)
 {
     /* If the power off timeout expires, the main thread has failed
        to shut down the system, and we need to force a power off */
     if (shutdown_timeout) {
-        shutdown_timeout -= POWER_THREAD_STEP_TICKS;
+        shutdown_timeout -= slept_ticks;
 
         if (shutdown_timeout <= 0)
             power_off();
@@ -858,6 +910,12 @@ static inline void power_thread_step(void)
      * and the shutdown decision (EMA voltage below the shutoff
      * level, no added delay) is only as good as its last sample.
      * Near empty the fast EMA path tracks the voltage closely.
+     * Deep idle (locked, backlight off, not playing, not
+     * charging, battery not low) stretches the step to 2 s:
+     * the sample is never skipped or frozen, it just arrives
+     * less often while the voltage is effectively static, and
+     * the low-battery threshold above restores 2 Hz before
+     * the shutoff level is anywhere near.
      */
 #if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE) && \
     (BATTERY_CAPACITY_DEFAULT > 0)
@@ -935,10 +993,12 @@ static void power_thread(void)
 #endif /* CONFIG_CHARGING */
         {
             /* Steady state */
-            sleep(POWER_THREAD_STEP_TICKS);
+            int step_ticks = power_thread_step_ticks();
+
+            sleep(step_ticks);
 
             /* Do common power tasks */
-            power_thread_step();
+            power_thread_step(step_ticks);
         }
 
         /* Perform target tasks */
@@ -1338,47 +1398,53 @@ static void handle_sleep_timer(void)
  * 2) The charger is connected
  * 3) We are recording, or recording with pause
  * 4) The radio is playing
+ * 5) The lock screen is up: putting the device away locked
+ *    must not power it off for being unused.  The countdown
+ *    is held at zero, so the full timeout applies after
+ *    unlocking.  Case 3 above (low battery) and an
+ *    explicitly set sleep timer still shut off while locked.
  */
 void handle_auto_poweroff(void)
 {
 #ifndef BOOTLOADER
-    long timeout = poweroff_timeout*60*HZ;
     int audio_stat = audio_status();
-    long tick = current_tick;
-
-    /*
-     * Inhibit shutdown as long as the charger is plugged in.  If it is
-     * unplugged, wait for a timeout period and then shut down.
-     */
-    if (audio_stat == AUDIO_STATUS_PLAY
+    bool playing_or_charging =
+        audio_stat == AUDIO_STATUS_PLAY
 #if CONFIG_CHARGING
         || charger_input_state == CHARGER
 #endif
-    ) {
-        last_event_tick = current_tick;
-    }
+        ;
+    bool audio_idle =
+        (audio_stat == 0 ||
+         audio_stat == (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE))
+#if CONFIG_TUNER
+        && !(get_radio_status() & FMRADIO_PLAYING)
+#endif
+        ;
+    long last_disk_activity_tick =
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+        last_event_tick;
+#else
+        storage_last_disk_activity();
+#endif
+    enum power_idle_auto_poweroff decision =
+        power_idle_auto_poweroff_decide(
+            idle_poweroff_inhibited, playing_or_charging,
+            poweroff_timeout, usb_inserted(), audio_idle,
+            current_tick, last_event_tick,
+            last_disk_activity_tick, HZ);
 
+    if (decision == POWER_IDLE_POWEROFF_RESET_TIMER)
+        last_event_tick = current_tick;
+
+    /* Low battery protection is never inhibited. */
     if (!shutdown_timeout && query_force_shutdown()) {
         backlight_on();
         sys_poweroff();
     }
 
-    if (timeout &&
-#if CONFIG_TUNER
-        !(get_radio_status() & FMRADIO_PLAYING) &&
-#endif
-        !usb_inserted() &&
-        (audio_stat == 0 ||
-         audio_stat == (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)))
-    {
-        if (TIME_AFTER(tick, last_event_tick + timeout)
-#if !(CONFIG_PLATFORM & PLATFORM_HOSTED)
-            && TIME_AFTER(tick, storage_last_disk_activity() + timeout)
-#endif
-        ) {
-            sys_poweroff();
-        }
-    }
+    if (decision == POWER_IDLE_POWEROFF_NOW)
+        sys_poweroff();
 
     if (sleeptimer_active)
         handle_sleep_timer();
