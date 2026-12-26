@@ -36,9 +36,10 @@ void crazypod_notes_init(void);
 /*
  * Migrates legacy notes if needed, then scans /Notes
  * and caches the list (newest modification first, title
- * ascending on ties). Call when entering Notes; list,
- * search and reader then use the cache without touching
- * the disk again.
+ * ascending on ties; at most 128 notes, the newest
+ * ones). Call when entering Notes; list, search and
+ * reader then use the cache without touching the disk
+ * again.
  */
 void crazypod_notes_scan(void);
 int crazypod_notes_count(void);
@@ -50,7 +51,10 @@ const struct crazypod_note *crazypod_notes_search_get(
 /*
  * Segmented reading: the body is streamed in small
  * chunks, never loaded whole, so notes well past 64 KiB
- * read with bounded memory.
+ * read with bounded memory. A UTF-8 BOM is skipped and
+ * LF, CRLF and lone-CR line endings all read as '\n'.
+ * Counting lines also records line checkpoints, so
+ * paging either way re-reads only a few lines.
  */
 int crazypod_note_line_count(uint32_t id);
 bool crazypod_note_read_window(

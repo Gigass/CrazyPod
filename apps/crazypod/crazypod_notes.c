@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -25,6 +26,23 @@
 #define NOTES_MAX 128
 #define NOTES_PATH_SIZE 288
 #define NOTES_CHUNK_SIZE 1024
+/* Body search reads bigger chunks than the reader: its
+ * window is static, not stack, and sequential reads are
+ * the whole cost. The carry area holds a query that
+ * spans a chunk boundary. */
+#define NOTES_SEARCH_CHUNK_SIZE 4096
+#define NOTES_SEARCH_CARRY_SIZE 512
+/* Migration scratch file: a fixed hidden name, so a
+ * user's own "<note>.txt.tmp" is never truncated. The
+ * scan skips dotfiles, so it never shows as a note. */
+#define NOTES_MIGRATE_TMP_PATH \
+    NOTES_DIRECTORY "/.crazypod-migrate.tmp"
+/* Line checkpoints recorded while counting lines: the
+ * byte offset of every 32nd line, halving (stride
+ * doubling) when the table fills, so paging backwards
+ * never rescans from the file head. */
+#define NOTES_CHECKPOINT_MAX 256
+#define NOTES_CHECKPOINT_STRIDE 32
 /* Legacy on-disk formats, read only for migration. */
 #define LEGACY_MAGIC 0x43504e54u
 #define LEGACY_DRAFT_MAGIC 0x43504452u
@@ -70,17 +88,35 @@ static int search_cache_count = -1;
 static unsigned scan_generation;
 static unsigned search_cache_generation;
 /* Reader caches: line count and the byte offset of a
- * known line, so paging forward scans only the lines
- * crossed instead of restarting at the file head. */
+ * known line, so paging scans only the lines crossed
+ * instead of restarting at the file head. Keys include
+ * the file name: ids are reassigned on every scan, and
+ * a different note can reuse an id with the same size
+ * and mtime (FAT mtimes have two-second granularity). */
 static uint32_t line_count_id;
 static uint32_t line_count_size;
 static uint32_t line_count_mtime;
+static char line_count_name[CRAZYPOD_NOTE_NAME_SIZE];
 static int line_count_value;
 static uint32_t window_cache_id;
 static uint32_t window_cache_size;
 static uint32_t window_cache_mtime;
+static char window_cache_name[CRAZYPOD_NOTE_NAME_SIZE];
 static int window_cache_line;
 static uint32_t window_cache_offset;
+/* Checkpoints share the line-count key: they are built
+ * by the same scan that counts the lines. Entry i is
+ * the byte offset where line i * checkpoint_stride
+ * starts. */
+static uint32_t checkpoint_offsets[NOTES_CHECKPOINT_MAX];
+static int checkpoint_count;
+static int checkpoint_stride;
+/* Set once a migration pass succeeds this boot, even
+ * if the marker file could not be written: re-entering
+ * Notes must not re-read every migrated file for the
+ * identical-content check. A failed pass still retries
+ * on the next entry, as before. */
+static bool migration_settled;
 
 static bool read_exact(int fd, void *buffer, size_t size)
 {
@@ -140,24 +176,95 @@ static char fold_ascii(char value)
         ? (char)(value - 'A' + 'a') : value;
 }
 
-static bool contains_text(const char *text, const char *query)
+static bool match_at(
+    const char *text, const char *query, size_t query_length)
 {
-    const char *start;
+    size_t i;
 
-    if(query == NULL || query[0] == '\0')
+    for(i = 0; i < query_length; ++i) {
+        char value = text[i] == '\0' ? ' ' : text[i];
+
+        if(fold_ascii(value) != fold_ascii(query[i]))
+            return false;
+    }
+    return true;
+}
+
+/*
+ * Case-insensitive (ASCII) substring search over a
+ * byte range. NUL bytes in the text match a space in
+ * the query, as the old NUL-to-space pass made them;
+ * taking a length removes that extra pass over every
+ * search chunk.
+ */
+static bool contains_bytes(
+    const char *text, size_t length,
+    const char *query, size_t query_length)
+{
+    size_t last_start;
+    size_t start;
+    char first;
+
+    if(query_length == 0)
         return true;
-    for(start = text; *start != '\0'; ++start) {
-        const char *left = start;
-        const char *right = query;
-        while(*left != '\0' && *right != '\0' &&
-              fold_ascii(*left) == fold_ascii(*right)) {
-            ++left;
-            ++right;
+    if(query_length > length)
+        return false;
+    last_start = length - query_length;
+    first = query[0];
+    if(!((first >= 'a' && first <= 'z') ||
+         (first >= 'A' && first <= 'Z') || first == ' ')) {
+        /* One exact byte to skip to (CJK lead byte,
+         * digit, punctuation): memchr is word-wide. */
+        const char *cursor = text;
+
+        for(;;) {
+            const char *hit = memchr(
+                cursor, (unsigned char)first,
+                (size_t)(text + last_start + 1 - cursor));
+
+            if(hit == NULL)
+                return false;
+            if(match_at(hit, query, query_length))
+                return true;
+            cursor = hit + 1;
         }
-        if(*right == '\0')
+    }
+    for(start = 0; start <= last_start; ++start) {
+        char value = text[start] == '\0' ? ' ' : text[start];
+
+        if(fold_ascii(value) == fold_ascii(first) &&
+           match_at(text + start, query, query_length))
             return true;
     }
     return false;
+}
+
+static bool contains_text(const char *text, const char *query)
+{
+    if(query == NULL || query[0] == '\0')
+        return true;
+    return contains_bytes(
+        text, strlen(text), query, strlen(query));
+}
+
+/* Read until the buffer is full or EOF; -1 on error.
+ * A short read is not EOF, so callers comparing two
+ * files must not treat it as one. */
+static ssize_t read_fill(int fd, void *buffer, size_t size)
+{
+    unsigned char *cursor = buffer;
+    size_t used = 0;
+
+    while(used < size) {
+        ssize_t count = read(fd, cursor + used, size - used);
+
+        if(count < 0)
+            return -1;
+        if(count == 0)
+            break;
+        used += (size_t)count;
+    }
+    return (ssize_t)used;
 }
 
 static int compare_text(const char *left, const char *right)
@@ -196,6 +303,14 @@ static bool legacy_index_read(struct legacy_index_disk *index)
             offsetof(struct legacy_index_disk, checksum));
     if(close(fd) < 0)
         valid = false;
+    if(valid) {
+        uint32_t i;
+
+        /* A title that fills its field has no NUL;
+         * never let string code run past it. */
+        for(i = 0; i < index->count; ++i)
+            index->notes[i].title[LEGACY_TITLE_SIZE - 1] = '\0';
+    }
     return valid;
 }
 
@@ -215,6 +330,10 @@ static bool legacy_draft_read(struct legacy_draft_disk *draft)
             offsetof(struct legacy_draft_disk, checksum));
     if(close(fd) < 0)
         valid = false;
+    if(valid) {
+        draft->title[LEGACY_TITLE_SIZE - 1] = '\0';
+        draft->body[LEGACY_BODY_SIZE - 1] = '\0';
+    }
     return valid;
 }
 
@@ -246,7 +365,41 @@ static void sanitize_title(
           (destination[used - 1] == ' ' ||
            destination[used - 1] == '.'))
         --used;
+    /* Drop a UTF-8 sequence cut by the size limit or
+     * by the forced NUL on a full legacy title: walk
+     * back over continuation bytes to the lead byte
+     * and compare with the length it announces. */
+    {
+        size_t tail = used;
+        size_t expected = 1;
+
+        while(tail > 0 &&
+              ((unsigned char)destination[tail - 1] &
+               0xc0) == 0x80)
+            --tail;
+        if(tail > 0) {
+            unsigned char lead =
+                (unsigned char)destination[tail - 1];
+
+            if((lead & 0xe0) == 0xc0)
+                expected = 2;
+            else if((lead & 0xf0) == 0xe0)
+                expected = 3;
+            else if((lead & 0xf8) == 0xf0)
+                expected = 4;
+            if(used - (tail - 1) < expected)
+                used = tail - 1;
+        }
+        else if(used > 0) {
+            /* Nothing but continuation bytes. */
+            used = 0;
+        }
+    }
     destination[used] = '\0';
+    /* The scan skips dotfiles; a migrated ".foo" would
+     * be invisible. */
+    if(destination[0] == '.')
+        destination[0] = '-';
     if(destination[0] == '\0')
         copy_text(destination, size, CP_FMT("Untitled"));
 }
@@ -266,10 +419,29 @@ static bool files_identical(const char *left, const char *right)
         close(left_fd);
         return false;
     }
+    /* Different sizes cannot be identical: do not read
+     * a large same-named user file to find out. */
+    {
+        off_t left_size = lseek(left_fd, 0, SEEK_END);
+        off_t right_size = lseek(right_fd, 0, SEEK_END);
+
+        if(left_size >= 0 && right_size >= 0 &&
+           left_size != right_size) {
+            close(left_fd);
+            close(right_fd);
+            return false;
+        }
+        if(lseek(left_fd, 0, SEEK_SET) < 0 ||
+           lseek(right_fd, 0, SEEK_SET) < 0) {
+            close(left_fd);
+            close(right_fd);
+            return false;
+        }
+    }
     for(;;) {
-        ssize_t left_count = read(
+        ssize_t left_count = read_fill(
             left_fd, left_chunk, sizeof(left_chunk));
-        ssize_t right_count = read(
+        ssize_t right_count = read_fill(
             right_fd, right_chunk, sizeof(right_chunk));
 
         if(left_count < 0 || right_count < 0 ||
@@ -288,20 +460,45 @@ static bool files_identical(const char *left, const char *right)
     return identical;
 }
 
+/* Exact content check against in-memory text, with a
+ * size pre-check so a longer file is not read whole.
+ * Length-aware: a NUL in the file is not a match. */
+static bool file_equals_text(const char *path, const char *text)
+{
+    static char existing[LEGACY_BODY_SIZE];
+    size_t length = strlen(text);
+    int fd = open(path, O_RDONLY);
+    off_t size;
+    bool equal;
+
+    if(fd < 0)
+        return false;
+    size = lseek(fd, 0, SEEK_END);
+    if(size < 0 || (uintmax_t)size != (uintmax_t)length ||
+       lseek(fd, 0, SEEK_SET) < 0) {
+        close(fd);
+        return false;
+    }
+    equal = length == 0 ||
+        (length <= sizeof(existing) &&
+         read_fill(fd, existing, length) == (ssize_t)length &&
+         memcmp(existing, text, length) == 0);
+    close(fd);
+    return equal;
+}
+
 /* Stream-copy source to a fresh target; never overwrite. */
 static bool copy_file_new(const char *source, const char *target)
 {
     static unsigned char chunk[NOTES_CHUNK_SIZE];
-    char temporary[NOTES_PATH_SIZE];
     int source_fd;
     int target_fd;
     bool success = true;
 
-    snprintf(temporary, sizeof(temporary), "%s.tmp", target);
     source_fd = open(source, O_RDONLY);
     if(source_fd < 0)
         return false;
-    target_fd = open(temporary,
+    target_fd = open(NOTES_MIGRATE_TMP_PATH,
                      O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(target_fd < 0) {
         close(source_fd);
@@ -327,8 +524,8 @@ static bool copy_file_new(const char *source, const char *target)
         success = false;
     close(source_fd);
     if(!success || file_exists(target) ||
-       rename(temporary, target) < 0) {
-        remove(temporary);
+       rename(NOTES_MIGRATE_TMP_PATH, target) < 0) {
+        remove(NOTES_MIGRATE_TMP_PATH);
         return false;
     }
     return true;
@@ -336,12 +533,11 @@ static bool copy_file_new(const char *source, const char *target)
 
 static bool write_file_new(const char *target, const char *text)
 {
-    char temporary[NOTES_PATH_SIZE];
     int fd;
     bool success;
 
-    snprintf(temporary, sizeof(temporary), "%s.tmp", target);
-    fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    fd = open(NOTES_MIGRATE_TMP_PATH,
+              O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd < 0)
         return false;
     success = write_exact(fd, text, strlen(text));
@@ -350,8 +546,8 @@ static bool write_file_new(const char *target, const char *text)
     if(close(fd) < 0)
         success = false;
     if(!success || file_exists(target) ||
-       rename(temporary, target) < 0) {
-        remove(temporary);
+       rename(NOTES_MIGRATE_TMP_PATH, target) < 0) {
+        remove(NOTES_MIGRATE_TMP_PATH);
         return false;
     }
     return true;
@@ -389,9 +585,6 @@ static bool migrate_one_text(const char *text, const char *base)
     int suffix;
 
     for(suffix = 1; suffix <= 99; ++suffix) {
-        int fd;
-        bool identical = false;
-
         if(suffix == 1)
             snprintf(target, sizeof(target),
                      NOTES_DIRECTORY "/%s.txt", base);
@@ -400,19 +593,7 @@ static bool migrate_one_text(const char *text, const char *base)
                      NOTES_DIRECTORY "/%s %d.txt", base, suffix);
         if(!file_exists(target))
             return write_file_new(target, text);
-        fd = open(target, O_RDONLY);
-        if(fd >= 0) {
-            static char existing[LEGACY_BODY_SIZE + 1];
-            ssize_t count = read(
-                fd, existing, sizeof(existing) - 1);
-
-            if(count >= 0) {
-                existing[count] = '\0';
-                identical = strcmp(existing, text) == 0;
-            }
-            close(fd);
-        }
-        if(identical)
+        if(file_equals_text(target, text))
             return true;
     }
     return false;
@@ -453,7 +634,7 @@ static void migrate_legacy_notes(void)
     struct DIRENT *entry;
     int fd;
 
-    if(file_exists(LEGACY_MIGRATED_PATH))
+    if(migration_settled || file_exists(LEGACY_MIGRATED_PATH))
         return;
     mkdir(NOTES_DIRECTORY);
     have_index = legacy_index_read(&index);
@@ -496,8 +677,11 @@ static void migrate_legacy_notes(void)
                 continue;
             id = strtoul(entry->d_name, &end, 10);
             if(end == NULL || strcmp(end, ".txt") != 0 ||
-               legacy_id_known(&index, have_index,
-                               (uint32_t)id))
+               (dir_get_info(directory, entry).attribute &
+                ATTR_DIRECTORY) != 0 ||
+               (id <= UINT32_MAX &&
+                legacy_id_known(&index, have_index,
+                                (uint32_t)id)))
                 continue;
             snprintf(base, sizeof(base), "%s %lu",
                      CP_FMT("NOTE"), id);
@@ -519,7 +703,6 @@ static void migrate_legacy_notes(void)
         if(have_index && draft.source_id != 0) {
             for(i = 0; i < index.count; ++i) {
                 char source[NOTES_PATH_SIZE];
-                static char body[LEGACY_BODY_SIZE];
 
                 if(index.notes[i].id != draft.source_id ||
                    strcmp(index.notes[i].title,
@@ -527,18 +710,8 @@ static void migrate_legacy_notes(void)
                     continue;
                 legacy_body_path(
                     source, sizeof(source), draft.source_id);
-                fd = open(source, O_RDONLY);
-                if(fd >= 0) {
-                    ssize_t count = read(
-                        fd, body, sizeof(body) - 1);
-
-                    if(count >= 0) {
-                        body[count] = '\0';
-                        duplicate =
-                            strcmp(body, draft.body) == 0;
-                    }
-                    close(fd);
-                }
+                duplicate = file_equals_text(
+                    source, draft.body);
             }
         }
         if(!duplicate) {
@@ -553,6 +726,7 @@ static void migrate_legacy_notes(void)
     }
     if(!success)
         return;
+    migration_settled = true;
     mkdir(NOTES_STATE_DIRECTORY);
     mkdir(LEGACY_DIRECTORY);
     fd = open(LEGACY_MIGRATED_PATH,
@@ -622,13 +796,15 @@ void crazypod_notes_scan(void)
     ++scan_generation;
     directory = opendir(NOTES_DIRECTORY);
     if(directory != NULL) {
-        while((entry = readdir(directory)) != NULL &&
-              note_count < NOTES_MAX) {
+        while((entry = readdir(directory)) != NULL) {
             struct dirinfo info;
-            struct crazypod_note *note;
+            struct crazypod_note candidate;
             bool markdown;
             size_t name_length;
             size_t title_length;
+            int low;
+            int high;
+            int keep;
 
             if(entry->d_name[0] == '.' ||
                !note_extension(entry->d_name, &markdown))
@@ -639,36 +815,51 @@ void crazypod_notes_scan(void)
             name_length = strlen(entry->d_name);
             if(name_length >= CRAZYPOD_NOTE_NAME_SIZE)
                 continue;
-            note = &notes[note_count];
-            memset(note, 0, sizeof(*note));
-            note->size = info.size > 0
+            memset(&candidate, 0, sizeof(candidate));
+            candidate.size = info.size > 0
                 ? (uint32_t)info.size : 0;
-            note->mtime = info.mtime > 0
+            candidate.mtime = info.mtime > 0
                 ? (uint32_t)info.mtime : 0;
-            note->markdown = markdown;
-            copy_text(note->name, sizeof(note->name),
+            candidate.markdown = markdown;
+            copy_text(candidate.name, sizeof(candidate.name),
                       entry->d_name);
             title_length = name_length - (markdown ? 3 : 4);
             copy_text_truncated(
-                note->title, sizeof(note->title),
+                candidate.title, sizeof(candidate.title),
                 entry->d_name, title_length);
-            if(note->title[0] == '\0')
+            if(candidate.title[0] == '\0')
                 continue;
-            ++note_count;
+            /*
+             * Keep the list sorted as it grows and keep
+             * scanning past NOTES_MAX: the cap keeps the
+             * newest NOTES_MAX notes, not whichever the
+             * directory order happened to return first.
+             * Binary search for the insertion point, one
+             * memmove to open the slot.
+             */
+            low = 0;
+            high = note_count;
+            while(low < high) {
+                int middle = low + (high - low) / 2;
+
+                if(note_before(&candidate, &notes[middle]))
+                    high = middle;
+                else
+                    low = middle + 1;
+            }
+            if(low >= NOTES_MAX)
+                continue;
+            keep = note_count < NOTES_MAX
+                ? note_count : NOTES_MAX - 1;
+            if(keep > low)
+                memmove(&notes[low + 1], &notes[low],
+                        (size_t)(keep - low) *
+                            sizeof(notes[0]));
+            notes[low] = candidate;
+            if(note_count < NOTES_MAX)
+                ++note_count;
         }
         closedir(directory);
-    }
-    /* Insertion sort: at most NOTES_MAX entries, once
-     * per entry into Notes. */
-    for(i = 1; i < note_count; ++i) {
-        struct crazypod_note value = notes[i];
-        int j = i - 1;
-
-        while(j >= 0 && note_before(&value, &notes[j])) {
-            notes[j + 1] = notes[j];
-            --j;
-        }
-        notes[j + 1] = value;
     }
     for(i = 0; i < note_count; ++i)
         notes[i].id = (uint32_t)i + 1;
@@ -680,6 +871,8 @@ void crazypod_notes_init(void)
     search_cache_count = -1;
     line_count_id = 0;
     window_cache_id = 0;
+    checkpoint_count = 0;
+    migration_settled = false;
 }
 
 int crazypod_notes_count(void)
@@ -816,9 +1009,9 @@ static int character_size(int first)
 
 /*
  * Read one logical character (up to 4 bytes) into bytes.
- * Returns its byte length, 0 at end of file. CR of a
- * CRLF pair is reported as a lone '\r' for callers to
- * skip; NUL bytes become spaces.
+ * Returns its byte length, 0 at end of file. LF, CRLF
+ * and a lone CR all read as one '\n'; NUL bytes become
+ * spaces.
  */
 static int reader_character(
     struct note_reader *reader, char *bytes)
@@ -829,6 +1022,24 @@ static int reader_character(
 
     if(first < 0)
         return 0;
+    if(first == '\r') {
+        int next = reader_byte(reader);
+
+        if(next >= 0 && next != '\n') {
+            /* Not CRLF: the peeked byte starts the
+             * next character. Pushback has room: it
+             * only holds BOM-probe bytes (consumed by
+             * the first character) or one peeked byte
+             * (popped as this character's first byte).
+             * reader.offset steps back so it keeps
+             * naming the next unread byte, which is
+             * what the window cache stores. */
+            reader->pushback[reader->pushback_count++] = next;
+            --reader->offset;
+        }
+        bytes[0] = '\n';
+        return 1;
+    }
     if(first == 0)
         first = ' ';
     bytes[0] = (char)first;
@@ -845,6 +1056,65 @@ static int reader_character(
     return size;
 }
 
+static bool line_count_cache_matches(
+    const struct crazypod_note *note)
+{
+    return line_count_id == note->id &&
+        line_count_size == note->size &&
+        line_count_mtime == note->mtime &&
+        strcmp(line_count_name, note->name) == 0;
+}
+
+static bool window_cache_matches(
+    const struct crazypod_note *note)
+{
+    return window_cache_id == note->id &&
+        window_cache_size == note->size &&
+        window_cache_mtime == note->mtime &&
+        strcmp(window_cache_name, note->name) == 0;
+}
+
+static void window_cache_store(
+    const struct crazypod_note *note, int line, uint32_t offset)
+{
+    window_cache_id = note->id;
+    window_cache_size = note->size;
+    window_cache_mtime = note->mtime;
+    copy_text(window_cache_name, sizeof(window_cache_name),
+              note->name);
+    window_cache_line = line;
+    window_cache_offset = offset;
+}
+
+/* Record where a line starts, if it is a checkpoint
+ * line. When the table fills, drop every other entry
+ * and double the stride; the kept entries are exactly
+ * the multiples of the new stride. */
+static void checkpoint_record(int line, uint32_t offset)
+{
+    int index;
+
+    if(line % checkpoint_stride != 0)
+        return;
+    index = line / checkpoint_stride;
+    if(index >= NOTES_CHECKPOINT_MAX) {
+        int i;
+
+        for(i = 0; i < NOTES_CHECKPOINT_MAX / 2; ++i)
+            checkpoint_offsets[i] =
+                checkpoint_offsets[i * 2];
+        checkpoint_count = NOTES_CHECKPOINT_MAX / 2;
+        checkpoint_stride *= 2;
+        if(line % checkpoint_stride != 0)
+            return;
+        index = line / checkpoint_stride;
+    }
+    if(index == checkpoint_count) {
+        checkpoint_offsets[index] = offset;
+        ++checkpoint_count;
+    }
+}
+
 int crazypod_note_line_count(uint32_t id)
 {
     const struct crazypod_note *note = crazypod_note_find(id);
@@ -856,26 +1126,30 @@ int crazypod_note_line_count(uint32_t id)
 
     if(note == NULL)
         return 1;
-    if(line_count_id == id &&
-       line_count_size == note->size &&
-       line_count_mtime == note->mtime)
+    if(line_count_cache_matches(note))
         return line_count_value;
     if(!reader_open(&reader, note, 0))
         return 1;
+    checkpoint_stride = NOTES_CHECKPOINT_STRIDE;
+    checkpoint_count = 1;
+    checkpoint_offsets[0] = 0;
     while((length = reader_character(&reader, bytes)) > 0) {
         int units;
 
-        if(bytes[0] == '\r')
-            continue;
         if(bytes[0] == '\n') {
             ++lines;
             column = 0;
+            checkpoint_record(lines - 1, reader.offset);
             continue;
         }
         units = (unsigned char)bytes[0] < 0x80 ? 1 : 2;
         if(column + units > CRAZYPOD_NOTE_WRAP_UNITS) {
             ++lines;
             column = 0;
+            /* The wrapping character starts the line;
+             * it is not consumed yet. */
+            checkpoint_record(
+                lines - 1, reader.offset - (uint32_t)length);
         }
         column += units;
     }
@@ -883,6 +1157,8 @@ int crazypod_note_line_count(uint32_t id)
     line_count_id = id;
     line_count_size = note->size;
     line_count_mtime = note->mtime;
+    copy_text(line_count_name, sizeof(line_count_name),
+              note->name);
     line_count_value = lines;
     return lines;
 }
@@ -898,18 +1174,37 @@ bool crazypod_note_read_window(
     int column = 0;
     size_t used = 0;
     uint32_t start_offset = 0;
+    bool reached_end = false;
 
     if(note == NULL || output == NULL || size == 0)
         return false;
     output[0] = '\0';
     if(first_line < 0)
         first_line = 0;
-    if(window_cache_id == id &&
-       window_cache_size == note->size &&
-       window_cache_mtime == note->mtime &&
+    if(first_line > INT_MAX - CRAZYPOD_NOTE_WINDOW_LINES)
+        first_line = INT_MAX - CRAZYPOD_NOTE_WINDOW_LINES;
+    /*
+     * Start from the nearest known line at or before
+     * first_line: the last window served, or a line
+     * checkpoint from the line-count scan. Without
+     * checkpoints, paging backwards rescanned from the
+     * file head on every step.
+     */
+    if(window_cache_matches(note) &&
        window_cache_line <= first_line) {
         line = window_cache_line;
         start_offset = window_cache_offset;
+    }
+    if(line_count_cache_matches(note) &&
+       checkpoint_count > 0) {
+        int index = first_line / checkpoint_stride;
+
+        if(index >= checkpoint_count)
+            index = checkpoint_count - 1;
+        if(index * checkpoint_stride > line) {
+            line = index * checkpoint_stride;
+            start_offset = checkpoint_offsets[index];
+        }
     }
     if(!reader_open(&reader, note, start_offset))
         return false;
@@ -922,8 +1217,6 @@ bool crazypod_note_read_window(
         int units = newline ? 0
             : (unsigned char)bytes[0] < 0x80 ? 1 : 2;
 
-        if(bytes[0] == '\r')
-            continue;
         if(!newline &&
            column + units > CRAZYPOD_NOTE_WRAP_UNITS) {
             if(line >= first_line && used + 1 < size)
@@ -931,14 +1224,11 @@ bool crazypod_note_read_window(
             ++line;
             column = 0;
             if(line == first_line) {
-                window_cache_id = id;
-                window_cache_size = note->size;
-                window_cache_mtime = note->mtime;
-                window_cache_line = line;
                 /* The wrapping character starts the
                  * line; it is not consumed yet. */
-                window_cache_offset =
-                    reader.offset - (uint32_t)length;
+                window_cache_store(
+                    note, line,
+                    reader.offset - (uint32_t)length);
             }
             if(line >= first_line +
                        CRAZYPOD_NOTE_WINDOW_LINES)
@@ -948,34 +1238,34 @@ bool crazypod_note_read_window(
             break;
         if(line >= first_line &&
            !(newline && line >= first_line +
-                         CRAZYPOD_NOTE_WINDOW_LINES - 1)) {
-            int i;
-
-            for(i = 0; i < length && used + 1 < size; ++i)
-                output[used++] = bytes[i];
+                         CRAZYPOD_NOTE_WINDOW_LINES - 1) &&
+           used + (size_t)length < size) {
+            /* Whole characters only: never split a
+             * UTF-8 sequence at the output limit. */
+            memcpy(output + used, bytes, (size_t)length);
+            used += (size_t)length;
         }
         if(newline) {
             ++line;
             column = 0;
-            if(line == first_line) {
-                window_cache_id = id;
-                window_cache_size = note->size;
-                window_cache_mtime = note->mtime;
-                window_cache_line = line;
-                window_cache_offset = reader.offset;
-            }
+            if(line == first_line)
+                window_cache_store(note, line, reader.offset);
         }
         else
             column += units;
     }
+    if(length == 0)
+        reached_end = true;
     reader_close(&reader);
     output[used] = '\0';
-    if(first_line == 0) {
-        window_cache_id = id;
-        window_cache_size = note->size;
-        window_cache_mtime = note->mtime;
-        window_cache_line = 0;
-        window_cache_offset = 0;
+    if(first_line == 0)
+        window_cache_store(note, 0, 0);
+    else if(reached_end && line < first_line) {
+        /* Past the end: anchor at EOF so a repeated
+         * request does not rescan the whole file.
+         * Paging back above this line misses the
+         * anchor and rescans correctly. */
+        window_cache_store(note, line, reader.offset);
     }
     return true;
 }
@@ -1021,21 +1311,26 @@ bool crazypod_note_read_range(
 static bool note_body_contains(
     const struct crazypod_note *note, const char *query)
 {
-    static char window[NOTES_CHUNK_SIZE + 128];
+    static char window[
+        NOTES_SEARCH_CHUNK_SIZE + NOTES_SEARCH_CARRY_SIZE];
     struct note_reader reader;
     size_t query_length = strlen(query);
     size_t keep = query_length > 0 ? query_length - 1 : 0;
     size_t carried = 0;
 
-    if(keep >= sizeof(window) - NOTES_CHUNK_SIZE)
-        keep = sizeof(window) - NOTES_CHUNK_SIZE - 1;
+    /* A query longer than the carry area can still
+     * match inside a chunk; only a match spanning a
+     * boundary past the carry would be missed. The
+     * on-device keyboard caps queries at 32 bytes. */
+    if(keep > NOTES_SEARCH_CARRY_SIZE)
+        keep = NOTES_SEARCH_CARRY_SIZE;
     if(!reader_open(&reader, note, 0))
         return false;
     for(;;) {
-        ssize_t count = read(
-            reader.fd, window + carried, NOTES_CHUNK_SIZE);
+        ssize_t count = read_fill(
+            reader.fd, window + carried,
+            NOTES_SEARCH_CHUNK_SIZE);
         size_t total;
-        size_t i;
 
         if(count < 0) {
             reader_close(&reader);
@@ -1044,20 +1339,24 @@ static bool note_body_contains(
         if(count == 0)
             break;
         total = carried + (size_t)count;
-        window[total] = '\0';
-        for(i = 0; i < total; ++i) {
-            if(window[i] == '\0')
-                window[i] = ' ';
-        }
-        if(contains_text(window, query)) {
+        if(contains_bytes(window, total, query, query_length)) {
             reader_close(&reader);
             return true;
         }
+        if(count < NOTES_SEARCH_CHUNK_SIZE)
+            break;
         carried = total < keep ? total : keep;
         memmove(window, window + total - carried, carried);
     }
     reader_close(&reader);
     return false;
+}
+
+static bool note_matches_query(
+    const struct crazypod_note *note, const char *query)
+{
+    return contains_text(note->title, query) ||
+        note_body_contains(note, query);
 }
 
 static int notes_search_refresh(const char *query)
@@ -1070,13 +1369,40 @@ static int notes_search_refresh(const char *query)
        search_cache_generation == scan_generation &&
        strcmp(search_cache_query, query) == 0)
         return search_cache_count;
-    search_cache_count = 0;
-    for(i = 0; i < note_count; ++i) {
-        if((contains_text(notes[i].title, query) ||
-             note_body_contains(&notes[i], query)) &&
-           search_cache_count < NOTES_MAX)
-            search_cache_ids[search_cache_count++] =
-                notes[i].id;
+    /*
+     * Typing extends the query one character at a
+     * time. A note matching the longer query also
+     * matched its prefix, so the cached result is a
+     * superset: re-check only those notes instead of
+     * re-reading every body on every keystroke. The
+     * cached query must be whole, not truncated to
+     * fit its buffer, for the prefix to be sound.
+     */
+    if(search_cache_count >= 0 &&
+       search_cache_generation == scan_generation &&
+       strlen(search_cache_query) <
+           sizeof(search_cache_query) - 1 &&
+       strncmp(query, search_cache_query,
+               strlen(search_cache_query)) == 0) {
+        int kept = 0;
+
+        for(i = 0; i < search_cache_count; ++i) {
+            const struct crazypod_note *note =
+                crazypod_note_find(search_cache_ids[i]);
+
+            if(note != NULL && note_matches_query(note, query))
+                search_cache_ids[kept++] = note->id;
+        }
+        search_cache_count = kept;
+    }
+    else {
+        search_cache_count = 0;
+        for(i = 0; i < note_count; ++i) {
+            if(note_matches_query(&notes[i], query) &&
+               search_cache_count < NOTES_MAX)
+                search_cache_ids[search_cache_count++] =
+                    notes[i].id;
+        }
     }
     snprintf(search_cache_query, sizeof(search_cache_query),
              "%s", query);
