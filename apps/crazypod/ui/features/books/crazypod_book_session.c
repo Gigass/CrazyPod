@@ -39,7 +39,11 @@ struct prefetch_page {
     uint32_t offset;
     uint32_t next;
 };
+/* Ring buffer: consuming the head page used to memmove
+ * the whole queue (up to five 2 KiB pages) on every
+ * flip. Logical index i lives at (head + i) % capacity. */
 static struct prefetch_page prefetch_pages[PREFETCH_CAPACITY];
+static int prefetch_head;
 static int prefetch_count;
 static int prefetch_index = -1;
 static bool prefetch_refilling;
@@ -52,8 +56,15 @@ static struct crazypod_book_page_image page_image;
 static int prefetch_failed_index = -1;
 static uint32_t prefetch_failed_offset;
 
+static struct prefetch_page *prefetch_at(int index)
+{
+    return &prefetch_pages[(prefetch_head + index) %
+                           PREFETCH_CAPACITY];
+}
+
 static void prefetch_drop(void)
 {
+    prefetch_head = 0;
     prefetch_count = 0;
     prefetch_index = -1;
     prefetch_refilling = false;
@@ -66,7 +77,7 @@ static int prefetch_find(int book_index, uint32_t offset)
     if(prefetch_index != book_index)
         return -1;
     for(i = 0; i < prefetch_count; ++i) {
-        if(prefetch_pages[i].offset == offset)
+        if(prefetch_at(i)->offset == offset)
             return i;
     }
     return -1;
@@ -77,7 +88,7 @@ static int prefetch_find(int book_index, uint32_t offset)
 static uint32_t prefetch_tail_next(void)
 {
     return prefetch_count > 0
-        ? prefetch_pages[prefetch_count - 1].next
+        ? prefetch_at(prefetch_count - 1)->next
         : next_offset;
 }
 
@@ -118,18 +129,17 @@ bool crazypod_book_session_load(int book_index, uint32_t offset)
             /* Idle prefetch hit: the flip needs no disk
              * read at all, and the pages queued behind it
              * stay valid for the flips after this one. */
-            memcpy(page_text, prefetch_pages[hit].text,
-                   sizeof(page_text));
-            page_image = prefetch_pages[hit].image;
+            memcpy(page_text, prefetch_at(hit)->text,
+                   strlen(prefetch_at(hit)->text) + 1);
+            page_image = prefetch_at(hit)->image;
             selected_index = book_index;
             page_offset = offset;
-            next_offset = prefetch_pages[hit].next;
+            next_offset = prefetch_at(hit)->next;
             prefetch_count -= hit + 1;
-            if(prefetch_count > 0)
-                memmove(&prefetch_pages[0],
-                        &prefetch_pages[hit + 1],
-                        (size_t)prefetch_count *
-                            sizeof(prefetch_pages[0]));
+            prefetch_head = prefetch_count > 0
+                ? (prefetch_head + hit + 1) %
+                      PREFETCH_CAPACITY
+                : 0;
             prefetch_failed_index = -1;
             return true;
         }
@@ -144,7 +154,7 @@ bool crazypod_book_session_load(int book_index, uint32_t offset)
            book_index, offset, scratch, sizeof(scratch),
            &loaded_next, &loaded_image))
         return false;
-    memcpy(page_text, scratch, sizeof(page_text));
+    memcpy(page_text, scratch, strlen(scratch) + 1);
     page_image = loaded_image;
     selected_index = book_index;
     page_offset = offset;
@@ -159,7 +169,7 @@ bool crazypod_book_session_prefetch_pending(void)
         crazypod_book_get(selected_index);
     uint32_t tail = prefetch_tail_next();
     uint32_t tail_offset = prefetch_count > 0
-        ? prefetch_pages[prefetch_count - 1].offset
+        ? prefetch_at(prefetch_count - 1)->offset
         : page_offset;
 
     if(book == NULL || page_text[0] == '\0')
@@ -191,7 +201,7 @@ bool crazypod_book_session_prefetch_next(void)
     if(!crazypod_book_session_prefetch_pending())
         return false;
     prefetch_refilling = true;
-    page = &prefetch_pages[prefetch_count];
+    page = prefetch_at(prefetch_count);
     page->text[0] = '\0';
     memset(&page->image, 0, sizeof(page->image));
     if(!crazypod_book_read_page_ex(
@@ -292,7 +302,7 @@ bool crazypod_book_session_turn(int direction)
 
         if(direction < 0)
             memcpy(leaving_text, page_text,
-                   sizeof(leaving_text));
+                   strlen(page_text) + 1);
         if(!crazypod_book_session_load(selected_index,
                                        target))
             return false;
@@ -307,7 +317,7 @@ bool crazypod_book_session_turn(int direction)
              * forward needs no disk read. */
             prefetch_drop();
             memcpy(prefetch_pages[0].text, leaving_text,
-                   sizeof(prefetch_pages[0].text));
+                   strlen(leaving_text) + 1);
             prefetch_pages[0].image = leaving_image;
             prefetch_pages[0].offset = leaving;
             prefetch_pages[0].next = leaving_next;
@@ -362,7 +372,7 @@ bool crazypod_book_session_turn_pages(int direction, int count)
                 if(hit >= 0) {
                     /* The idle prefetch already paginated
                      * this step; skip its disk read. */
-                    probe_next = prefetch_pages[hit].next;
+                    probe_next = prefetch_at(hit)->next;
                 }
                 else if(!crazypod_book_read_page(
                             selected_index, target, scratch,
@@ -452,7 +462,8 @@ crazypod_book_session_image(void)
 const struct crazypod_book_page_image *
 crazypod_book_session_next_image(void)
 {
-    return prefetch_count > 0 ? &prefetch_pages[0].image : NULL;
+    return prefetch_count > 0
+        ? &prefetch_at(0)->image : NULL;
 }
 
 #endif

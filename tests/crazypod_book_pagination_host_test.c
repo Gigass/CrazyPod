@@ -651,6 +651,75 @@ int main(void)
     books[0].content_size = CRAZYPOD_EPUB_CHAPTER_STRIDE;
     printf("missing chapter: skipped to next chapter\n");
 
+    /* Input window: sequential CJK pages (630 bytes
+     * consumed each at the default font) reuse one
+     * 4 KiB window for about six pages instead of a
+     * 1536-byte seek+read per page, with identical
+     * page boundaries. Previous-page reconstruction
+     * is then cached: a repeat rebuild reads nothing,
+     * and extending it resumes from the last start. */
+    chapter_reset();
+    for(i = 0; i < 20000; ++i)
+        chapter_add("\xe4\xb8\xad");
+    close_page_fd();
+    read_bytes = 0;
+    {
+        uint32_t offset = 0;
+        uint32_t previous[64];
+        int found = 0;
+
+        for(i = 0; i < 30; ++i) {
+            assert(read_page(offset, &page));
+            assert(page.next == offset + 630);
+            offset = page.next;
+        }
+        assert(read_bytes <= 5 * 4096);
+        printf("input window: 30 CJK pages read_bytes=%lu "
+               "(was %d)\n", (unsigned long)read_bytes,
+               30 * 1536);
+        assert(crazypod_book_previous_pages(
+            0, offset, previous, 64, &found));
+        assert(found == 30);
+        for(i = 0; i < found; ++i)
+            assert(previous[i] == (uint32_t)i * 630);
+        read_bytes = 0;
+        assert(crazypod_book_previous_pages(
+            0, offset, previous, 64, &found));
+        assert(found == 30);
+        assert(read_bytes == 0);
+        assert(crazypod_book_previous_pages(
+            0, 20 * 630, previous, 64, &found));
+        assert(found == 20);
+        assert(read_bytes == 0);
+        assert(crazypod_book_previous_pages(
+            0, offset + 10 * 630, previous, 64, &found));
+        assert(found == 40);
+        for(i = 0; i < found; ++i)
+            assert(previous[i] == (uint32_t)i * 630);
+        assert(read_bytes <= 2 * 4096);
+        printf("previous pages: repeat rebuild read 0, "
+               "extension read_bytes=%lu\n",
+               (unsigned long)read_bytes);
+    }
+
+    /* Illustration near the input window tail: the
+     * short cached slice cannot decide the page, so
+     * it refills and the image block still lands on
+     * the same page a fresh read would put it. */
+    chapter_reset();
+    for(i = 0; i < 1360; ++i)
+        chapter_add("\xe4\xb8\xad");
+    image_offset = chapter_add_image("Tail");
+    chapter_add("\n");
+    add_lines(20, "after");
+    close_page_fd();
+    pages = paginate_all(starts, 64);
+    assert(read_page(3780, &page));
+    assert(page.image.present);
+    assert(page.image.offset == image_offset);
+    printf("input window: tail illustration pages=%d "
+           "round-trip ok\n", pages);
+
     /* Plain-text encoding edges. The fake file doubles
      * as the TXT book; the identity GBK decoder stub
      * keeps source/UTF-8 byte counts aligned. */
@@ -727,7 +796,10 @@ int main(void)
     assert(read_page(0, &page));
     assert(book_text_encodings[0] ==
            BOOK_TEXT_ENCODING_UTF8);
-    assert(read_bytes <= 64 * 1024 + 1536);
+    /* Scan cap plus one 4 KiB input window for the
+     * first page (the window then serves the next
+     * several pages with no further reads). */
+    assert(read_bytes <= 64 * 1024 + 4096);
     printf("txt encoding: ascii scan read_bytes=%lu "
            "of %lu\n", (unsigned long)read_bytes,
            (unsigned long)chapter_text_size);

@@ -216,6 +216,25 @@ int main(void)
     turn(1, 600);
     assert(page_reads == 0);
 
+    /* Ring wraparound: repeated refill/flip cycles
+     * keep serving queued pages in order with no
+     * per-flip reads (the queue head wraps the ring
+     * several times over 15 flips). */
+    crazypod_book_session_reset();
+    crazypod_book_session_begin(0);
+    assert(crazypod_book_session_load(0, 0));
+    page_reads = 0;
+    for(i = 1; i <= 15; ++i) {
+        if(crazypod_book_session_prefetch_pending()) {
+            while(crazypod_book_session_prefetch_next()) {
+            }
+        }
+        turn(1, (uint32_t)i * PAGE_SIZE);
+    }
+    assert(page_reads == 16);
+    assert(strcmp(crazypod_book_session_text(),
+                  "page 1500") == 0);
+
     /* A failure mid-batch keeps the pages already queued;
      * only the refill stops. */
     crazypod_book_session_reset();

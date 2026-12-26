@@ -34,6 +34,17 @@
 #define BOOKS_MAX 64
 #define BOOKS_SCAN_DEPTH 6
 #define BOOK_PAGE_INPUT_SIZE 1536
+/* Sequential page reads reuse one input window instead
+ * of seeking and re-reading 1536 bytes for every page:
+ * a default-font page consumes about 630 bytes of CJK
+ * or 450 of English, so the old per-page read fetched
+ * 2.4-3.4x the bytes paginated and paid a seek per
+ * flip/prefetch/probe step. A 4 KiB window serves about
+ * six CJK pages per disk read. Pagination still sees
+ * at most BOOK_PAGE_INPUT_SIZE bytes from the page
+ * offset, exactly as a fresh read presented, so page
+ * boundaries and stored progress do not move. */
+#define BOOK_PAGE_WINDOW_SIZE 4096
 #define BOOK_ENCODING_SAMPLE_SIZE 4096
 /* Cap the search for the first non-ASCII byte: a
  * pure-ASCII book used to be read end to end on
@@ -125,6 +136,41 @@ static bool books_state_directory_ready;
 static int page_fd = -1;
 static int page_fd_index = -1;
 static char page_fd_path[MAX_PATH];
+/* Input window over the page file above, keyed by book
+ * index + source path + file offset. Dropped wherever
+ * the page fd closes (scan, USB invalidation, delete,
+ * source switch), so it can never serve bytes from a
+ * file that changed under it. UTF-8/EPUB/Markdown only;
+ * GBK keeps its decode-per-page path. */
+static unsigned char page_window[BOOK_PAGE_WINDOW_SIZE];
+static int page_window_index = -1;
+static char page_window_path[MAX_PATH];
+static uint32_t page_window_start;
+static size_t page_window_length;
+static bool page_window_eof;
+/* Chapter weight/image learning is idempotent for the
+ * chapter just learned; repeating it per page cost two
+ * path hashes and a slot scan per flip. */
+static int learned_index = -1;
+static int learned_chapter = -1;
+static uint32_t learned_chapter_size;
+static uint32_t learned_content_size;
+/* Page starts reconstructed by previous_pages, kept so
+ * flipping back past the session history (or resuming
+ * mid-chapter and turning back repeatedly) does not
+ * re-paginate the chapter from its start on every
+ * rebuild. Keyed by book identity, chapter base and
+ * font size; dropped with the page fd. Chapters longer
+ * than the table fall back to re-pagination. */
+#define PREVIOUS_STARTS_CAPACITY 1024
+static uint32_t previous_starts[PREVIOUS_STARTS_CAPACITY];
+static int previous_starts_count;
+static int previous_starts_index = -1;
+static uint32_t previous_starts_hash;
+static uint32_t previous_starts_content_size;
+static uint32_t previous_starts_base;
+static int previous_starts_font = -1;
+static uint32_t previous_starts_covered;
 /* Extracted chapter text sizes and visible illustration
  * counts learned while reading an EPUB, for the weighted
  * progress percent (see crazypod_book_progress.h). 0 =
@@ -275,6 +321,14 @@ static void close_page_fd(void)
     page_fd = -1;
     page_fd_index = -1;
     page_fd_path[0] = '\0';
+    page_window_index = -1;
+    page_window_path[0] = '\0';
+    page_window_length = 0;
+    learned_index = -1;
+    learned_chapter = -1;
+    previous_starts_count = 0;
+    previous_starts_index = -1;
+    previous_starts_covered = 0;
 }
 static struct books_state_disk persisted;
 static unsigned char page_input[BOOK_PAGE_INPUT_SIZE];
@@ -671,13 +725,21 @@ static int reader_character_advance(
     return 160;
 }
 
+/* `input_limited` (when non-NULL) reports that the
+ * result depended on where the input window ended:
+ * the page ran out of input, or an illustration
+ * placeholder / character was torn by the window end.
+ * A caller serving a short cached window tail must
+ * then re-read and paginate again; every other stop
+ * (page full, output full) is window-independent. */
 static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                             const unsigned char *source, size_t source_count,
                             bool source_is_gbk, bool markdown,
                             char *text, size_t size,
                             int max_lines, int max_line_units,
                             bool at_eof,
-                            const struct paginate_images *page_images)
+                            const struct paginate_images *page_images,
+                            bool *input_limited)
 {
     size_t input = 0;
     size_t source_input = 0;
@@ -687,6 +749,8 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
     int image_index = 0;
     bool image_placed = false;
 
+    if(input_limited != NULL)
+        *input_limited = false;
     if(page_images != NULL && page_images->result != NULL)
         memset(page_images->result, 0,
                sizeof(*page_images->result));
@@ -723,8 +787,11 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                      * Surrounding paragraph breaks and
                      * any figcaption text remain. */
                     if(placeholder > utf8_count - input) {
-                        if(output > 0)
+                        if(output > 0) {
+                            if(input_limited != NULL)
+                                *input_limited = true;
                             break;
+                        }
                         /* Torn placeholder at the very
                          * end of the chapter: consume
                          * the rest rather than show it. */
@@ -765,12 +832,19 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
                  * boundaries. */
                 if(image_placed)
                     break;
-                if(placeholder > utf8_count - input ||
-                   output + placeholder >= size) {
-                    if(output > 0)
+                if(placeholder > utf8_count - input) {
+                    if(output > 0) {
+                        if(input_limited != NULL)
+                            *input_limited = true;
                         break;
+                    }
                     /* Truncated placeholder at the very
                      * end of the chapter: plain text. */
+                    ++image_index;
+                }
+                else if(output + placeholder >= size) {
+                    if(output > 0)
+                        break;
                     ++image_index;
                 }
                 else if(memcmp(utf8 + input,
@@ -846,8 +920,11 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
              * never complete, so consume it as one
              * replacement character instead of leaving
              * an empty page that cannot advance. */
-            if(!at_eof || output + 3 >= size)
+            if(!at_eof || output + 3 >= size) {
+                if(!at_eof && input_limited != NULL)
+                    *input_limited = true;
                 break;
+            }
             if(line_units + 224 > max_line_units) {
                 if(visual_lines >= max_lines)
                     break;
@@ -862,8 +939,11 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
         }
         if(source_is_gbk) {
             source_bytes = source[source_input] < 0x80 ? 1 : 2;
-            if(source_input + source_bytes > source_count)
+            if(source_input + source_bytes > source_count) {
+                if(input_limited != NULL)
+                    *input_limited = true;
                 break;
+            }
         }
         if(markdown && (value == '#' || value == '*' || value == '`')) {
             input += character_bytes;
@@ -900,6 +980,10 @@ static size_t paginate_text(const unsigned char *utf8, size_t utf8_count,
         source_input += source_bytes;
         line_units += units;
     }
+    if((input >= utf8_count ||
+        source_input >= source_count) &&
+       input_limited != NULL)
+        *input_limited = true;
     text[output] = '\0';
     return source_input;
 }
@@ -1731,9 +1815,15 @@ bool crazypod_book_read_page_ex(
     uint32_t epub_chapter_size = 0;
     int epub_chapter = -1;
     ssize_t count;
+    int font_size;
     int max_lines;
     int max_line_units;
     int fd;
+    bool chapter_learned = false;
+    struct paginate_images page_images;
+    const struct paginate_images *images = NULL;
+    uint32_t file_offset;
+    bool paginated = false;
 
     if(text == NULL || size == 0 || book == NULL)
         return false;
@@ -1741,15 +1831,16 @@ bool crazypod_book_read_page_ex(
      * above the visible toolbar: small 194/17, default
      * 170/17, large 170/20 (label height / font line
      * height). Lines beyond this go to the next page. */
-    max_lines = crazypod_books_font_size() == 0 ? 11 :
-                crazypod_books_font_size() == 2 ? 8 : 10;
+    font_size = crazypod_books_font_size();
+    max_lines = font_size == 0 ? 11 :
+                font_size == 2 ? 8 : 10;
     /* Line capacity in 1/16 px of 14 px-font advance:
      * small renders in a 343 px unscaled label, default
      * in 300 px, large uses the 16 px font so the same
      * table advances scale by 16/14. A few px of margin
      * cover kerning differences. */
-    max_line_units = crazypod_books_font_size() == 0 ? 339 * 16 :
-                     crazypod_books_font_size() == 2 ? 259 * 16 :
+    max_line_units = font_size == 0 ? 339 * 16 :
+                     font_size == 2 ? 259 * 16 :
                      296 * 16;
     source_path = book->path;
     if(book->format == CRAZYPOD_BOOK_EPUB) {
@@ -1802,7 +1893,14 @@ bool crazypod_book_read_page_ex(
          * the progress percent; chapters not read yet
          * are approximated from the known ones. */
         epub_chapter = chapter;
-        learn_chapter_weight(index, chapter, chapter_size);
+        chapter_learned =
+            learned_index == index &&
+            learned_chapter == chapter &&
+            learned_chapter_size == chapter_size &&
+            learned_content_size == book->content_size;
+        if(!chapter_learned)
+            learn_chapter_weight(index, chapter,
+                                 chapter_size);
         crazypod_epub_background_anchor(offset);
         source_path = epub_path;
         /* Read at the local offset; next_offset is
@@ -1842,71 +1940,132 @@ bool crazypod_book_read_page_ex(
         if(!source_is_gbk && book_utf8_bom[index] && offset < 3)
             offset = 3;
     }
-    if(lseek(fd,
-             book->format == CRAZYPOD_BOOK_EPUB
-                 ? (off_t)epub_local_offset : (off_t)offset,
-             SEEK_SET) < 0) {
-        close_page_fd();
-        return false;
-    }
-    count = read(fd, page_input, sizeof(page_input));
-    if(count < 0)
-        close_page_fd();
-    if(count <= 0)
-        return false;
-    source_count = (size_t)count;
-    if(source_is_gbk) {
-        unsigned char *end;
-
-        source_count = complete_gbk_bytes(
-            page_input, source_count,
-            count < (ssize_t)sizeof(page_input));
-        if(source_count == 0)
-            return false;
-        sanitize_gbk_bytes(page_input, source_count);
-        end = iso_decode_ex(page_input, page_utf8, GB_2312,
-                            (int)source_count,
-                            (int)(sizeof(page_utf8) - 1));
-        utf8 = page_utf8;
-        utf8_count = (size_t)(end - page_utf8);
-    } else {
-        utf8_count = source_count;
-    }
-    {
-        struct paginate_images page_images;
-        const struct paginate_images *images = NULL;
-
-        if(book->format == CRAZYPOD_BOOK_EPUB &&
-           epub_chapter >= 0) {
-            memset(&page_images, 0, sizeof(page_images));
-            page_images.count = crazypod_epub_chapter_images(
-                epub_chapter, &page_images.images);
-            /* Visible illustrations weigh into the
-             * progress percent as page blocks; hidden
-             * ones reserve no space and weigh nothing. */
+    if(book->format == CRAZYPOD_BOOK_EPUB &&
+       epub_chapter >= 0) {
+        memset(&page_images, 0, sizeof(page_images));
+        page_images.count = crazypod_epub_chapter_images(
+            epub_chapter, &page_images.images);
+        /* Visible illustrations weigh into the progress
+         * percent as page blocks; hidden ones reserve
+         * no space and weigh nothing. Learned once per
+         * chapter visit, not once per page. */
+        if(!chapter_learned) {
             learn_chapter_images(
                 index, epub_chapter, page_images.images,
                 page_images.count);
-            page_images.chapter = epub_chapter;
-            page_images.page_offset = epub_local_offset;
-            page_images.chapter_base = epub_chapter_base;
-            page_images.block_lines =
-                crazypod_reader_image_block_lines(
-                    crazypod_books_font_size());
-            page_images.result = image;
-            if(page_images.count > 0)
-                images = &page_images;
-            else if(image != NULL)
-                memset(image, 0, sizeof(*image));
+            learned_index = index;
+            learned_chapter = epub_chapter;
+            learned_chapter_size = epub_chapter_size;
+            learned_content_size = book->content_size;
         }
+        page_images.chapter = epub_chapter;
+        page_images.page_offset = epub_local_offset;
+        page_images.chapter_base = epub_chapter_base;
+        page_images.block_lines =
+            crazypod_reader_image_block_lines(font_size);
+        page_images.result = image;
+        if(page_images.count > 0)
+            images = &page_images;
         else if(image != NULL)
             memset(image, 0, sizeof(*image));
+    }
+    else if(image != NULL)
+        memset(image, 0, sizeof(*image));
+    file_offset = book->format == CRAZYPOD_BOOK_EPUB
+        ? epub_local_offset : offset;
+    if(!source_is_gbk &&
+       page_window_index == index &&
+       strcmp(page_window_path, source_path) == 0 &&
+       file_offset >= page_window_start &&
+       file_offset - page_window_start <
+           page_window_length) {
+        /* Window hit: paginate the cached slice with no
+         * seek or disk read. The slice is capped at the
+         * old per-page read size so boundaries match a
+         * fresh read byte for byte; only a short tail
+         * whose pagination depended on the window end
+         * falls through to a refill below. */
+        size_t delta = (size_t)(file_offset -
+                                page_window_start);
+        size_t available = page_window_length - delta;
+        size_t slice = available < BOOK_PAGE_INPUT_SIZE
+            ? available : BOOK_PAGE_INPUT_SIZE;
+        bool limited = false;
+
         consumed = paginate_text(
-            utf8, utf8_count, page_input, source_count,
-            source_is_gbk,
+            page_window + delta, slice,
+            page_window + delta, slice, false,
             book->format == CRAZYPOD_BOOK_MARKDOWN, text,
             size, max_lines, max_line_units,
-            count < (ssize_t)sizeof(page_input), images);
+            available < BOOK_PAGE_INPUT_SIZE &&
+                page_window_eof,
+            images, &limited);
+        paginated =
+            !(available < BOOK_PAGE_INPUT_SIZE &&
+              !page_window_eof && limited);
+    }
+    if(!paginated) {
+        if(lseek(fd, (off_t)file_offset, SEEK_SET) < 0) {
+            close_page_fd();
+            return false;
+        }
+        if(source_is_gbk) {
+            unsigned char *end;
+
+            count = read(fd, page_input,
+                         sizeof(page_input));
+            if(count < 0)
+                close_page_fd();
+            if(count <= 0)
+                return false;
+            source_count = complete_gbk_bytes(
+                page_input, (size_t)count,
+                count < (ssize_t)sizeof(page_input));
+            if(source_count == 0)
+                return false;
+            sanitize_gbk_bytes(page_input, source_count);
+            end = iso_decode_ex(
+                page_input, page_utf8, GB_2312,
+                (int)source_count,
+                (int)(sizeof(page_utf8) - 1));
+            utf8 = page_utf8;
+            utf8_count = (size_t)(end - page_utf8);
+            consumed = paginate_text(
+                utf8, utf8_count, page_input, source_count,
+                true, false, text, size, max_lines,
+                max_line_units,
+                count < (ssize_t)sizeof(page_input),
+                images, NULL);
+        }
+        else {
+            size_t slice;
+
+            count = read(fd, page_window,
+                         sizeof(page_window));
+            if(count < 0)
+                close_page_fd();
+            if(count <= 0)
+                return false;
+            page_window_index = index;
+            snprintf(page_window_path,
+                     sizeof(page_window_path), "%s",
+                     source_path);
+            page_window_start = file_offset;
+            page_window_length = (size_t)count;
+            page_window_eof =
+                count < (ssize_t)sizeof(page_window);
+            slice = page_window_length <
+                    BOOK_PAGE_INPUT_SIZE
+                ? page_window_length
+                : BOOK_PAGE_INPUT_SIZE;
+            consumed = paginate_text(
+                page_window, slice, page_window, slice,
+                false,
+                book->format == CRAZYPOD_BOOK_MARKDOWN,
+                text, size, max_lines, max_line_units,
+                count < (ssize_t)BOOK_PAGE_INPUT_SIZE,
+                images, NULL);
+        }
     }
     if(next_offset != NULL) {
         if(book->format == CRAZYPOD_BOOK_EPUB) {
@@ -1939,9 +2098,11 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
     struct crazypod_book *book =
         index >= 0 && index < book_count ? &books[index] : NULL;
     static char probe_text[2048];
-    uint32_t current = 0;
+    uint32_t base = 0;
+    uint32_t current;
     int found = 0;
     int guard;
+    bool caching;
 
     if(count != NULL)
         *count = 0;
@@ -1952,10 +2113,61 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
         /* Paginate from this chapter's start; at a chapter
          * boundary the previous pages are the tail of the
          * chapter before it. */
-        current = offset / CRAZYPOD_EPUB_CHAPTER_STRIDE *
+        base = offset / CRAZYPOD_EPUB_CHAPTER_STRIDE *
             CRAZYPOD_EPUB_CHAPTER_STRIDE;
-        if(current == offset)
-            current -= CRAZYPOD_EPUB_CHAPTER_STRIDE;
+        if(base == offset)
+            base -= CRAZYPOD_EPUB_CHAPTER_STRIDE;
+    }
+    /* Reuse the starts an earlier rebuild paginated:
+     * answering from the table, or extending it from
+     * its last start, instead of re-paginating the
+     * whole chapter on every history rebuild. */
+    caching =
+        previous_starts_index == index &&
+        previous_starts_hash == path_hash(book->path) &&
+        previous_starts_content_size ==
+            book->content_size &&
+        previous_starts_base == base &&
+        previous_starts_font == crazypod_books_font_size() &&
+        previous_starts_count > 0;
+    if(!caching) {
+        previous_starts_count = 0;
+        previous_starts_index = index;
+        previous_starts_hash = path_hash(book->path);
+        previous_starts_content_size = book->content_size;
+        previous_starts_base = base;
+        previous_starts_font = crazypod_books_font_size();
+        previous_starts_covered = base;
+        caching = true;
+    }
+    if(offset <= previous_starts_covered) {
+        int total = 0;
+        int first;
+
+        while(total < previous_starts_count &&
+              previous_starts[total] < offset)
+            ++total;
+        found = total < capacity ? total : capacity;
+        first = total - found;
+        memcpy(starts, previous_starts + first,
+               (size_t)found * sizeof(*starts));
+        if(count != NULL)
+            *count = found;
+        return found > 0;
+    }
+    current = previous_starts_count > 0
+        ? previous_starts[previous_starts_count - 1]
+        : base;
+    /* Seed the tail with the cached starts before the
+     * resume point, so a short extension still returns
+     * a full history window. */
+    if(previous_starts_count > 1) {
+        int total = previous_starts_count - 1;
+
+        found = total < capacity ? total : capacity;
+        memcpy(starts,
+               previous_starts + (total - found),
+               (size_t)found * sizeof(*starts));
     }
     /* The guard only stops a pathological book whose
      * pagination fails to advance; real chapters and
@@ -1963,6 +2175,10 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
     for(guard = 0; current < offset && guard < 200000;
         ++guard) {
         uint32_t next = current;
+        bool known = caching &&
+            previous_starts_count > 0 &&
+            previous_starts[previous_starts_count - 1] ==
+                current;
 
         if(found < capacity)
             starts[found++] = current;
@@ -1971,12 +2187,39 @@ bool crazypod_book_previous_pages(int index, uint32_t offset,
                     (size_t)(capacity - 1) * sizeof(*starts));
             starts[capacity - 1] = current;
         }
+        if(caching && !known) {
+            if(previous_starts_count <
+               PREVIOUS_STARTS_CAPACITY) {
+                previous_starts[previous_starts_count++] =
+                    current;
+            }
+            else {
+                /* Chapter longer than the table: drop it
+                 * and finish this rebuild uncached, as
+                 * before. The next rebuild starts over. */
+                previous_starts_count = 0;
+                previous_starts_index = -1;
+                previous_starts_covered = base;
+                caching = false;
+            }
+        }
         if(!crazypod_book_read_page(index, current,
                                     probe_text,
                                     sizeof(probe_text),
                                     &next) ||
-           next <= current)
+           next <= current) {
+            if(caching)
+                previous_starts_covered = current;
             break;
+        }
+        if(previous_starts_index != index) {
+            /* The probe switched source files (missing
+             * chapter skip) and dropped the table; do
+             * not resurrect it with mixed starts. */
+            caching = false;
+        }
+        else if(caching && next > previous_starts_covered)
+            previous_starts_covered = next;
         current = next;
     }
     if(count != NULL)
