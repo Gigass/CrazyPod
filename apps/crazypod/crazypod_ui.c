@@ -208,6 +208,11 @@ static void keep_cpu_boosted(int ticks)
  * as the lock screen was up. */
 static bool cpu_boost_work_active(bool locked)
 {
+    /* A transition stays boosted through its finishing
+     * present and reveal, after its animation stops
+     * reporting activity. */
+    if(crazypod_scene_transition_active())
+        return true;
     if(locked ? crazypod_lock_screen_motion_active()
               : (lv_anim_activity(NULL) ||
                  crazypod_desktop_motion_active() ||
@@ -256,7 +261,11 @@ static void update_status_bars(lv_timer_t *timer)
     (void)timer;
     if(!is_backlight_on(true))
         return;
-    crazypod_status_bars_update();
+    /* Time/battery setters under a transition overlay
+     * stale the captured destination; the next 1 Hz
+     * tick after the reveal applies them. */
+    if(!crazypod_scene_transition_active())
+        crazypod_status_bars_update();
     if(crazypod_lock_screen_is_locked())
         refresh_lock_clock();
 }
@@ -336,8 +345,15 @@ static void lock_screen_unlocked(bool transition_started)
     if(!product_active)
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-    (void)crazypod_scene_transition_commit(
-        crazypod_desktop_screen());
+    /* The desktop was just refreshed and its icon band
+     * composited above; commit must not refresh again.
+     * For the desktop the reveal is static: its periodic
+     * updaters (status, capsule, wheel, playback) wait
+     * out the transition, so the final transition frame
+     * already is the desktop. A product page may update
+     * itself, so it keeps the reveal redraw. */
+    (void)crazypod_scene_transition_commit_prepared(
+        crazypod_desktop_screen(), !product_active);
 }
 
 static bool prewarm_desktop(void)
@@ -486,8 +502,8 @@ static void close_product(void)
         lv_refr_now(NULL);
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-        (void)crazypod_scene_transition_commit(
-            crazypod_desktop_screen());
+        (void)crazypod_scene_transition_commit_prepared(
+            crazypod_desktop_screen(), true);
     }
     else
         lv_refr_now(NULL);
@@ -515,6 +531,12 @@ static void move_selected(int direction)
 static void update_persistent_state(lv_timer_t *timer)
 {
     (void)timer;
+    /* A due checkpoint save (write + fsync on the HDD)
+     * must not land inside a transition frame; the
+     * next 1 Hz tick runs it. Reading progress has its
+     * own real-time checkpoint and is unaffected. */
+    if(crazypod_scene_transition_active())
+        return;
     crazypod_state_tick();
 }
 
@@ -825,7 +847,14 @@ static int frame_deadline_wait_ticks(
     int frame_wait = crazypod_frameclock_wait_ticks(
         &lvgl_clock, current_tick);
     bool locked = crazypod_lock_screen_is_locked();
+    /* A finishing transition has no advancing animation
+     * left, but its final present and overlay teardown
+     * still wait on this loop; sleeping at idle cadence
+     * there left the destination covered and input
+     * dropped for up to a static wait after the motion
+     * had already ended. */
     bool frame_driven = anim_advancing ||
+        crazypod_scene_transition_active() ||
         crazypod_lock_screen_motion_active() ||
         lv_display_refresh_pending(display) ||
         (!locked &&
@@ -1120,7 +1149,11 @@ void crazypod_ui_run(void)
             current_tick,
             crazypod_frameclock_due(&lvgl_clock, current_tick),
             locked);
-        if(!locked) {
+        /* Deferred renders and artwork/media polling wait
+         * out a transition: under the overlay they only
+         * stale the captured destination and compete with
+         * its frames. */
+        if(!locked && !crazypod_scene_transition_active()) {
             process_deferred_route_render();
             crazypod_playback_warm_album_flow(
                 current_tick, false);
@@ -1140,13 +1173,16 @@ void crazypod_ui_run(void)
                 home_active && wheel_touch_active,
                 CRAZYPOD_DESKTOP_NATIVE_BOTTOM, 180);
             crazypod_now_capsule_tick(
-                current_tick, home_active, wheel_touch_active);
+                current_tick,
+                home_active &&
+                    !crazypod_scene_transition_active(),
+                wheel_touch_active);
         }
-        if(!locked) {
+        if(!locked && !crazypod_scene_transition_active()) {
             crazypod_playback_tick_wave(current_tick);
         }
         if(crazypod_frameclock_due(&lvgl_clock, current_tick)) {
-            if(!locked)
+            if(!locked && !crazypod_scene_transition_active())
                 crazypod_render_scheduler_refresh_rows();
             lv_timer_handler();
             crazypod_frameclock_schedule_next(&lvgl_clock, current_tick);
@@ -1161,7 +1197,8 @@ void crazypod_ui_run(void)
                 crazypod_shell_product_active() ||
                 modal_prompt_visible() ||
                 crazypod_scene_transition_owns_framebuffer());
-            crazypod_coverflow_tick();
+            if(!crazypod_scene_transition_active())
+                crazypod_coverflow_tick();
             coverflow_feedback =
                 crazypod_coverflow_take_wheel_feedback();
             if(coverflow_feedback != 0)

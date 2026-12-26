@@ -36,6 +36,7 @@ static struct {
     bool prepared;
     bool active;
     bool finishing;
+    bool reveal_static;
     uint32_t finish_sequence;
 } transition;
 
@@ -58,6 +59,7 @@ static void destroy_overlay(void)
     transition.active = false;
     transition.prepared = false;
     transition.finishing = false;
+    transition.reveal_static = false;
     transition.finish_sequence = 0;
     if(overlay != NULL && lv_obj_is_valid(overlay)) {
         lv_anim_delete(overlay, NULL);
@@ -146,7 +148,8 @@ bool crazypod_scene_transition_begin(
     return true;
 }
 
-bool crazypod_scene_transition_commit(lv_obj_t *parent)
+static bool transition_commit(
+    lv_obj_t *parent, bool refresh, bool reveal_static)
 {
     const fb_data *framebuffer =
         crazypod_platform_display_framebuffer();
@@ -158,7 +161,8 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
        !lv_obj_is_valid(parent) || framebuffer == NULL)
         return false;
 
-    lv_refr_now(NULL);
+    if(refresh)
+        lv_refr_now(NULL);
     memcpy(to_pixels, framebuffer, sizeof(to_pixels));
     drop_snapshot_cache();
     if(!crazypod_image_configure_rgb565(
@@ -200,6 +204,7 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
 
     transition.active = true;
     transition.prepared = false;
+    transition.reveal_static = reveal_static;
     lv_obj_move_foreground(transition.overlay);
     apply_layout(0);
     /* At progress 0 the from page covers the panel
@@ -227,6 +232,17 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
     lv_anim_set_early_apply(&animation, true);
     lv_anim_start(&animation);
     return true;
+}
+
+bool crazypod_scene_transition_commit(lv_obj_t *parent)
+{
+    return transition_commit(parent, true, false);
+}
+
+bool crazypod_scene_transition_commit_prepared(
+    lv_obj_t *parent, bool reveal_static)
+{
+    return transition_commit(parent, false, reveal_static);
 }
 
 bool crazypod_scene_transition_active(void)
@@ -263,15 +279,43 @@ void crazypod_scene_transition_service(void)
      * native icons, then the icon band a turn later:
      * an extra full present and a visible icon-less
      * flash at the end of every transition. */
-    if(transition.overlay != NULL &&
-       lv_obj_is_valid(transition.overlay)) {
-        lv_obj_t *parent = lv_obj_get_parent(
-            transition.overlay);
+    if(transition.reveal_static) {
+        /* The destination did not change under the
+         * overlay (its periodic updaters wait out the
+         * transition), so the final frame on the panel
+         * already is the destination page, native icon
+         * band included. Deleting the overlay would
+         * invalidate its full-screen area and force a
+         * duplicate full redraw of that page, a backdrop
+         * recapture and an icon-band redraw, presented
+         * as a band frame plus a deferred identical full
+         * frame. Suppress only the deletion's
+         * invalidation; any area invalidated by work
+         * that did run (a notification expiring, a
+         * system prompt) stays pending and redraws
+         * normally. */
+        lv_display_t *display = transition.overlay != NULL &&
+                lv_obj_is_valid(transition.overlay)
+            ? lv_obj_get_display(transition.overlay)
+            : NULL;
 
-        if(parent != NULL)
-            lv_obj_invalidate(parent);
+        if(display != NULL)
+            lv_display_enable_invalidation(display, false);
+        destroy_overlay();
+        if(display != NULL)
+            lv_display_enable_invalidation(display, true);
     }
-    destroy_overlay();
+    else {
+        if(transition.overlay != NULL &&
+           lv_obj_is_valid(transition.overlay)) {
+            lv_obj_t *parent = lv_obj_get_parent(
+                transition.overlay);
+
+            if(parent != NULL)
+                lv_obj_invalidate(parent);
+        }
+        destroy_overlay();
+    }
 }
 
 void crazypod_scene_transition_finish(void)

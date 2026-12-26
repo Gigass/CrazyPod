@@ -116,6 +116,8 @@ struct lock_screen_state {
     bool unlock_pressed;
     bool unlock_button_down;
     long opening_start;
+    long opening_applied_tick;
+    long prewarm_tick;
     long unlock_press_start;
     int progress_percent;
     int date_y;
@@ -789,6 +791,7 @@ void crazypod_lock_screen_simulator_set_progress(int progress)
 static void reset_unlock(void)
 {
     lock_state.opening = false;
+    lock_state.opening_applied_tick = -1;
     lock_state.unlock_pressed = false;
     lock_state.unlock_button_down = false;
     lock_state.unlock_press_start = 0;
@@ -921,11 +924,17 @@ void crazypod_lock_screen_process(void)
      * One icon is a 100 KB read plus scaling; the tick
      * budget keeps a slow disk from delaying input or
      * the clock by more than a few ticks per slice. */
+    /* process() runs up to three times per main-loop
+     * iteration; one slice per tick keeps a cold icon
+     * read from being charged to the same hold frame
+     * three times over. */
     if(backlight_is_on && !lock_state.opening &&
+       lock_state.prewarm_tick != current_tick &&
        lock_state.callbacks.prewarm_desktop != NULL) {
         long slice_start = current_tick;
         int steps = 0;
 
+        lock_state.prewarm_tick = current_tick;
         while(steps < 3 &&
               current_tick - slice_start < 2 &&
               lock_state.callbacks.prewarm_desktop())
@@ -955,6 +964,7 @@ void crazypod_lock_screen_process(void)
             lock_state.unlock_pressed = false;
             lock_state.opening = true;
             lock_state.opening_start = current_tick;
+            lock_state.opening_applied_tick = -1;
             lock_state.progress_percent = 100;
             refresh_progress();
         }
@@ -974,6 +984,14 @@ void crazypod_lock_screen_process(void)
             finish_unlock(false);
             return;
         }
+        /* process() runs up to three times per main-loop
+         * iteration at the same tick; the transform and
+         * opacity setters invalidate even for unchanged
+         * values, so apply each tick's pose once. */
+        if(lock_state.opening_applied_tick == current_tick &&
+           elapsed < UNLOCK_OPEN_TICKS)
+            return;
+        lock_state.opening_applied_tick = current_tick;
         raw = clamp_progress(
             (int)(elapsed * 1024 / UNLOCK_OPEN_TICKS));
         lift = ease_out(clamp_progress(raw * 5 / 2));
