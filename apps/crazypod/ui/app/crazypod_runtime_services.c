@@ -5,6 +5,7 @@
 #include "audio.h"
 #include "backlight.h"
 #include "kernel.h"
+#include "powermgmt.h"
 #include "lvgl.h"
 #include "../../crazypod_artwork.h"
 #include "../../crazypod_coverflow.h"
@@ -401,6 +402,12 @@ int crazypod_runtime_services_prepare_wait(
         !is_backlight_on(true);
 
     *screen_off = active;
+    /* Locked with the backlight off is the deep-idle state:
+     * the power thread may stretch its battery sampling
+     * step and the remote poll may back off.  Any button
+     * wakes this loop and clears it before the next wait,
+     * so wake response stays interrupt-driven. */
+    powermgmt_set_deep_idle(active);
     if(!active) {
         screen_off_idle = false;
         return runtime_wait_ticks(now);

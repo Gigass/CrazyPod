@@ -334,6 +334,13 @@ cc -std=c99 -Wall -Wextra -Werror \
 "$test_root/crazypod_screen_off_policy_host_test"
 
 cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/firmware/export" \
+    "$repo_root/tests/crazypod_power_idle_policy_host_test.c" \
+    -o "$test_root/crazypod_power_idle_policy_host_test"
+
+"$test_root/crazypod_power_idle_policy_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod" \
     "$repo_root/tests/crazypod_screen_recording_policy_host_test.c" \
     -o "$test_root/crazypod_screen_recording_policy_host_test"
