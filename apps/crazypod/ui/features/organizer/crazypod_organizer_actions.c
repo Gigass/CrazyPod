@@ -1,7 +1,5 @@
 #include "config.h"
 
-#include "../../../crazypod_l10n.h"
-
 #ifdef IPOD_6G
 
 #include "timefuncs.h"
@@ -12,10 +10,19 @@
 
 #define EDITOR_CHAR_COUNT 36
 
+/* Plain ASCII, never CP_TR: the tagged form carries a
+ * leading localization marker byte, and inserting it
+ * put that marker into the event title itself, so the
+ * saved title carried an invisible marker before every
+ * typed letter (only X and the digits, which were
+ * untagged, stayed clean) and backspace removed the
+ * letter but left the marker behind. The row labels
+ * in the feature file keep CP_TR for display; every
+ * locale maps these letters to themselves. */
 static const char *const editor_characters[EDITOR_CHAR_COUNT] = {
-    CP_TR("A"), CP_TR("B"), CP_TR("C"), CP_TR("D"), CP_TR("E"), CP_TR("F"), CP_TR("G"), CP_TR("H"), CP_TR("I"), CP_TR("J"),
-    CP_TR("K"), CP_TR("L"), CP_TR("M"), CP_TR("N"), CP_TR("O"), CP_TR("P"), CP_TR("Q"), CP_TR("R"), CP_TR("S"), CP_TR("T"),
-    CP_TR("U"), CP_TR("V"), CP_TR("W"), "X", CP_TR("Y"), CP_TR("Z"),
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+    "U", "V", "W", "X", "Y", "Z",
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 
