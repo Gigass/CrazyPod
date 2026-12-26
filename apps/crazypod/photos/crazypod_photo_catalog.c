@@ -38,6 +38,9 @@ static struct crazypod_photo_catalog_entry
     entries[CRAZYPOD_PHOTO_MAX_FILES];
 static int entry_count;
 static int favorites;
+/* Shared by load_favorites/save_favorites, which never run at the
+ * same time; batching avoids one read/write call per byte or line. */
+static char favorites_io_buffer[4096];
 
 static uint32_t checksum_update(uint32_t hash, const void *data, size_t size)
 {
@@ -195,6 +198,7 @@ static void scan_directory(const char *path, int depth)
 {
     DIR *directory;
     struct DIRENT *entry;
+    int scanned = 0;
 
     if(depth > PHOTO_DIRECTORY_DEPTH ||
        entry_count >= CRAZYPOD_PHOTO_MAX_FILES)
@@ -220,10 +224,31 @@ static void scan_directory(const char *path, int depth)
         }
         else if(crazypod_photo_catalog_path_supported(child))
             insert_entry(child, &info);
-        if((entry_count & 15) == 0)
+        /* Yield per 16 scanned items. Keying this off entry_count
+         * yielded on every item while entry_count sat at a multiple
+         * of 16 (including 0). */
+        if((++scanned & 15) == 0)
             yield();
     }
     closedir(directory);
+}
+
+static void match_favorite_line(char *line, int used)
+{
+    int index;
+
+    if(used <= 0)
+        return;
+    line[used] = '\0';
+    for(index = 0; index < entry_count; ++index) {
+        if(strcmp(entries[index].path, line) == 0) {
+            if(!entries[index].favorite) {
+                entries[index].favorite = true;
+                ++favorites;
+            }
+            break;
+        }
+    }
 }
 
 static void load_favorites(void)
@@ -237,34 +262,29 @@ static void load_favorites(void)
     if(fd < 0)
         return;
     while(true) {
-        char character;
-        ssize_t count = read(fd, &character, 1);
+        ssize_t count = read(fd, favorites_io_buffer,
+                             sizeof(favorites_io_buffer));
+        ssize_t offset;
 
-        if(count <= 0)
-            character = '\n';
-        if(character == '\r')
-            continue;
-        if(character != '\n' && used < MAX_PATH - 1) {
-            line[used++] = character;
-            continue;
-        }
-        if(used > 0) {
-            int index;
-
-            line[used] = '\0';
-            for(index = 0; index < entry_count; ++index) {
-                if(strcmp(entries[index].path, line) == 0) {
-                    if(!entries[index].favorite) {
-                        entries[index].favorite = true;
-                        ++favorites;
-                    }
-                    break;
-                }
-            }
-        }
-        used = 0;
-        if(count <= 0)
+        if(count <= 0) {
+            /* EOF or error: flush any partial last line. */
+            match_favorite_line(line, used);
             break;
+        }
+        for(offset = 0; offset < count; ++offset) {
+            char character = favorites_io_buffer[offset];
+
+            if(character == '\r')
+                continue;
+            if(character != '\n' && used < MAX_PATH - 1) {
+                line[used++] = character;
+                continue;
+            }
+            /* Newline, or a character past a full line: flush the
+             * line and drop that character, as before. */
+            match_favorite_line(line, used);
+            used = 0;
+        }
     }
     close(fd);
 }
@@ -280,15 +300,29 @@ static bool save_favorites(void)
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd < 0)
         return false;
-    for(index = 0; index < entry_count; ++index) {
-        if(!entries[index].favorite)
-            continue;
-        complete =
-            write_exact(fd, entries[index].path,
-                        strlen(entries[index].path)) &&
-            write_exact(fd, "\n", 1);
-        if(!complete)
-            break;
+    {
+        size_t buffered = 0;
+
+        for(index = 0; complete && index < entry_count; ++index) {
+            size_t length;
+
+            if(!entries[index].favorite)
+                continue;
+            length = strlen(entries[index].path) + 1;
+            if(buffered + length > sizeof(favorites_io_buffer)) {
+                complete = write_exact(fd, favorites_io_buffer,
+                                       buffered);
+                buffered = 0;
+            }
+            if(complete) {
+                memcpy(favorites_io_buffer + buffered,
+                       entries[index].path, length - 1);
+                favorites_io_buffer[buffered + length - 1] = '\n';
+                buffered += length;
+            }
+        }
+        if(complete && buffered > 0)
+            complete = write_exact(fd, favorites_io_buffer, buffered);
     }
     if(complete)
         complete = fsync(fd) >= 0;
