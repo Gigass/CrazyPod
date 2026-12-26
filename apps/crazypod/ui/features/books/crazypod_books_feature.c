@@ -783,11 +783,14 @@ bool crazypod_books_feature_service_background(long now)
          * pages cross into unextracted chapters, where one
          * read can extract a whole chapter; the refill
          * then continues next tick, disk still spinning.
+         * Check the budget before each prefetch so an
+         * exhausted budget never starts another read,
+         * possibly a whole chapter extraction.
          * Then carry every due write on the same wake. */
         long batch_start = current_tick;
 
-        while(crazypod_book_session_prefetch_next() &&
-              current_tick - batch_start < HZ / 2) {
+        while(current_tick - batch_start < HZ / 2 &&
+              crazypod_book_session_prefetch_next()) {
         }
         (void)crazypod_books_catalog_service_flush(now);
         if(crazypod_books_progress_dirty()) {
