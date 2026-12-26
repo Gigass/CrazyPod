@@ -264,7 +264,17 @@ static void update_status_bars(lv_timer_t *timer)
 static int appearance_tile_size(void)
 {
     static const int sizes[] = { 88, 96, 104, 112, 120 };
-    return sizes[crazypod_appearance_get()->icon_scale];
+    int scale = crazypod_appearance_get()->icon_scale;
+
+    /* A legacy (v1/v2) appearance file is copied into the
+     * live appearance before it is validated, so an
+     * out-of-range icon_scale can reach here. Clamp it
+     * instead of reading past the table. */
+    if(scale < 0)
+        scale = 0;
+    else if(scale >= (int)(sizeof(sizes) / sizeof(sizes[0])))
+        scale = (int)(sizeof(sizes) / sizeof(sizes[0])) - 1;
+    return sizes[scale];
 }
 
 static long ui_now(void)
@@ -486,8 +496,19 @@ static void close_product(void)
         lv_refr_now(NULL);
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-        (void)crazypod_scene_transition_commit(
-            crazypod_desktop_screen());
+        if(crazypod_scene_transition_commit(
+               crazypod_desktop_screen()))
+            /* The refresh above only staged the desktop in
+             * the framebuffer for the transition's target
+             * snapshot; it also queued a full present. Drop
+             * that queued present so the panel keeps showing
+             * the outgoing page until the first transition
+             * frame, instead of flashing the desktop for one
+             * frame before the old page covers it again. If
+             * the commit failed there is no transition, and
+             * the queued present is what puts the desktop on
+             * the panel, so it must stay. */
+            crazypod_present_take_fullscreen_ownership();
     }
     else
         lv_refr_now(NULL);
@@ -763,8 +784,23 @@ static void configure_app_input(void)
 static void handle_button(long button, intptr_t data)
 {
     if(crazypod_scene_transition_active() &&
-       (button & (SYS_EVENT | BUTTON_REL)) == 0)
+       (button & SYS_EVENT) == 0) {
+        /* Swallow releases too, not just presses: a quick
+         * press-and-release inside the transition had its
+         * press dropped here but its release delivered, and
+         * release-driven actions (PLAY in a photo detail
+         * sets the wallpaper) fired on a gesture the user
+         * made against the outgoing page. Pending gestures
+         * were already cancelled when the transition began,
+         * so no release is owed to the app input. The lock
+         * screen is the one exception: its post-unlock
+         * SELECT release guard must still see the release,
+         * or it would eat the first SELECT tap after the
+         * unlock. It takes no other action on a release. */
+        if((button & BUTTON_REL) != 0)
+            (void)handle_lock_button(button, data);
         return;
+    }
     crazypod_app_input_handle(button, data, current_tick);
 }
 static uint32_t rockbox_tick_ms(void)
