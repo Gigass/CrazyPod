@@ -868,6 +868,74 @@ static bool simulator_prepare_snapshot(void)
 }
 #endif
 
+/*
+ * Boot work deferred past the lock screen's first
+ * frame, one stage per main-loop iteration. Boot
+ * presents the lock screen, so nothing below is
+ * needed to draw it; each stage is disk work or a
+ * font load that used to sit between power-on and
+ * that frame:
+ *   queue restore  one file_exists() per queued track
+ *   home wallpaper 153,600-byte store read or decode
+ *   composition    18 px metadata font (+ JP fallback)
+ *   mini-app runtime  stage recovery + registry scan
+ *                  (three directory walks, ~6 opens
+ *                  per installed package)
+ *   runtime services  alarm store, now-playing theme,
+ *                  capsule frosted-glass render, and
+ *                  the stepped package-scan request
+ *   presets/notes/books/workouts  one state file each
+ *                  (books probes three candidates)
+ * Stages run in dependency order (the theme prepare
+ * inside runtime services reads the mini-app
+ * registry; the capsule glass reads the home
+ * wallpaper) and finish within a few iterations of
+ * the lock frame -- long before the 500 ms unlock
+ * hold can complete -- while input queued during a
+ * stage is drained on the same iteration. Entry
+ * points that could observe unfinished state sooner
+ * complete their piece synchronously (queue save /
+ * resume, mini-app prepare / rescan begin, catalog
+ * loads), matching the deferred catalog pattern.
+ * While mass storage owns the filesystem the loop
+ * never reaches the service, so stages simply wait
+ * for disconnect instead of touching the disk.
+ */
+#define CRAZYPOD_BOOT_DEFERRED_STAGES 9
+static int boot_deferred_stage;
+
+static bool boot_deferred_pending(void)
+{
+    return boot_deferred_stage <
+        CRAZYPOD_BOOT_DEFERRED_STAGES;
+}
+
+static void boot_deferred_service(void)
+{
+    if(!boot_deferred_pending())
+        return;
+    keep_cpu_boosted(HZ / 10);
+    if(boot_deferred_stage == 0)
+        crazypod_state_restore_queue();
+    else if(boot_deferred_stage == 1)
+        crazypod_desktop_ensure_wallpaper();
+    else if(boot_deferred_stage == 2)
+        configure_composition();
+    else if(boot_deferred_stage == 3)
+        crazypod_miniapps_feature_initialize_runtime();
+    else if(boot_deferred_stage == 4)
+        crazypod_runtime_services_start();
+    else if(boot_deferred_stage == 5)
+        crazypod_presets_load();
+    else if(boot_deferred_stage == 6)
+        crazypod_notes_init();
+    else if(boot_deferred_stage == 7)
+        crazypod_books_init();
+    else
+        crazypod_workouts_init();
+    ++boot_deferred_stage;
+}
+
 void crazypod_ui_run(void)
 {
     lv_display_t *display;
@@ -907,7 +975,9 @@ void crazypod_ui_run(void)
     crazypod_videos_init();
     crazypod_screen_recording_init();
     crazypod_wallpaper_init();
-    crazypod_miniapps_feature_initialize_runtime();
+    /* Mini-app runtime init (stage recovery + registry
+     * scan) is a boot-deferred stage; the feature host
+     * wiring below is pure struct setup. */
     crazypod_miniapps_feature_initialize();
 
     {
@@ -939,7 +1009,10 @@ void crazypod_ui_run(void)
         (void)crazypod_desktop_create(
             current_tick, CRAZYPOD_HOME_TRACK_FONT, &desktop_host);
     }
-    configure_composition();
+    /* Composition config resolves the 18 px metadata
+     * font; it is a boot-deferred stage. Feature/app
+     * input wiring is struct setup the lock screen's
+     * first input needs, so it stays. */
     configure_feature_input();
     configure_app_input();
     create_lock_screen();
@@ -949,15 +1022,15 @@ void crazypod_ui_run(void)
     lv_timer_create(update_persistent_state, 1000, NULL);
 
     /*
-     * No LVGL boot screen refresh here: platform init already
-     * put the same boot logo on the panel, and nothing above
-     * presents over it, so rendering and presenting an
-     * identical logo frame only delayed the desktop. The
-     * logo stays up while runtime services start.
+     * No desktop frame here: boot presents the lock
+     * screen, so rendering the desktop underneath it
+     * (a full 320x240 LVGL refresh whose present queue
+     * entry the lock frame then overwrote) only delayed
+     * the lock frame. The boot logo stays on the panel
+     * until the lock screen presents over it below;
+     * runtime services start in a boot-deferred stage.
      */
-    crazypod_runtime_services_start();
     lv_screen_load(crazypod_desktop_screen());
-    lv_refr_now(display);
     crazypod_system_prompts_set_ui_ready();
     boost_until = current_tick + HZ / 2;
     crazypod_playback_initialize();
@@ -1029,9 +1102,15 @@ void crazypod_ui_run(void)
                 continue;
             }
         }
+        boot_deferred_service();
         process_lock_state();
         wait_ticks = crazypod_runtime_services_prepare_wait(
             current_tick, &screen_off);
+        /* Deferred boot stages advance one per iteration;
+         * do not sleep a static-screen second between
+         * them, locked or screen-off. */
+        if(boot_deferred_pending() && wait_ticks > 1)
+            wait_ticks = 1;
         if(!screen_off) {
             int input_wait = crazypod_app_input_wait_ticks(current_tick);
             int recording_wait =

@@ -11,6 +11,10 @@ enum crazypod_headphone_popup_style {
 };
 
 void crazypod_state_load(void);
+/* Complete the queue restore crazypod_state_load()
+ * deferred past the lock screen's first frame.
+ * Idempotent; save/resume entry points call it too. */
+void crazypod_state_restore_queue(void);
 void crazypod_state_mark_dirty(void);
 bool crazypod_state_reduce_motion(void);
 void crazypod_state_set_reduce_motion(bool enabled);

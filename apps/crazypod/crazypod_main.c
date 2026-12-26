@@ -106,10 +106,14 @@ static void crazypod_platform_init(void)
         panicf("audio reserve");
     crazypod_state_load();
     crazypod_appearance_load();
-    crazypod_presets_load();
-    crazypod_notes_init();
-    crazypod_books_init();
-    crazypod_workouts_init();
+    /* Presets, notes, books and workouts each open and
+     * read a state file (books probes three candidates)
+     * that only their own app surfaces read. The UI
+     * loads them in idle slices after the lock screen's
+     * first frame (boot_deferred_service); state and
+     * appearance stay here because the lock screen's
+     * language, wallpaper and motion settings come
+     * from them. */
     crazypod_music_init();
 
 #ifndef USB_NONE
@@ -232,10 +236,14 @@ static void crazypod_platform_init(void)
         panicf("audio reserve");
     crazypod_state_load();
     crazypod_appearance_load();
-    crazypod_presets_load();
-    crazypod_notes_init();
-    crazypod_books_init();
-    crazypod_workouts_init();
+    /* Presets, notes, books and workouts each open and
+     * read a state file (books probes three candidates)
+     * that only their own app surfaces read. The UI
+     * loads them in idle slices after the lock screen's
+     * first frame (boot_deferred_service); state and
+     * appearance stay here because the lock screen's
+     * language, wallpaper and motion settings come
+     * from them. */
     crazypod_music_init();
 
 #ifndef USB_NONE

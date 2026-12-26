@@ -185,9 +185,13 @@ bool crazypod_runtime_font_init(void)
     if(initialized)
         return true;
     initialized = true;
+    /* Only the lock screen's sizes: 18 px is the menu
+     * metadata face, first needed by the composition
+     * host the UI configures in an idle slice after the
+     * lock frame. Resolving it here also loaded its
+     * JP fallback file under Simplified Chinese. */
     return crazypod_runtime_font_at_size(12) != NULL &&
-        crazypod_runtime_font_at_size(15) != NULL &&
-        crazypod_runtime_font_at_size(18) != NULL;
+        crazypod_runtime_font_at_size(15) != NULL;
 }
 
 const lv_font_t *crazypod_runtime_font_resolve(

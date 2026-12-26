@@ -84,10 +84,9 @@ static char loaded_paths[3][CRAZYPOD_WALLPAPER_PATH_SIZE];
 static bool loaded_path_valid[3];
 static bool loaded_result[3];
 /* A v3 appearance migration makes the lock wallpaper
- * inherit the home one. Boot only loads the home
- * target (see crazypod_wallpaper_init), so the
- * migration is remembered here until the lock target
- * is first needed instead of being consumed at boot. */
+ * inherit the home one. The migration is remembered
+ * here until the lock target is first needed (at boot
+ * that is crazypod_wallpaper_init itself). */
 static bool lock_inheritance_pending;
 
 struct frosted_region_cache {
@@ -441,7 +440,26 @@ static void ensure_custom_target(
     bool changed;
 
     if(target == CRAZYPOD_WALLPAPER_LOCK) {
-        ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
+        /* The lock wallpaper is the first surface at
+         * boot; do not read the home wallpaper (another
+         * 153,600-byte store read, or a decode) ahead of
+         * it just because the lock target was ensured.
+         * Home is only needed first when the lock pixels
+         * must be cloned from it: a pending inheritance
+         * migration, or the same source path with a home
+         * store entry but no lock store entry (cloning
+         * then beats decoding the source again). */
+        if(lock_inheritance_pending ||
+           (appearance->lock_wallpaper[0] != '\0' &&
+            strcmp(appearance->home_wallpaper,
+                   appearance->lock_wallpaper) == 0 &&
+            !crazypod_wallpaper_store_matches(
+                CRAZYPOD_WALLPAPER_LOCK,
+                appearance->lock_wallpaper) &&
+            crazypod_wallpaper_store_matches(
+                CRAZYPOD_WALLPAPER_HOME,
+                appearance->home_wallpaper)))
+            ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
         changed = reload_lock_target(
             appearance, lock_inheritance_pending);
         lock_inheritance_pending = false;
@@ -555,13 +573,17 @@ void crazypod_wallpaper_init(void)
     custom_menu_valid = false;
     custom_lock_valid = false;
     crazypod_wallpaper_invalidate_cache();
-    /* Only the home wallpaper is on the first screen.
-     * Menu and lock wallpapers (about 150 KB of store
+    /* Only the lock wallpaper is on the first screen:
+     * boot ends on the lock screen, and the desktop is
+     * built underneath it without being presented.
+     * Home and menu wallpapers (about 150 KB of store
      * reads each, or a full decode on a store miss) load
-     * on first use through ensure_custom_target(). */
+     * on first use through ensure_custom_target(); the
+     * UI ensures the home wallpaper in an idle slice
+     * after the lock frame, before any unlock reveal. */
     lock_inheritance_pending =
         crazypod_appearance_take_lock_inheritance_migration();
-    ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
+    ensure_custom_target(CRAZYPOD_WALLPAPER_LOCK);
 }
 
 bool crazypod_wallpaper_select(

@@ -29,6 +29,9 @@ void crazypod_desktop_hold_feedback_dismiss(
     bool preserve_underlay);
 bool crazypod_desktop_hold_feedback_visible(void);
 void crazypod_desktop_refresh_appearance(void);
+/* Load the home wallpaper deferred at create time;
+ * idempotent, and refresh_appearance supersedes it. */
+void crazypod_desktop_ensure_wallpaper(void);
 void crazypod_desktop_render_icon(
     int tile_size, bool blocked);
 void crazypod_desktop_render_icon_snapshot(int tile_size);

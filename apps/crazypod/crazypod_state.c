@@ -613,6 +613,25 @@ static long state_dirty_last_tick;
 static bool queue_pending_seen;
 static long queue_pending_first_tick;
 static bool reduce_motion;
+/* Queue restore deferred past the lock screen's first
+ * frame: reading queue.m3u8 costs one file_exists()
+ * FAT lookup per track, which scales with queue size
+ * and is the largest unbounded disk cost on the boot
+ * path, while the lock screen's first frame does not
+ * read the queue (media is inactive until playback
+ * starts). crazypod_state_load() records what the
+ * restore must reproduce; the UI completes it in its
+ * first idle slice after the lock frame, and every
+ * entry point that could observe or overwrite the
+ * queue (save, resume take/forget) completes it
+ * synchronously first. */
+static bool queue_restore_pending;
+static uint32_t queue_restore_count;
+static uint32_t queue_restore_hash;
+static int queue_restore_index;
+static bool queue_restore_shuffled;
+static unsigned long queue_restore_elapsed;
+static bool queue_restore_migrated;
 static bool lyrics_mode = true;
 static bool read_ipod_music = true;
 static enum crazypod_headphone_popup_style headphone_popup_style;
@@ -1387,13 +1406,54 @@ static void clamp_and_apply_settings(const struct crazypod_state_disk *state)
     apply_runtime_settings();
 }
 
-void crazypod_state_load(void)
+void crazypod_state_restore_queue(void)
 {
-    struct crazypod_state_disk state;
     uint32_t queue_hash = 2166136261u;
     unsigned queue_count = 0;
     char line[MAX_PATH];
     int fd;
+
+    if(!queue_restore_pending)
+        return;
+    queue_restore_pending = false;
+    crazypod_queue_restore_begin();
+    fd = open(QUEUE_PATH, O_RDONLY);
+    if(fd >= 0) {
+        while(read_line(fd, line, sizeof(line)) >= 0) {
+            size_t length = strlen(line);
+            if(length == 0 || line[0] != '/' || !file_exists(line))
+                continue;
+            if(crazypod_queue_restore_add(line)) {
+                queue_hash = hash_bytes(queue_hash, line, length);
+                queue_hash = hash_bytes(queue_hash, "\n", 1);
+                ++queue_count;
+            }
+        }
+        close(fd);
+    }
+
+    if(queue_count == queue_restore_count &&
+       queue_hash == queue_restore_hash) {
+        crazypod_queue_restore_finish(queue_restore_index,
+                                      queue_restore_shuffled);
+        resume_elapsed = queue_restore_elapsed;
+        last_saved_elapsed = queue_restore_elapsed;
+    }
+    else {
+        crazypod_queue_restore_finish(0, false);
+    }
+    saved_queue_generation = crazypod_queue_generation();
+    saved_queue_hash = queue_hash;
+    saved_queue_count = queue_count;
+    saved_queue_index = crazypod_queue_index();
+    saved_queue_snapshot_valid = true;
+    if(queue_restore_migrated)
+        crazypod_state_save(true);
+}
+
+void crazypod_state_load(void)
+{
+    struct crazypod_state_disk state;
     bool migrated;
 
     resume_elapsed = 0;
@@ -1402,9 +1462,10 @@ void crazypod_state_load(void)
     last_save_attempt_tick = current_tick;
     checkpoint_deferred = false;
     saved_queue_generation = crazypod_queue_generation();
-    saved_queue_hash = queue_hash;
+    saved_queue_hash = 2166136261u;
     saved_queue_count = 0;
     saved_queue_snapshot_valid = true;
+    queue_restore_pending = false;
     state_save_failures = 0;
     state_dirty = false;
     state_dirty_generation = 0;
@@ -1451,38 +1512,15 @@ void crazypod_state_load(void)
        state.menu_count <= CRAZYPOD_APP_STORAGE_COUNT)
         crazypod_apps_restore(state.menu_order, state.menu_count,
                               state.menu_enabled_mask);
-    crazypod_queue_restore_begin();
-    fd = open(QUEUE_PATH, O_RDONLY);
-    if(fd >= 0) {
-        while(read_line(fd, line, sizeof(line)) >= 0) {
-            size_t length = strlen(line);
-            if(length == 0 || line[0] != '/' || !file_exists(line))
-                continue;
-            if(crazypod_queue_restore_add(line)) {
-                queue_hash = hash_bytes(queue_hash, line, length);
-                queue_hash = hash_bytes(queue_hash, "\n", 1);
-                ++queue_count;
-            }
-        }
-        close(fd);
-    }
-
-    if(queue_count == state.queue_count && queue_hash == state.queue_hash) {
-        crazypod_queue_restore_finish(state.queue_index,
-                                      state.shuffled != 0);
-        resume_elapsed = state.elapsed;
-        last_saved_elapsed = state.elapsed;
-    }
-    else {
-        crazypod_queue_restore_finish(0, false);
-    }
-    saved_queue_generation = crazypod_queue_generation();
-    saved_queue_hash = queue_hash;
-    saved_queue_count = queue_count;
-    saved_queue_index = crazypod_queue_index();
-    saved_queue_snapshot_valid = true;
-    if(migrated)
-        crazypod_state_save(true);
+    /* Defer the queue file walk (see queue_restore_pending);
+     * settings above are everything the lock screen needs. */
+    queue_restore_count = state.queue_count;
+    queue_restore_hash = state.queue_hash;
+    queue_restore_index = state.queue_index;
+    queue_restore_shuffled = state.shuffled != 0;
+    queue_restore_elapsed = state.elapsed;
+    queue_restore_migrated = migrated;
+    queue_restore_pending = true;
 }
 
 void crazypod_state_mark_dirty(void)
@@ -1599,6 +1637,9 @@ void crazypod_state_set_headphone_popup_style(
 
 void crazypod_state_forget_resume(void)
 {
+    /* Restore first, or it would resurrect the resume
+     * point this call is forgetting. */
+    crazypod_state_restore_queue();
     resume_elapsed = 0;
     last_saved_elapsed = 0;
     crazypod_state_mark_dirty();
@@ -1606,7 +1647,10 @@ void crazypod_state_forget_resume(void)
 
 unsigned long crazypod_state_take_resume_elapsed(void)
 {
-    unsigned long elapsed = resume_elapsed;
+    unsigned long elapsed;
+
+    crazypod_state_restore_queue();
+    elapsed = resume_elapsed;
     resume_elapsed = 0;
     return elapsed;
 }
@@ -1677,6 +1721,9 @@ void crazypod_state_save(bool force)
     int i;
     bool success;
 
+    /* A save before the deferred restore would rewrite
+     * queue.m3u8 from the still-empty queue. */
+    crazypod_state_restore_queue();
     id3 = audio_current_track();
     elapsed = id3 != NULL ? id3->elapsed : resume_elapsed;
     queue_generation = crazypod_queue_generation();

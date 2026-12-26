@@ -64,6 +64,13 @@ static int wheel_position;
 static int wheel_detent_accumulator;
 static int wheel_feedback_direction;
 static bool desktop_active;
+/* Home wallpaper pixels are not read at create time:
+ * boot presents the lock screen first, so the desktop
+ * is built underneath it and its wallpaper (a
+ * 153,600-byte store read or a decode, plus the
+ * 307,200-byte default BMP) is ensured in an idle
+ * slice after the lock frame. */
+static bool wallpaper_loaded;
 static bool wheel_tracking;
 static bool springing;
 static lv_obj_t *hold_feedback_root;
@@ -346,8 +353,6 @@ lv_obj_t *crazypod_desktop_create(
     long now, const lv_font_t *metadata_font,
     const struct crazypod_desktop_host *host)
 {
-    const lv_image_dsc_t *image =
-        crazypod_custom_home_wallpaper();
     int i;
 
     memset(&desktop_host, 0, sizeof(desktop_host));
@@ -361,15 +366,9 @@ lv_obj_t *crazypod_desktop_create(
     lv_obj_set_style_bg_color(
         screen, lv_color_hex(crazypod_appearance_home_color()), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-    if(image == NULL &&
-       crazypod_appearance_get()->home_wallpaper[0] == '\0' &&
-       crazypod_appearance_get()->home_background == 0)
-        image = crazypod_default_wallpaper();
+    wallpaper_loaded = false;
     wallpaper = lv_image_create(screen);
-    if(image != NULL)
-        lv_image_set_src(wallpaper, image);
-    else
-        lv_obj_add_flag(wallpaper, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(wallpaper, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_pos(wallpaper, 0, 0);
     lv_obj_remove_flag(wallpaper, LV_OBJ_FLAG_CLICKABLE);
     crazypod_status_bar_create(0, screen);
@@ -567,6 +566,31 @@ void crazypod_desktop_hold_feedback_begin(
         crazypod_desktop_hold_feedback_dismiss(false);
 }
 
+void crazypod_desktop_ensure_wallpaper(void)
+{
+    const lv_image_dsc_t *image;
+
+    if(screen == NULL || wallpaper_loaded)
+        return;
+    wallpaper_loaded = true;
+    image = crazypod_custom_home_wallpaper();
+    if(image == NULL &&
+       crazypod_appearance_get()->home_wallpaper[0] == '\0' &&
+       crazypod_appearance_get()->home_background == 0)
+        image = crazypod_default_wallpaper();
+    if(image != NULL) {
+        lv_image_set_src(wallpaper, image);
+        lv_obj_remove_flag(wallpaper, LV_OBJ_FLAG_HIDDEN);
+        /* Background colour stays as create set it
+         * (appearance home colour), exactly as when the
+         * wallpaper loaded inside create. */
+    }
+    /* No full-screen invalidate: this runs under the
+     * lock screen, and the unlock reveal invalidates
+     * the desktop itself. lv_image_set_src already
+     * invalidated the wallpaper object. */
+}
+
 void crazypod_desktop_refresh_appearance(void)
 {
     const lv_image_dsc_t *custom =
@@ -574,6 +598,7 @@ void crazypod_desktop_refresh_appearance(void)
 
     if(screen == NULL)
         return;
+    wallpaper_loaded = true;
     if(custom != NULL) {
         lv_image_set_src(wallpaper, custom);
         lv_obj_remove_flag(wallpaper, LV_OBJ_FLAG_HIDDEN);

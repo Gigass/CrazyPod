@@ -89,12 +89,11 @@ void crazypod_runtime_services_configure(
 void crazypod_runtime_services_start(void)
 {
     screen_off_idle = false;
-    /* Request, do not run, the package scan: this runs
-     * between the boot screen and the desktop frame, and
-     * the scan walks three directories, loads the package
+    /* Request, do not run, the package scan: the scan
+     * walks three directories, loads the package
      * index and CRC-verifies (then extracts) every changed
      * .cpk. The tick services it one package per idle
-     * slice after the desktop is visible; entering the
+     * slice; entering the
      * package or theme list completes it synchronously.
      * The installed registry is already loaded, so the
      * lists are correct for installed packages meanwhile. */
@@ -293,7 +292,7 @@ void crazypod_runtime_services_tick(
     crazypod_miniapp_alarm_tick(
         crazypod_miniapp_host_epoch_seconds());
     /* Deferred boot work, one slice per tick after the
-     * desktop frame: the persisted music catalog first
+     * lock frame: the persisted music catalog first
      * (the capsule and lock screen read it), then one
      * package of the mini-app scan. Entry points complete
      * either synchronously, so this only warms them. */
