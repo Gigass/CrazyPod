@@ -163,6 +163,14 @@ struct artwork_progress_disk {
 
 struct artwork_candidate {
     char path[MAX_PATH];
+    /* Basename location inside path, computed once when the
+     * candidate is added. Directory matching used to strrchr()
+     * every candidate path again for every image in the
+     * directory (48 images x ~19 same-scope candidates).
+     * name_offset is 0xffff when the path has no '/', which
+     * never matched a directory entry. */
+    uint16_t name_offset;
+    uint16_t name_length;
     uint8_t scope;
     bool sized;
 };
@@ -268,14 +276,29 @@ static const char *file_extension(const char *path)
 static bool is_jpeg(const char *path)
 {
     const char *extension = file_extension(path);
-    return strcasecmp(extension, "jpg") == 0 ||
-           strcasecmp(extension, "jpeg") == 0;
+    size_t length = strlen(extension);
+
+    return (length == 3 && strcasecmp(extension, "jpg") == 0) ||
+           (length == 4 && strcasecmp(extension, "jpeg") == 0);
 }
 
 static bool is_supported_artwork(const char *path)
 {
-    return is_jpeg(path) ||
-        strcasecmp(file_extension(path), "bmp") == 0;
+    /* One extension extraction for every directory entry;
+     * this used to extract it twice (is_jpeg, then bmp). */
+    const char *extension = file_extension(path);
+    size_t length = strlen(extension);
+    char first = extension[0];
+
+    if(first >= 'A' && first <= 'Z')
+        first = (char)(first - 'A' + 'a');
+    if(first == 'j')
+        return (length == 3 &&
+                strcasecmp(extension, "jpg") == 0) ||
+               (length == 4 &&
+                strcasecmp(extension, "jpeg") == 0);
+    return first == 'b' && length == 3 &&
+        strcasecmp(extension, "bmp") == 0;
 }
 
 static uint32_t hash_bytes(uint32_t hash, const void *data, size_t size)
@@ -404,24 +427,34 @@ static void artwork_candidate_add(const char *base, bool extensions,
 {
     static const char * const suffixes[] = { "jpeg", "jpg", "bmp" };
     int suffix;
+    int suffix_count = extensions ? 3 : 1;
 
-    if(!extensions) {
-        if(*count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT)
-            snprintf(artwork_candidates[*count].path,
-                     MAX_PATH, "%s", base);
-        if(*count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT) {
-            artwork_candidates[*count].scope = scope;
-            artwork_candidates[(*count)++].sized = sized;
-        }
-        return;
-    }
-    for(suffix = 0; suffix < 3 &&
+    for(suffix = 0; suffix < suffix_count &&
                     *count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT;
         ++suffix) {
-        snprintf(artwork_candidates[*count].path, MAX_PATH,
-                 "%s%s", base, suffixes[suffix]);
-        artwork_candidates[*count].scope = scope;
-        artwork_candidates[(*count)++].sized = sized;
+        struct artwork_candidate *candidate =
+            &artwork_candidates[*count];
+        const char *slash;
+
+        if(extensions)
+            snprintf(candidate->path, MAX_PATH,
+                     "%s%s", base, suffixes[suffix]);
+        else
+            snprintf(candidate->path, MAX_PATH, "%s", base);
+        slash = strrchr(candidate->path, '/');
+        if(slash != NULL) {
+            candidate->name_offset =
+                (uint16_t)(slash + 1 - candidate->path);
+            candidate->name_length =
+                (uint16_t)strlen(slash + 1);
+        }
+        else {
+            candidate->name_offset = 0xffff;
+            candidate->name_length = 0;
+        }
+        candidate->scope = scope;
+        candidate->sized = sized;
+        ++*count;
     }
 }
 
@@ -528,23 +561,26 @@ static void artwork_albumart_pass(
 
 static void artwork_consider_directory_entry(
     const char *name, uint32_t size, uint32_t mtime,
-    uint8_t scope, int candidate_count,
+    const int *candidate_indices, int candidate_count,
     int *best_sized, uint32_t *sized_size, uint32_t *sized_mtime,
     int *best_generic, uint32_t *generic_size, uint32_t *generic_mtime)
 {
-    int candidate_index;
+    size_t name_length = strlen(name);
+    int index;
 
-    for(candidate_index = 0;
-        candidate_index < candidate_count; ++candidate_index) {
+    /* candidate_indices holds only this scope's candidates, in
+     * priority order, grouped once per resolve. The length
+     * check rejects nearly every candidate, so strcasecmp()
+     * runs only for same-length names. */
+    for(index = 0; index < candidate_count; ++index) {
+        int candidate_index = candidate_indices[index];
         const struct artwork_candidate *candidate =
             &artwork_candidates[candidate_index];
-        const char *candidate_name;
 
-        if(candidate->scope != scope)
-            continue;
-        candidate_name = strrchr(candidate->path, '/');
-        if(candidate_name == NULL ||
-           strcasecmp(candidate_name + 1, name) != 0)
+        if(candidate->name_offset == 0xffff ||
+           candidate->name_length != name_length ||
+           strcasecmp(candidate->path + candidate->name_offset,
+                      name) != 0)
             continue;
         if(candidate->sized) {
             if(candidate_index < *best_sized) {
@@ -563,7 +599,8 @@ static void artwork_consider_directory_entry(
 }
 
 static void artwork_scan_scope(
-    const char *directory_path, uint8_t scope, int candidate_count,
+    const char *directory_path, uint8_t scope,
+    const int *candidate_indices, int candidate_count,
     int *best_sized, uint32_t *sized_size, uint32_t *sized_mtime,
     int *best_generic, uint32_t *generic_size, uint32_t *generic_mtime)
 {
@@ -585,7 +622,7 @@ static void artwork_scan_scope(
 
             artwork_consider_directory_entry(
                 cached->name, cached->size, cached->mtime,
-                scope, candidate_count,
+                candidate_indices, candidate_count,
                 best_sized, sized_size, sized_mtime,
                 best_generic, generic_size, generic_mtime);
         }
@@ -615,7 +652,7 @@ static void artwork_scan_scope(
             ? clamp_u32((uint64_t)info.mtime) : 0;
         artwork_consider_directory_entry(
             entry->d_name, entry_size, entry_mtime,
-            scope, candidate_count,
+            candidate_indices, candidate_count,
             best_sized, sized_size, sized_mtime,
             best_generic, generic_size, generic_mtime);
         name_length = strlen(entry->d_name);
@@ -661,6 +698,10 @@ static bool resolve_external_artwork(
     uint32_t parent_generic_mtime = 0;
     int lookup_size;
     int candidate_index;
+    int track_indices[CRAZYPOD_ARTWORK_CANDIDATE_COUNT];
+    int parent_indices[CRAZYPOD_ARTWORK_CANDIDATE_COUNT];
+    int track_index_count = 0;
+    int parent_index_count = 0;
 
     if(slash == NULL)
         return false;
@@ -696,9 +737,22 @@ static bool resolve_external_artwork(
     artwork_albumart_pass(request, track_directory,
                           parent_directory, "", &candidate_count);
 
+    /* Group candidates by directory scope once, so matching
+     * each image walks only its own scope's candidates
+     * instead of filtering all of them per image. */
+    for(candidate_index = 0;
+        candidate_index < candidate_count; ++candidate_index) {
+        uint8_t scope = artwork_candidates[candidate_index].scope;
+
+        if(scope == CRAZYPOD_ARTWORK_SCOPE_TRACK)
+            track_indices[track_index_count++] = candidate_index;
+        else if(scope == CRAZYPOD_ARTWORK_SCOPE_PARENT)
+            parent_indices[parent_index_count++] = candidate_index;
+    }
+
     artwork_scan_scope(
         track_directory, CRAZYPOD_ARTWORK_SCOPE_TRACK,
-        candidate_count, &track_sized,
+        track_indices, track_index_count, &track_sized,
         &track_sized_size, &track_sized_mtime,
         &track_generic, &track_generic_size,
         &track_generic_mtime);
@@ -725,7 +779,7 @@ static bool resolve_external_artwork(
     if(parent_directory[0] != '\0') {
         artwork_scan_scope(
             parent_directory, CRAZYPOD_ARTWORK_SCOPE_PARENT,
-            candidate_count, &parent_sized,
+            parent_indices, parent_index_count, &parent_sized,
             &parent_sized_size, &parent_sized_mtime,
             &parent_generic, &parent_generic_size,
             &parent_generic_mtime);
