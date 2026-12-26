@@ -113,6 +113,11 @@ static bool load_icon(struct icon_slot *slot, const char *path)
        read_le16(header + 26) != 1 ||
        read_le16(header + 28) != 32 ||
        read_le32(header + 30) != 0 ||
+       /* A pixel offset inside the header would make
+        * the header bytes decode as pixels (garbled
+        * icon); reject it and fall back to the
+        * placeholder like any other corrupt icon. */
+       pixel_offset < sizeof(header) ||
        /* The shipped BMPs put pixels right after the
         * header; keep the read sequential then instead
         * of seeking back to where we already are. */
