@@ -77,6 +77,52 @@ static lv_obj_t *hold_feedback_root;
 static bool hold_feedback_teardown_pending;
 static int prewarm_cursor;
 static struct crazypod_hold_feedback hold_feedback;
+/* Visible apps as catalogue indices, rebuilt only when
+ * the persisted menu order or enabled mask changes.
+ * The uncached lookups rescanned the order, the known
+ * table and the catalogue for every icon of every
+ * scroll frame and twice per spring tick. The export
+ * fingerprint (16 order bytes + mask) is the exact
+ * input those lookups depend on, so a settings change
+ * is picked up on the next frame with no invalidation
+ * call to forget. */
+static int visible_catalog_indices[CRAZYPOD_APP_COUNT];
+static int visible_catalog_count;
+static uint8_t visible_order_cache[CRAZYPOD_APP_COUNT];
+static uint32_t visible_mask_cache;
+static bool visible_cache_valid;
+
+static int visible_app_count(void)
+{
+    uint8_t order[CRAZYPOD_APP_COUNT];
+    uint32_t mask;
+    int i;
+
+    crazypod_apps_export(order, sizeof(order), &mask);
+    if(visible_cache_valid && mask == visible_mask_cache &&
+       memcmp(order, visible_order_cache, sizeof(order)) == 0)
+        return visible_catalog_count;
+    memcpy(visible_order_cache, order, sizeof(order));
+    visible_mask_cache = mask;
+    visible_catalog_count = 0;
+    for(i = 0; i < CRAZYPOD_APP_COUNT; ++i) {
+        enum crazypod_app_id id =
+            (enum crazypod_app_id)order[i];
+
+        if(crazypod_apps_is_enabled(id))
+            visible_catalog_indices[visible_catalog_count++] =
+                crazypod_app_catalog_index(id);
+    }
+    visible_cache_valid = true;
+    return visible_catalog_count;
+}
+
+static int visible_catalog_index(int index)
+{
+    if(index < 0 || index >= visible_app_count())
+        return -1;
+    return visible_catalog_indices[index];
+}
 
 static void hold_feedback_teardown_ready(lv_event_t *event)
 {
@@ -92,12 +138,12 @@ static void hold_feedback_teardown_ready(lv_event_t *event)
 
 static const struct crazypod_app_descriptor *visible_app(int index)
 {
-    return crazypod_app_catalog_find(crazypod_apps_visible_id(index));
+    return crazypod_app_catalog_at(visible_catalog_index(index));
 }
 
 static void update_selection_chrome(void)
 {
-    int visible_count = crazypod_apps_visible_count();
+    int visible_count = visible_app_count();
     int indicator_strip_width = visible_count > 0
         ? HOME_SELECTED_INDICATOR_WIDTH +
             (visible_count - 1) *
@@ -184,7 +230,7 @@ static void layout(void)
 
 static int clamp_selected(int selected)
 {
-    int count = crazypod_apps_visible_count();
+    int count = visible_app_count();
 
     if(selected < 0)
         return 0;
@@ -220,14 +266,10 @@ static bool set_selected_target(int selected)
 }
 #endif
 
-static void advance_spring_tick(void)
+static void advance_spring_tick(int32_t maximum)
 {
     int32_t target = selected_position_q16();
     int64_t acceleration;
-    int32_t maximum =
-        (crazypod_apps_visible_count() > 0
-            ? crazypod_apps_visible_count() - 1 : 0) *
-        HOME_POSITION_ONE;
 
     if(!springing)
         return;
@@ -335,9 +377,12 @@ static void advance_motion(long now)
     }
     {
         bool was_springing = springing;
+        int count = visible_app_count();
+        int32_t maximum =
+            (count > 0 ? count - 1 : 0) * HOME_POSITION_ONE;
 
         for(steps = 0; steps < elapsed; ++steps)
-            advance_spring_tick();
+            advance_spring_tick(maximum);
         /* Invalidate on the settling frame too: it can
          * land a pixel from the last springing frame,
          * which otherwise stayed on the panel at rest.
@@ -453,7 +498,7 @@ void crazypod_desktop_set_selected(int selected, bool animated)
 
 void crazypod_desktop_move_selection(int direction)
 {
-    int count = crazypod_apps_visible_count();
+    int count = visible_app_count();
     int selected = selected_app + direction;
 
     if(count <= 1 || direction == 0 ||
@@ -683,7 +728,7 @@ static void render_desktop_icons(
 {
     bool rendered;
     uint32_t render_started_us;
-    int count = crazypod_apps_visible_count();
+    int count = visible_app_count();
     int app_indices[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
     int centers_x[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
     int icon_sizes[CRAZYPOD_DESKTOP_NATIVE_MAX_VISIBLE];
@@ -711,8 +756,7 @@ static void render_desktop_icons(
         if(center_x + widest / 2 <= 0 ||
            center_x - widest / 2 >= LCD_WIDTH)
             continue;
-        app_indices[visible] = crazypod_app_catalog_index(
-            crazypod_apps_visible_id(index));
+        app_indices[visible] = visible_catalog_index(index);
         centers_x[visible] = center_x;
         icon_sizes[visible] = desktop_icon_size(
             tile_size, index, position_q16);
@@ -759,7 +803,7 @@ void crazypod_desktop_prewarm_reset(void)
 
 bool crazypod_desktop_prewarm_step(int tile_size)
 {
-    int count = crazypod_apps_visible_count();
+    int count = visible_app_count();
     int index = -1;
 
     if(screen == NULL || count <= 0)
@@ -790,8 +834,7 @@ bool crazypod_desktop_prewarm_step(int tile_size)
     if(index < 0)
         return false;
     {
-        int app_index = crazypod_app_catalog_index(
-            crazypod_apps_visible_id(index));
+        int app_index = visible_catalog_index(index);
 
         /* Prewarm at the size this icon is first drawn
          * at, so the centred icon does not re-scale on
