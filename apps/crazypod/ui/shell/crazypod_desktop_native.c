@@ -139,6 +139,13 @@ static void restore_backdrop_rect(
 {
     int row;
 
+    if(left == 0 && width == LCD_WIDTH) {
+        memcpy(
+            framebuffer + top * LCD_WIDTH,
+            backdrop + (top - NATIVE_TOP) * LCD_WIDTH,
+            (size_t)width * (size_t)height * sizeof(fb_data));
+        return;
+    }
     for(row = 0; row < height; ++row) {
         memcpy(
             framebuffer + (top + row) * LCD_WIDTH + left,
@@ -165,6 +172,11 @@ void crazypod_desktop_native_invalidate(bool discard_backdrop)
         rendered_bounds_valid = false;
         frame_cache_valid = false;
     }
+}
+
+bool crazypod_desktop_native_dirty(void)
+{
+    return dirty;
 }
 
 void crazypod_desktop_native_invalidate_icons(void)
@@ -256,11 +268,20 @@ void crazypod_desktop_native_capture_flush(const lv_area_t *area)
         bottom = area->y2 >= NATIVE_BOTTOM
             ? NATIVE_BOTTOM - 1 : area->y2;
         width = right - left + 1;
-        for(y = top; y <= bottom; ++y) {
+        if(left == 0 && width == LCD_WIDTH) {
             memcpy(
-                backdrop + (y - NATIVE_TOP) * LCD_WIDTH + left,
-                framebuffer + y * LCD_WIDTH + left,
-                (size_t)width * sizeof(fb_data));
+                backdrop + (top - NATIVE_TOP) * LCD_WIDTH,
+                framebuffer + top * LCD_WIDTH,
+                (size_t)width * (size_t)(bottom - top + 1) *
+                    sizeof(fb_data));
+        }
+        else {
+            for(y = top; y <= bottom; ++y) {
+                memcpy(
+                    backdrop + (y - NATIVE_TOP) * LCD_WIDTH + left,
+                    framebuffer + y * LCD_WIDTH + left,
+                    (size_t)width * sizeof(fb_data));
+            }
         }
         rendered_bounds_valid = false;
         frame_cache_valid = false;

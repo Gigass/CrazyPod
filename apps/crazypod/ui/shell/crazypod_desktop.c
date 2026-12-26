@@ -374,7 +374,8 @@ lv_obj_t *crazypod_desktop_create(
     crazypod_status_bar_create(0, screen);
 
     title = crazypod_ui_widget_label(
-        screen, visible_app(0)->name,
+        screen,
+        visible_app(0) != NULL ? visible_app(0)->name : "",
         &lv_font_montserrat_16, COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(title, LCD_WIDTH);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
@@ -735,6 +736,14 @@ static void render_desktop_icons(
 void crazypod_desktop_render_icon(
     int tile_size, bool blocked)
 {
+    /* Called every unlocked main-loop iteration; when
+     * the band is clean the native renderer would only
+     * early-return after this file rebuilt the visible
+     * icon list with catalogue lookups. Skip that work
+     * (up to 50 times a second during other animations)
+     * until something invalidates the band. */
+    if(blocked || !crazypod_desktop_native_dirty())
+        return;
     render_desktop_icons(tile_size, blocked, false);
 }
 

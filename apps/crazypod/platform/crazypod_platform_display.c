@@ -50,11 +50,23 @@ static void display_flush(
 
     destination = (fb_data *)lcd_framebuffer_default.data +
                   y * LCD_WIDTH + x;
-    for(row = 0; row < height; ++row) {
+    if(x == 0 && width == LCD_WIDTH &&
+       source_stride == LCD_WIDTH) {
+        /* Full-width strip (the common full-frame case:
+         * three 80-row strips): source and destination
+         * are both contiguous, so one copy replaces 80
+         * row copies per strip. */
         memcpy(destination, source,
-               (size_t)width * sizeof(fb_data));
-        destination += LCD_WIDTH;
-        source += source_stride;
+               (size_t)width * (size_t)height *
+                   sizeof(fb_data));
+    }
+    else {
+        for(row = 0; row < height; ++row) {
+            memcpy(destination, source,
+                   (size_t)width * sizeof(fb_data));
+            destination += LCD_WIDTH;
+            source += source_stride;
+        }
     }
     if(display_host.capture_desktop_native != NULL &&
        display_host.capture_desktop_native(area) &&

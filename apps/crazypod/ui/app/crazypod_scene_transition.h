@@ -10,7 +10,11 @@
 bool crazypod_scene_transition_begin(
     enum crazypod_scene_motion_kind kind);
 bool crazypod_scene_transition_commit(lv_obj_t *parent);
-/* Commit when the caller already refreshed the destination
+/* A successful commit drops any present queued while
+ * staging the destination, so the destination cannot
+ * flash on the panel ahead of the first transition
+ * frame; a failed commit keeps it.
+ * Commit when the caller already refreshed the destination
  * into the framebuffer (and composited any native layer
  * over it), so commit must not refresh again: a refresh
  * here also advances running animations into the capture.

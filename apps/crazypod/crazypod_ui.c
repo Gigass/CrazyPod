@@ -347,7 +347,8 @@ static void lock_screen_unlocked(bool transition_started)
          * reveal redraw after the transition refreshes
          * the backdrop from the framebuffer anyway. */
         crazypod_desktop_native_invalidate(false);
-    lv_obj_invalidate(target);
+    if(target != NULL)
+        lv_obj_invalidate(target);
     if(!transition_started)
         return;
     lv_refr_now(NULL);
@@ -440,6 +441,13 @@ static void render_current_route(bool transition)
     int depth = crazypod_ui_routes_depth();
     bool captured = false;
 
+    /* A render request can outlive its route (deferred
+     * scheduler work, a background service finishing
+     * after close_product cleared the stack). With no
+     * route there is nothing to render, and the route
+     * renderer dereferences the state unchecked. */
+    if(state == NULL)
+        return;
     crazypod_render_scheduler_reset();
     if(transition) {
         if(depth > rendered_route_depth)
@@ -504,19 +512,16 @@ static void close_product(void)
         lv_refr_now(NULL);
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-        if(crazypod_scene_transition_commit_prepared(
-               crazypod_desktop_screen(), true))
-            /* The refresh above only staged the desktop in
-             * the framebuffer for the transition's target
-             * snapshot; it also queued a full present. Drop
-             * that queued present so the panel keeps showing
-             * the outgoing page until the first transition
-             * frame, instead of flashing the desktop for one
-             * frame before the old page covers it again. If
-             * the commit failed there is no transition, and
-             * the queued present is what puts the desktop on
-             * the panel, so it must stay. */
-            crazypod_present_take_fullscreen_ownership();
+        /* The refresh above only staged the desktop in
+         * the framebuffer for the transition's target
+         * snapshot. A successful commit drops the full
+         * present that staging queued, so the panel keeps
+         * showing the outgoing page until the first
+         * transition frame; if the commit failed there is
+         * no transition and the queued present is what
+         * puts the desktop on the panel. */
+        (void)crazypod_scene_transition_commit_prepared(
+            crazypod_desktop_screen(), true);
     }
     else
         lv_refr_now(NULL);

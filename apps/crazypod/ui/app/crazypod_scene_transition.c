@@ -231,6 +231,23 @@ static bool transition_commit(
     lv_anim_set_completed_cb(&animation, transition_completed);
     lv_anim_set_early_apply(&animation, true);
     lv_anim_start(&animation);
+    /* Staging the destination queued a present of it:
+     * the refresh above (or the caller's, on the
+     * prepared path) flushed the destination into the
+     * framebuffer and the flush queued a full present.
+     * That present must not reach the panel: the main
+     * loop drains full presents immediately, ahead of
+     * the first animation frame whenever the frame
+     * clock is not due in the same iteration, flashing
+     * the destination for one frame before the outgoing
+     * page covers it again. The destination pixels are
+     * already captured in to_pixels, so dropping the
+     * queued present loses nothing; the first
+     * transition frame presents through the normal
+     * timer path. A failed commit returns earlier and
+     * keeps the queued present, which is then what
+     * puts the destination on the panel. */
+    crazypod_present_take_fullscreen_ownership();
     return true;
 }
 
