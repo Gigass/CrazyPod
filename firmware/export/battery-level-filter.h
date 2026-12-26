@@ -317,7 +317,7 @@ static inline int battery_level_filter_step_voltage(
         int delta = 0;
         bool have_delta = false;
 
-        if (filter->volt_count > BATTERY_FILTER_VOLT_SPAN_STEPS) {
+        if (filter->volt_count >= BATTERY_FILTER_VOLT_SPAN_STEPS) {
             int old_idx = filter->volt_idx -
                           BATTERY_FILTER_VOLT_SPAN_STEPS;
 
