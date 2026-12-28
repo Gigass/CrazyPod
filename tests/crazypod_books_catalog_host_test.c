@@ -15,7 +15,9 @@
 #define LIBRARY_BACKUP "/.crazypod/books/library.bak"
 
 struct test_file {
-    unsigned char data[2048];
+    /* The version 3 state record is 5,664 bytes;
+     * the catalog and book text stay far below. */
+    unsigned char data[8192];
     size_t size;
     bool exists;
 };
@@ -362,6 +364,65 @@ bool crazypod_epub_remove_directory_book(const char *path)
     return crazypod_epub_directory_is_book(path);
 }
 
+static void put_u32(unsigned char *data, size_t offset,
+                    uint32_t value)
+{
+    memcpy(data + offset, &value, sizeof(value));
+}
+
+static uint32_t get_u32(const unsigned char *data,
+                        size_t offset)
+{
+    uint32_t value;
+
+    memcpy(&value, data + offset, sizeof(value));
+    return value;
+}
+
+/* Write a version 1/2 state record (1,312 bytes, one
+ * bookmark) for Novel.epub as the main library file,
+ * with the same FNV checksum the loader verifies. */
+static void write_legacy_library(uint32_t version,
+                                 uint32_t bookmark,
+                                 uint32_t progress)
+{
+    uint32_t hash = 2166136261u;
+    const char *path = "/Books/Novel.epub";
+    size_t i;
+
+    memset(&library, 0, sizeof(library));
+    library.exists = true;
+    library.size = 1312;
+    put_u32(library.data, 0, 0x4350424bu);
+    put_u32(library.data, 4, version);
+    put_u32(library.data, 8, 1312);
+    put_u32(library.data, 12, 1);
+    put_u32(library.data, 16, 1000);
+    put_u32(library.data, 20, 1);
+    put_u32(library.data, 24, 0);
+    for(i = 0; path[i] != '\0'; ++i) {
+        hash ^= (unsigned char)path[i];
+        hash *= 16777619u;
+    }
+    put_u32(library.data, 28, hash);
+    put_u32(library.data, 32, progress);
+    put_u32(library.data, 36, bookmark);
+    put_u32(library.data, 40, 1);
+    put_u32(library.data, 44, 999);
+    hash = 2166136261u;
+    for(i = 0; i < 1308; ++i) {
+        hash ^= library.data[i];
+        hash *= 16777619u;
+    }
+    for(i = 0; i < 4; ++i) {
+        hash ^= 0;
+        hash *= 16777619u;
+    }
+    put_u32(library.data, 1308, hash);
+    library_backup.exists = false;
+    library_temporary.exists = false;
+}
+
 int main(void)
 {
     const struct crazypod_book *book;
@@ -522,6 +583,92 @@ int main(void)
     assert(crazypod_book_get(0)->progress == 126);
     assert(crazypod_book_get(0)->bookmark == 42);
     printf("state rotation: bookmark temp record wins\n");
+
+    /* Multiple bookmarks: adding keeps the others,
+     * the list stays sorted, removing one page
+     * leaves the rest, and the cap reports FULL
+     * without changing or evicting anything. */
+    assert(crazypod_book_get(0)->bookmark_count == 1);
+    assert(crazypod_book_toggle_bookmark_ex(0, 84) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_ADDED);
+    assert(crazypod_book_toggle_bookmark_ex(0, 0) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_ADDED);
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count == 3);
+    assert(book->bookmarks[0] == 0 &&
+           book->bookmarks[1] == 42 &&
+           book->bookmarks[2] == 84);
+    assert(book->bookmark == 0);
+    assert(crazypod_book_has_bookmark(0, 42));
+    assert(!crazypod_book_has_bookmark(0, 43));
+    assert(crazypod_book_toggle_bookmark_ex(0, 42) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_REMOVED);
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count == 2);
+    assert(book->bookmarks[0] == 0 &&
+           book->bookmarks[1] == 84);
+    {
+        int i;
+
+        for(i = 0; i < 14; ++i)
+            assert(crazypod_book_toggle_bookmark_ex(
+                       0, (uint32_t)(100 + i * 10)) ==
+                   CRAZYPOD_BOOKMARK_TOGGLE_ADDED);
+    }
+    assert(crazypod_book_get(0)->bookmark_count ==
+           CRAZYPOD_BOOK_BOOKMARKS_MAX);
+    assert(crazypod_book_toggle_bookmark_ex(0, 240) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_FULL);
+    assert(!crazypod_book_toggle_bookmark(0, 240));
+    assert(crazypod_book_get(0)->bookmark_count ==
+           CRAZYPOD_BOOK_BOOKMARKS_MAX);
+    assert(crazypod_book_toggle_bookmark_ex(0, 100) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_REMOVED);
+    assert(crazypod_book_toggle_bookmark_ex(0, 240) ==
+           CRAZYPOD_BOOKMARK_TOGGLE_ADDED);
+    /* The whole list survives a cold boot. */
+    crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count ==
+           CRAZYPOD_BOOK_BOOKMARKS_MAX);
+    assert(book->bookmarks[0] == 0 &&
+           book->bookmarks[1] == 84 &&
+           book->bookmarks[15] == 240);
+    assert(book->progress == 126);
+    printf("multi-bookmarks: add/remove/full/reload pass\n");
+
+    /* Legacy version 2 record: its single bookmark
+     * (offset 0 is a real bookmark there) migrates
+     * to a one-entry list, progress and favorite
+     * carry over, and the file is rewritten as
+     * version 3 through the usual rotation. */
+    write_legacy_library(2, 0, 126);
+    crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count == 1);
+    assert(book->bookmarks[0] == 0 && book->bookmark == 0);
+    assert(book->progress == 126 && book->favorite);
+    assert(get_u32(library.data, 4) == 3);
+    assert(library.size == 5664);
+    assert(get_u32(library.data, 8) == 5664);
+    /* Legacy version 1 record: bookmark 0 meant
+     * "none", a real offset migrates as in v2. */
+    write_legacy_library(1, 0, 42);
+    crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count == 0);
+    assert(book->bookmark == CRAZYPOD_BOOKMARK_NONE);
+    assert(book->progress == 42);
+    write_legacy_library(1, 84, 42);
+    crazypod_books_init();
+    assert(crazypod_books_ensure_catalog());
+    book = crazypod_book_get(0);
+    assert(book->bookmark_count == 1);
+    assert(book->bookmarks[0] == 84);
+    printf("legacy state: v1/v2 bookmark migration pass\n");
 
     /* A failed probe is cached, not retried per render. */
     probe_call_count = 0;

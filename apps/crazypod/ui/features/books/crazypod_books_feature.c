@@ -105,8 +105,7 @@ int crazypod_books_feature_item_count(
         const struct crazypod_book *book =
             crazypod_book_get(state->group);
 
-        return book != NULL &&
-               book->bookmark != CRAZYPOD_BOOKMARK_NONE ? 1 : 0;
+        return book != NULL ? book->bookmark_count : 0;
     }
     case BOOKS_ROUTE_READING_SETTINGS:
         return 2;
@@ -303,19 +302,20 @@ bool crazypod_books_feature_item_detail(
     case BOOKS_ROUTE_BOOKMARKS: {
         book = crazypod_book_get(state->group);
         *detail = NULL;
-        if(book == NULL ||
-           book->bookmark == CRAZYPOD_BOOKMARK_NONE)
+        if(book == NULL || index < 0 ||
+           index >= book->bookmark_count)
             return true;
         {
             char chapter[64];
             uint32_t chapter_offset;
+            uint32_t offset = book->bookmarks[index];
             int percent = crazypod_book_progress_percent(
-                state->group, book->bookmark);
+                state->group, offset);
 
             if(book->format == CRAZYPOD_BOOK_EPUB &&
                crazypod_book_chapter_get(
                    state->group,
-                   (int)(book->bookmark /
+                   (int)(offset /
                          CRAZYPOD_EPUB_CHAPTER_STRIDE),
                    chapter, sizeof(chapter),
                    &chapter_offset) &&
@@ -396,9 +396,14 @@ bool crazypod_books_feature_item_title(
                 ? chapter_title : "";
         return true;
     }
-    case BOOKS_ROUTE_BOOKMARKS:
-        *title = CP_TR("Saved Page");
+    case BOOKS_ROUTE_BOOKMARKS: {
+        static char bookmark_title[64];
+
+        snprintf(bookmark_title, sizeof(bookmark_title),
+                 "%s %d", CP_FMT("Saved Page"), index + 1);
+        *title = bookmark_title;
         return true;
+    }
     case BOOKS_ROUTE_DELETE_CONFIRM:
         *title = CP_TR("Hold Center to Delete");
         return true;
@@ -975,13 +980,26 @@ static void toggle_bookmark(void)
         crazypod_books_feature_reader_page_bookmarked();
     bool saved =
         crazypod_books_feature_toggle_reader_bookmark();
+    /* A failed add on a page that is not bookmarked
+     * while the list is at the cap is the full case,
+     * not a save failure: say so with the count. */
+    bool full = !saved && !bookmarked &&
+        crazypod_books_feature_reader_bookmark_count() >=
+            CRAZYPOD_BOOK_BOOKMARKS_MAX;
+    static char full_label[64];
 
+    if(full)
+        snprintf(full_label, sizeof(full_label),
+                 "%s %d/%d", CP_FMT("Bookmarks"),
+                 CRAZYPOD_BOOK_BOOKMARKS_MAX,
+                 CRAZYPOD_BOOK_BOOKMARKS_MAX);
     book_input_context.render(false);
     if(book_input_context.notify != NULL)
         book_input_context.notify(
             saved ? (bookmarked
                          ? CP_TR("Bookmark removed")
                          : CP_TR("Bookmark saved"))
+                  : full ? full_label
                   : CP_TR("Failed"),
             saved);
 }
@@ -995,12 +1013,17 @@ static void show_reader_actions(void)
 
 bool crazypod_books_feature_reader_page_bookmarked(void)
 {
-    int index = crazypod_book_session_index();
-    const struct crazypod_book *book = crazypod_book_get(index);
+    return crazypod_book_has_bookmark(
+        crazypod_book_session_index(),
+        crazypod_book_session_offset());
+}
 
-    return book != NULL &&
-        book->bookmark != CRAZYPOD_BOOKMARK_NONE &&
-        book->bookmark == crazypod_book_session_offset();
+int crazypod_books_feature_reader_bookmark_count(void)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(crazypod_book_session_index());
+
+    return book != NULL ? book->bookmark_count : 0;
 }
 
 bool crazypod_books_feature_toggle_reader_bookmark(void)
