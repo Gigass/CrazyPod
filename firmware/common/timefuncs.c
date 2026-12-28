@@ -30,7 +30,9 @@
 #include "timefuncs.h"
 #include "debug.h"
 
-static struct tm tm;
+/* Cache returned by get_time(); refreshed from the RTC when
+ * rtc_dirty() says so, and by set_time() after a successful write. */
+static struct tm cached_tm;
 
 time_t dostime_mktime(uint16_t dosdate, uint16_t dostime)
 {
@@ -124,11 +126,11 @@ struct tm *get_time(void)
 {
     if (rtc_dirty())
     {
-        rtc_read_datetime(&tm);
-        tm.tm_isdst = -1; /* Not implemented for now */
+        rtc_read_datetime(&cached_tm);
+        cached_tm.tm_isdst = -1; /* Not implemented for now */
     }
 
-    return &tm;
+    return &cached_tm;
 }
 
 int set_time(const struct tm *tm)
@@ -142,8 +144,21 @@ int set_time(const struct tm *tm)
 
         if (rc < 0)
             return -1;
-        else
-            return 0;
+
+        /* Keep get_time()'s cache in sync with the RTC just
+         * written. rtc_dirty() throttles re-reads to about once
+         * a second (or waits for the RTC IRQ), so without this
+         * every display would keep showing the old time until
+         * the next scheduled re-read. Update only after a
+         * successful write, so a failed or invalid set_time()
+         * cannot pollute the cache. Recompute wday/yday the
+         * same way an RTC read does, in case the caller only
+         * changed some fields. */
+        cached_tm = *tm;
+        set_day_of_week(&cached_tm);
+        set_day_of_year(&cached_tm);
+        cached_tm.tm_isdst = -1; /* Not implemented for now */
+        return 0;
     }
     else
     {
