@@ -123,9 +123,10 @@ struct crazypod_books_action crazypod_books_actions_activate(
         const struct crazypod_book *book =
             crazypod_book_get(state->group);
 
-        return book != NULL &&
-               book->bookmark != CRAZYPOD_BOOKMARK_NONE
-            ? begin_reader(state->group, book->bookmark)
+        return book != NULL && state->selected >= 0 &&
+               state->selected < book->bookmark_count
+            ? begin_reader(state->group,
+                           book->bookmarks[state->selected])
             : action(CRAZYPOD_BOOKS_ACTION_NONE);
     }
     case BOOKS_ROUTE_READING_SETTINGS:

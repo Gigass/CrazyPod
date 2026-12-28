@@ -23,8 +23,17 @@
 #define BOOKS_CATALOG_PATH BOOKS_STATE_DIRECTORY "/catalog.bin"
 #define BOOKS_CATALOG_TEMP BOOKS_STATE_DIRECTORY "/catalog.tmp"
 #define BOOKS_MAGIC 0x4350424bu
-#define BOOKS_VERSION 2u
-#define BOOKS_VERSION_LEGACY 1u
+/* Version 3 stores up to CRAZYPOD_BOOK_BOOKMARKS_MAX
+ * bookmarks per book. Versions 1 and 2 share the
+ * smaller legacy record below (one bookmark, with
+ * version 1 also using 0 for "none"); both still
+ * load and migrate, their single bookmark becoming
+ * the first of the list. The size field must match
+ * the record size its version implies, so a torn or
+ * foreign file never passes as either layout. */
+#define BOOKS_VERSION 3u
+#define BOOKS_VERSION_LEGACY 2u
+#define BOOKS_VERSION_LEGACY_V1 1u
 #define BOOKS_CATALOG_MAGIC 0x43504243u
 /* Version 2 persists probed title/author so a
  * cold boot does not re-probe every book while the
@@ -63,9 +72,15 @@ enum book_text_encoding {
 struct book_progress_disk {
     uint32_t path_hash;
     uint32_t progress;
+    /* Mirror of bookmarks[0] (or
+     * CRAZYPOD_BOOKMARK_NONE), kept so the first
+     * bookmark stays where the legacy record had
+     * it; bookmarks[] is authoritative on load. */
     uint32_t bookmark;
     uint32_t favorite;
     uint32_t recent_sequence;
+    uint32_t bookmark_count;
+    uint32_t bookmarks[CRAZYPOD_BOOK_BOOKMARKS_MAX];
 };
 
 struct books_state_disk {
@@ -77,6 +92,28 @@ struct books_state_disk {
     uint32_t font_size;
     uint32_t theme;
     struct book_progress_disk entries[BOOKS_MAX];
+    uint32_t checksum;
+};
+
+/* Versions 1/2 layout, read-only: converted to the
+ * version 3 record in memory on load. */
+struct book_progress_disk_legacy {
+    uint32_t path_hash;
+    uint32_t progress;
+    uint32_t bookmark;
+    uint32_t favorite;
+    uint32_t recent_sequence;
+};
+
+struct books_state_disk_legacy {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t size;
+    uint32_t count;
+    uint32_t next_sequence;
+    uint32_t font_size;
+    uint32_t theme;
+    struct book_progress_disk_legacy entries[BOOKS_MAX];
     uint32_t checksum;
 };
 
@@ -352,14 +389,32 @@ static uint32_t path_hash(const char *path)
     return hash_bytes(2166136261u, path, strlen(path));
 }
 
-static uint32_t state_checksum(const struct books_state_disk *state)
+/* The checksum covers the whole record with the
+ * checksum field itself read as zero, for either
+ * record layout: checksum_offset is where that
+ * field sits and size is the full record size. */
+static uint32_t state_checksum_bytes(const void *state,
+                                     size_t size,
+                                     size_t checksum_offset)
 {
     static const uint32_t zero = 0;
-    uint32_t hash = hash_bytes(
-        2166136261u, state,
-        offsetof(struct books_state_disk, checksum));
+    const unsigned char *bytes = state;
+    uint32_t hash = hash_bytes(2166136261u, bytes,
+                               checksum_offset);
 
-    return hash_bytes(hash, &zero, sizeof(zero));
+    hash = hash_bytes(hash, &zero, sizeof(zero));
+    if(size > checksum_offset + sizeof(zero))
+        hash = hash_bytes(
+            hash, bytes + checksum_offset + sizeof(zero),
+            size - checksum_offset - sizeof(zero));
+    return hash;
+}
+
+static uint32_t state_checksum(const struct books_state_disk *state)
+{
+    return state_checksum_bytes(
+        state, sizeof(*state),
+        offsetof(struct books_state_disk, checksum));
 }
 
 static bool read_exact(int fd, void *buffer, size_t size)
@@ -1165,6 +1220,59 @@ static const struct book_progress_disk *saved_progress(uint32_t hash)
     return NULL;
 }
 
+/* Load a saved bookmark list into a catalog book,
+ * keeping the checks the single bookmark had: a
+ * plain-text bookmark at or past the end of the
+ * file now at this path is dropped (same path,
+ * different book), while an EPUB bookmark is kept
+ * until the book is prepared and its virtual size
+ * is known. The result is sorted and deduplicated
+ * whatever the record held. */
+static void apply_saved_bookmarks(
+    struct crazypod_book *book,
+    const struct book_progress_disk *saved)
+{
+    uint32_t i;
+
+    book->bookmark = CRAZYPOD_BOOKMARK_NONE;
+    book->bookmark_count = 0;
+    for(i = 0; i < CRAZYPOD_BOOK_BOOKMARKS_MAX; ++i)
+        book->bookmarks[i] = CRAZYPOD_BOOKMARK_NONE;
+    if(saved == NULL)
+        return;
+    for(i = 0; i < saved->bookmark_count &&
+               i < CRAZYPOD_BOOK_BOOKMARKS_MAX; ++i) {
+        uint32_t offset = saved->bookmarks[i];
+        int position = book->bookmark_count;
+        int j;
+
+        if(offset == CRAZYPOD_BOOKMARK_NONE ||
+           (book->format != CRAZYPOD_BOOK_EPUB &&
+            offset >= book->content_size))
+            continue;
+        for(j = 0; j < book->bookmark_count; ++j) {
+            if(book->bookmarks[j] == offset) {
+                position = -1;
+                break;
+            }
+            if(book->bookmarks[j] > offset) {
+                position = j;
+                break;
+            }
+        }
+        if(position < 0 ||
+           book->bookmark_count >=
+               CRAZYPOD_BOOK_BOOKMARKS_MAX)
+            continue;
+        for(j = book->bookmark_count; j > position; --j)
+            book->bookmarks[j] = book->bookmarks[j - 1];
+        book->bookmarks[position] = offset;
+        ++book->bookmark_count;
+    }
+    if(book->bookmark_count > 0)
+        book->bookmark = book->bookmarks[0];
+}
+
 static void add_book(const char *path, const struct dirinfo *info,
                      enum crazypod_book_format format)
 {
@@ -1216,11 +1324,7 @@ static void add_book(const char *path, const struct dirinfo *info,
         book->progress = format == CRAZYPOD_BOOK_EPUB ||
                          saved->progress < book->content_size
             ? saved->progress : 0;
-        book->bookmark = saved->bookmark == CRAZYPOD_BOOKMARK_NONE
-            ? CRAZYPOD_BOOKMARK_NONE
-            : format == CRAZYPOD_BOOK_EPUB ||
-              saved->bookmark < book->content_size
-                ? saved->bookmark : CRAZYPOD_BOOKMARK_NONE;
+        apply_saved_bookmarks(book, saved);
         book->favorite = saved->favorite != 0;
         recent_sequences[book_count] = saved->recent_sequence;
     }
@@ -1376,11 +1480,7 @@ static bool books_catalog_load(void)
             book->progress = book->format == CRAZYPOD_BOOK_EPUB ||
                              saved->progress < book->content_size
                 ? saved->progress : 0;
-            book->bookmark = saved->bookmark == CRAZYPOD_BOOKMARK_NONE
-                ? CRAZYPOD_BOOKMARK_NONE
-                : book->format == CRAZYPOD_BOOK_EPUB ||
-                  saved->bookmark < book->content_size
-                    ? saved->bookmark : CRAZYPOD_BOOKMARK_NONE;
+            apply_saved_bookmarks(book, saved);
             book->favorite = saved->favorite != 0;
             recent_sequences[book_count] = saved->recent_sequence;
         }
@@ -1431,21 +1531,158 @@ static void scan_directory(const char *path, int depth)
     closedir(directory);
 }
 
-static bool load_state_file(
-    const char *path, struct books_state_disk *loaded)
+/* The record size a version must declare: version 3
+ * has the multi-bookmark layout, versions 1/2 the
+ * legacy one. Anything else is not a record this
+ * build can trust, whatever its checksum says. */
+static bool state_header_valid(const uint32_t header[5])
 {
+    if(header[0] != BOOKS_MAGIC || header[3] > BOOKS_MAX)
+        return false;
+    if(header[1] == BOOKS_VERSION)
+        return header[2] == sizeof(struct books_state_disk);
+    if(header[1] == BOOKS_VERSION_LEGACY ||
+       header[1] == BOOKS_VERSION_LEGACY_V1)
+        return header[2] ==
+            sizeof(struct books_state_disk_legacy);
+    return false;
+}
+
+/* Restore the bookmark invariant (sorted,
+ * deduplicated, no NONE entries, mirror in sync)
+ * on a checksum-valid record, so later code never
+ * has to re-check it. A count past the cap cannot
+ * come from a record this build wrote: the file
+ * is rejected and the rotation falls back. */
+static bool sanitize_state_bookmarks(
+    struct books_state_disk *state)
+{
+    uint32_t i;
+
+    for(i = 0; i < state->count; ++i) {
+        struct book_progress_disk *entry =
+            &state->entries[i];
+        uint32_t sorted[CRAZYPOD_BOOK_BOOKMARKS_MAX];
+        uint32_t kept = 0;
+        uint32_t j;
+
+        if(entry->bookmark_count >
+           CRAZYPOD_BOOK_BOOKMARKS_MAX)
+            return false;
+        for(j = 0; j < entry->bookmark_count; ++j) {
+            uint32_t offset = entry->bookmarks[j];
+            uint32_t position = kept;
+            uint32_t k;
+
+            if(offset == CRAZYPOD_BOOKMARK_NONE)
+                continue;
+            for(k = 0; k < kept; ++k) {
+                if(sorted[k] == offset) {
+                    position = UINT32_MAX;
+                    break;
+                }
+                if(sorted[k] > offset) {
+                    position = k;
+                    break;
+                }
+            }
+            if(position == UINT32_MAX)
+                continue;
+            for(k = kept; k > position; --k)
+                sorted[k] = sorted[k - 1];
+            sorted[position] = offset;
+            ++kept;
+        }
+        memset(entry->bookmarks, 0,
+               sizeof(entry->bookmarks));
+        memcpy(entry->bookmarks, sorted,
+               kept * sizeof(sorted[0]));
+        entry->bookmark_count = kept;
+        entry->bookmark = kept > 0 ? sorted[0]
+                                   : CRAZYPOD_BOOKMARK_NONE;
+    }
+    return true;
+}
+
+static bool load_state_file(
+    const char *path, struct books_state_disk *loaded,
+    bool *legacy)
+{
+    uint32_t header[5];
     int fd = open(path, O_RDONLY);
     bool valid;
 
+    *legacy = false;
     if(fd < 0)
         return false;
-    valid = read_exact(fd, loaded, sizeof(*loaded)) &&
-        loaded->magic == BOOKS_MAGIC &&
-        (loaded->version == BOOKS_VERSION ||
-         loaded->version == BOOKS_VERSION_LEGACY) &&
-        loaded->size == sizeof(*loaded) &&
-        loaded->count <= BOOKS_MAX &&
-        loaded->checksum == state_checksum(loaded);
+    if(!read_exact(fd, header, sizeof(header)) ||
+       !state_header_valid(header) ||
+       lseek(fd, 0, SEEK_SET) < 0) {
+        close(fd);
+        return false;
+    }
+    if(header[1] == BOOKS_VERSION) {
+        valid = read_exact(fd, loaded, sizeof(*loaded)) &&
+            loaded->magic == BOOKS_MAGIC &&
+            loaded->version == BOOKS_VERSION &&
+            loaded->size == sizeof(*loaded) &&
+            loaded->count <= BOOKS_MAX &&
+            loaded->checksum == state_checksum(loaded) &&
+            sanitize_state_bookmarks(loaded);
+    }
+    else {
+        static struct books_state_disk_legacy old;
+        uint32_t i;
+
+        valid = read_exact(fd, &old, sizeof(old)) &&
+            old.magic == BOOKS_MAGIC &&
+            old.version == header[1] &&
+            old.size == sizeof(old) &&
+            old.count <= BOOKS_MAX &&
+            old.checksum == state_checksum_bytes(
+                &old, sizeof(old),
+                offsetof(struct books_state_disk_legacy,
+                         checksum));
+        if(valid) {
+            /* Migrate: the one legacy bookmark
+             * becomes the first (only) entry of the
+             * list. Version 1 also wrote 0 for
+             * "none"; version 2 already used
+             * CRAZYPOD_BOOKMARK_NONE, so a version 2
+             * bookmark at offset 0 survives. */
+            memset(loaded, 0, sizeof(*loaded));
+            loaded->magic = BOOKS_MAGIC;
+            loaded->version = BOOKS_VERSION;
+            loaded->size = sizeof(*loaded);
+            loaded->count = old.count;
+            loaded->next_sequence = old.next_sequence;
+            loaded->font_size = old.font_size;
+            loaded->theme = old.theme;
+            for(i = 0; i < old.count; ++i) {
+                struct book_progress_disk *entry =
+                    &loaded->entries[i];
+                uint32_t bookmark =
+                    old.entries[i].bookmark;
+
+                entry->path_hash =
+                    old.entries[i].path_hash;
+                entry->progress = old.entries[i].progress;
+                entry->favorite = old.entries[i].favorite;
+                entry->recent_sequence =
+                    old.entries[i].recent_sequence;
+                if(old.version ==
+                       BOOKS_VERSION_LEGACY_V1 &&
+                   bookmark == 0)
+                    bookmark = CRAZYPOD_BOOKMARK_NONE;
+                entry->bookmark = bookmark;
+                if(bookmark != CRAZYPOD_BOOKMARK_NONE) {
+                    entry->bookmark_count = 1;
+                    entry->bookmarks[0] = bookmark;
+                }
+            }
+            *legacy = true;
+        }
+    }
     close(fd);
     return valid;
 }
@@ -1453,48 +1690,40 @@ static bool load_state_file(
 /* Backup/temp candidates only win when strictly newer
  * than the record already loaded, and next_sequence
  * sits in the first 20 bytes: peek at the header and
- * read the full 1,312-byte record (plus its checksum
- * pass) only for a candidate that can actually win.
- * The normal boot -- valid main, older backup, no
- * temp -- used to read and checksum all three. A
- * candidate whose header is torn or not newer cannot
- * be the newest valid record, exactly as the full
- * read concluded before. */
+ * read the full record (plus its checksum pass) only
+ * for a candidate that can actually win. The normal
+ * boot -- valid main, older backup, no temp -- used
+ * to read and checksum all three. A candidate whose
+ * header is torn or not newer cannot be the newest
+ * valid record, exactly as the full read concluded
+ * before. Either layout may win: a crash during the
+ * first version 3 save can leave a legacy main with
+ * a newer version 3 temp, or the reverse after a
+ * downgrade, and next_sequence still orders them. */
 static bool load_state_candidate(
     const char *path, const struct books_state_disk *loaded,
-    bool have_state, struct books_state_disk *candidate)
+    bool have_state, struct books_state_disk *candidate,
+    bool *legacy)
 {
     uint32_t header[5];
     int fd;
-    bool valid;
 
+    *legacy = false;
     if(!have_state)
-        return load_state_file(path, candidate);
+        return load_state_file(path, candidate, legacy);
     fd = open(path, O_RDONLY);
     if(fd < 0)
         return false;
     if(!read_exact(fd, header, sizeof(header)) ||
-       header[0] != BOOKS_MAGIC ||
-       (header[1] != BOOKS_VERSION &&
-        header[1] != BOOKS_VERSION_LEGACY) ||
-       header[2] != sizeof(*candidate) ||
-       header[3] > BOOKS_MAX ||
-       (int32_t)(header[4] - loaded->next_sequence) <= 0 ||
-       lseek(fd, 0, SEEK_SET) < 0) {
+       !state_header_valid(header) ||
+       (int32_t)(header[4] - loaded->next_sequence) <= 0) {
         close(fd);
         return false;
     }
-    valid = read_exact(fd, candidate, sizeof(*candidate)) &&
-        candidate->magic == BOOKS_MAGIC &&
-        (candidate->version == BOOKS_VERSION ||
-         candidate->version == BOOKS_VERSION_LEGACY) &&
-        candidate->size == sizeof(*candidate) &&
-        candidate->count <= BOOKS_MAX &&
-        candidate->checksum == state_checksum(candidate) &&
+    close(fd);
+    return load_state_file(path, candidate, legacy) &&
         (int32_t)(candidate->next_sequence -
                   loaded->next_sequence) > 0;
-    close(fd);
-    return valid;
 }
 
 void crazypod_books_init(void)
@@ -1502,6 +1731,7 @@ void crazypod_books_init(void)
     static struct books_state_disk loaded;
     static struct books_state_disk candidate;
     bool migrate_legacy = false;
+    bool candidate_legacy = false;
     bool repair_state = false;
     bool have_state = false;
 
@@ -1524,33 +1754,32 @@ void crazypod_books_init(void)
      * temp file and renaming it leaves the latest progress
      * in the temp file, and a torn main file falls back to
      * the backup instead of losing every record. */
-    if(load_state_file(BOOKS_STATE_PATH, &loaded))
+    if(load_state_file(BOOKS_STATE_PATH, &loaded,
+                       &migrate_legacy))
         have_state = true;
     if(load_state_candidate(BOOKS_STATE_BACKUP, &loaded,
-                            have_state, &candidate)) {
+                            have_state, &candidate,
+                            &candidate_legacy)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
+        migrate_legacy = candidate_legacy;
     }
     if(load_state_candidate(BOOKS_STATE_TEMP, &loaded,
-                            have_state, &candidate)) {
+                            have_state, &candidate,
+                            &candidate_legacy)) {
         loaded = candidate;
         have_state = true;
         repair_state = true;
+        migrate_legacy = candidate_legacy;
     }
     if(have_state) {
+        /* A legacy winner was already converted to
+         * the version 3 layout by the loader; the
+         * save below persists the migration through
+         * the usual rotation, so the legacy record
+         * remains as the backup until it lands. */
         persisted = loaded;
-        if(persisted.version == BOOKS_VERSION_LEGACY) {
-            uint32_t i;
-
-            persisted.version = BOOKS_VERSION;
-            for(i = 0; i < persisted.count; ++i) {
-                if(persisted.entries[i].bookmark == 0)
-                    persisted.entries[i].bookmark =
-                        CRAZYPOD_BOOKMARK_NONE;
-            }
-            migrate_legacy = true;
-        }
         if(persisted.next_sequence == 0)
             persisted.next_sequence = 1;
     }
@@ -2310,26 +2539,111 @@ int crazypod_book_progress_percent(int index,
         offset > 0);
 }
 
-bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
+bool crazypod_book_has_bookmark(int index, uint32_t offset)
+{
+    const struct crazypod_book *book =
+        crazypod_book_get(index);
+    int i;
+
+    if(book == NULL || offset == CRAZYPOD_BOOKMARK_NONE)
+        return false;
+    for(i = 0; i < book->bookmark_count; ++i) {
+        if(book->bookmarks[i] == offset)
+            return true;
+    }
+    return false;
+}
+
+enum crazypod_bookmark_toggle_result
+crazypod_book_toggle_bookmark_ex(int index, uint32_t offset)
 {
     struct book_progress_disk *entry = progress_entry(index);
-    uint32_t previous;
+    struct crazypod_book *book;
+    uint32_t previous_bookmarks[
+        CRAZYPOD_BOOK_BOOKMARKS_MAX];
+    uint8_t previous_count;
+    uint32_t previous_entry_bookmarks[
+        CRAZYPOD_BOOK_BOOKMARKS_MAX];
+    uint32_t previous_entry_count;
+    uint32_t previous_entry_bookmark;
+    enum crazypod_bookmark_toggle_result result;
+    int position;
+    int i;
 
-    if(entry == NULL)
-        return false;
-    previous = books[index].bookmark;
-    books[index].bookmark =
-        books[index].bookmark != CRAZYPOD_BOOKMARK_NONE &&
-        books[index].bookmark == offset
-            ? CRAZYPOD_BOOKMARK_NONE : offset;
-    entry->bookmark = books[index].bookmark;
+    if(entry == NULL || offset == CRAZYPOD_BOOKMARK_NONE)
+        return CRAZYPOD_BOOKMARK_TOGGLE_FAILED;
+    book = &books[index];
+    memcpy(previous_bookmarks, book->bookmarks,
+           sizeof(previous_bookmarks));
+    previous_count = book->bookmark_count;
+    memcpy(previous_entry_bookmarks, entry->bookmarks,
+           sizeof(previous_entry_bookmarks));
+    previous_entry_count = entry->bookmark_count;
+    previous_entry_bookmark = entry->bookmark;
+    position = book->bookmark_count;
+    for(i = 0; i < book->bookmark_count; ++i) {
+        if(book->bookmarks[i] == offset) {
+            position = i;
+            break;
+        }
+        if(book->bookmarks[i] > offset) {
+            position = i;
+            break;
+        }
+    }
+    if(position < book->bookmark_count &&
+       book->bookmarks[position] == offset) {
+        for(i = position; i + 1 < book->bookmark_count; ++i)
+            book->bookmarks[i] = book->bookmarks[i + 1];
+        --book->bookmark_count;
+        book->bookmarks[book->bookmark_count] =
+            CRAZYPOD_BOOKMARK_NONE;
+        result = CRAZYPOD_BOOKMARK_TOGGLE_REMOVED;
+    }
+    else {
+        if(book->bookmark_count >=
+           CRAZYPOD_BOOK_BOOKMARKS_MAX)
+            return CRAZYPOD_BOOKMARK_TOGGLE_FULL;
+        for(i = book->bookmark_count; i > position; --i)
+            book->bookmarks[i] = book->bookmarks[i - 1];
+        book->bookmarks[position] = offset;
+        ++book->bookmark_count;
+        result = CRAZYPOD_BOOKMARK_TOGGLE_ADDED;
+    }
+    book->bookmark = book->bookmark_count > 0
+        ? book->bookmarks[0] : CRAZYPOD_BOOKMARK_NONE;
+    /* The persisted list is the catalog list: any
+     * saved bookmark the catalog load dropped as
+     * out of range for the file now at this path
+     * is pruned here instead of riding along. */
+    memset(entry->bookmarks, 0, sizeof(entry->bookmarks));
+    memcpy(entry->bookmarks, book->bookmarks,
+           book->bookmark_count * sizeof(book->bookmarks[0]));
+    entry->bookmark_count = book->bookmark_count;
+    entry->bookmark = book->bookmark;
     if(state_save())
-        return true;
+        return result;
     /* The caller reports failure; do not let the
      * change ride along on the next successful save. */
-    books[index].bookmark = previous;
-    entry->bookmark = previous;
-    return false;
+    memcpy(book->bookmarks, previous_bookmarks,
+           sizeof(previous_bookmarks));
+    book->bookmark_count = previous_count;
+    book->bookmark = previous_count > 0
+        ? previous_bookmarks[0] : CRAZYPOD_BOOKMARK_NONE;
+    memcpy(entry->bookmarks, previous_entry_bookmarks,
+           sizeof(previous_entry_bookmarks));
+    entry->bookmark_count = previous_entry_count;
+    entry->bookmark = previous_entry_bookmark;
+    return CRAZYPOD_BOOKMARK_TOGGLE_FAILED;
+}
+
+bool crazypod_book_toggle_bookmark(int index, uint32_t offset)
+{
+    enum crazypod_bookmark_toggle_result result =
+        crazypod_book_toggle_bookmark_ex(index, offset);
+
+    return result == CRAZYPOD_BOOKMARK_TOGGLE_ADDED ||
+           result == CRAZYPOD_BOOKMARK_TOGGLE_REMOVED;
 }
 
 bool crazypod_book_toggle_favorite(int index)

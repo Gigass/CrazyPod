@@ -8,6 +8,10 @@
 #include "file.h"
 
 #define CRAZYPOD_BOOKMARK_NONE UINT32_MAX
+/* Bookmarks kept per book. Toggling a new page past
+ * this cap reports CRAZYPOD_BOOKMARK_TOGGLE_FULL
+ * instead of evicting an older bookmark. */
+#define CRAZYPOD_BOOK_BOOKMARKS_MAX 16
 
 /* Reader page geometry, shared by pagination and rendering.
  * Pagination must fit above the toolbar even while it is
@@ -67,7 +71,14 @@ struct crazypod_book {
     uint32_t content_size;
     uint32_t mtime;
     uint32_t progress;
+    /* First bookmark, or CRAZYPOD_BOOKMARK_NONE:
+     * kept in sync with bookmarks[0] so single-
+     * bookmark readers keep working. The full list
+     * is sorted ascending, deduplicated, and holds
+     * bookmark_count valid entries. */
     uint32_t bookmark;
+    uint32_t bookmarks[CRAZYPOD_BOOK_BOOKMARKS_MAX];
+    uint8_t bookmark_count;
     bool favorite;
     bool details_loaded;
     bool probe_failed;
@@ -163,7 +174,23 @@ bool crazypod_books_flush_catalog(void);
 /* Periodic checkpoint: same rotation, no fsync. The
  * durable flush above still syncs the latest position. */
 bool crazypod_books_checkpoint_progress(void);
+enum crazypod_bookmark_toggle_result {
+    CRAZYPOD_BOOKMARK_TOGGLE_FAILED,
+    CRAZYPOD_BOOKMARK_TOGGLE_ADDED,
+    CRAZYPOD_BOOKMARK_TOGGLE_REMOVED,
+    /* The book already holds the maximum number of
+     * bookmarks and this page is not one of them;
+     * nothing changed and nothing was saved. */
+    CRAZYPOD_BOOKMARK_TOGGLE_FULL,
+};
+/* Add offset as a bookmark, or remove it when it
+ * already is one; other bookmarks are untouched.
+ * The change is saved durably before returning
+ * ADDED/REMOVED, and rolled back on save failure. */
+enum crazypod_bookmark_toggle_result
+crazypod_book_toggle_bookmark_ex(int index, uint32_t offset);
 bool crazypod_book_toggle_bookmark(int index, uint32_t offset);
+bool crazypod_book_has_bookmark(int index, uint32_t offset);
 bool crazypod_book_toggle_favorite(int index);
 bool crazypod_book_probe(int index);
 bool crazypod_book_is_prepared(int index);

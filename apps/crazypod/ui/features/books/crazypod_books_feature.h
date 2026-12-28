@@ -98,6 +98,9 @@ void crazypod_books_feature_begin_reader(
     int index, uint32_t offset);
 void crazypod_books_feature_turn_page(int direction);
 bool crazypod_books_feature_reader_page_bookmarked(void);
+/* Bookmarks on the book being read, for the
+ * list-full receipt after a failed add. */
+int crazypod_books_feature_reader_bookmark_count(void);
 bool crazypod_books_feature_toggle_reader_bookmark(void);
 struct crazypod_books_confirmation_result
 crazypod_books_feature_confirm(

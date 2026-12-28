@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel.h"
@@ -817,11 +818,27 @@ crazypod_choice_coordinator_tick(long now)
         hold_action = CHOICE_HOLD_NONE;
         hold_until = 0;
         if(completed == CHOICE_HOLD_BOOKMARK) {
+            bool bookmarked =
+                crazypod_books_feature_reader_page_bookmarked();
             bool saved =
                 crazypod_books_feature_toggle_reader_bookmark();
+            /* Same full-list receipt as the reader's
+             * play-button toggle: a failed add at the
+             * cap is not a save failure. */
+            bool full = !saved && !bookmarked &&
+                crazypod_books_feature_reader_bookmark_count() >=
+                    CRAZYPOD_BOOK_BOOKMARKS_MAX;
+            static char full_label[64];
 
+            if(full)
+                snprintf(full_label, sizeof(full_label),
+                         "%s %d/%d", CP_FMT("Bookmarks"),
+                         CRAZYPOD_BOOK_BOOKMARKS_MAX,
+                         CRAZYPOD_BOOK_BOOKMARKS_MAX);
             crazypod_choice_coordinator_show_receipt(
-                saved ? CP_TR("Saved") : CP_TR("Failed"),
+                saved ? CP_TR("Saved")
+                      : full ? full_label
+                      : CP_TR("Failed"),
                 saved, now, false);
         }
         else if(completed == CHOICE_HOLD_CONFIRMATION)
