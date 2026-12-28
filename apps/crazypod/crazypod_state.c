@@ -32,7 +32,7 @@
 #define QUEUE_PATH STATE_DIRECTORY "/queue.m3u8"
 #define QUEUE_TEMP_PATH STATE_DIRECTORY "/queue.tmp"
 #define STATE_MAGIC 0x43505354u
-#define STATE_VERSION 17u
+#define STATE_VERSION 18u
 #define STATE_SAVE_INTERVAL (30 * HZ)
 /* Settings/queue changes coalesce for this long before the tick
  * writes them, so confirming a setting never fsyncs on the UI
@@ -901,6 +901,20 @@ static bool load_header(
         valid = read_exact(fd, state, sizeof(*state)) &&
                 state->checksum == state_checksum(state);
     }
+    /* v18 keeps the v17 layout; it only records that the
+     * one-time auto-screen-off migration below has run, so
+     * a later explicit always-on choice persists. */
+    else if(header[0] == STATE_MAGIC &&
+            header[1] == 17u &&
+            header[2] == sizeof(*state)) {
+        valid = read_exact(fd, state, sizeof(*state)) &&
+                state->checksum == state_checksum(state);
+        if(valid) {
+            state->magic = STATE_MAGIC;
+            state->version = STATE_VERSION;
+            state->size = sizeof(*state);
+        }
+    }
     /* A development build briefly wrote the expanded layout as v16. Accept
      * it so upgrading from that build does not discard the user's settings. */
     else if(header[0] == STATE_MAGIC &&
@@ -1270,6 +1284,19 @@ static bool load_header(
             state->lyrics_mode = 1;
         if(header[1] < 16u)
             state->read_ipod_music = 0;
+        if(header[1] < 18u) {
+            /* Auto screen-off is the expected behaviour
+             * everywhere except the book reader, which is
+             * exempt at runtime. A stored always-on (or
+             * legacy always-off) timeout would silently
+             * defeat it, so migrate it once to the
+             * defaults; choosing always-on again in
+             * settings afterwards is kept. */
+            if(state->backlight_timeout <= 0)
+                state->backlight_timeout = 30;
+            if(state->backlight_timeout_plugged <= 0)
+                state->backlight_timeout_plugged = 60;
+        }
         *migrated = true;
     }
     close(fd);

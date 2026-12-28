@@ -6,6 +6,7 @@
 #include "backlight.h"
 #include "kernel.h"
 #include "powermgmt.h"
+#include "system.h"
 #include "lvgl.h"
 #include "../../crazypod_artwork.h"
 #include "../../crazypod_coverflow.h"
@@ -46,6 +47,7 @@
 
 static void (*render_route)(bool transition);
 static bool screen_off_idle;
+static long reader_keepalive_due_tick;
 
 #define CRAZYPOD_STATIC_WAIT_TICKS \
     (HZ > 0 ? HZ : 1)
@@ -59,6 +61,58 @@ static bool screen_off_idle;
     ((HZ / CRAZYPOD_TARGET_FPS) > 0 \
         ? (HZ / CRAZYPOD_TARGET_FPS) : 1)
 
+bool crazypod_runtime_services_reader_screen_exempt(void)
+{
+    const struct route_state *state;
+    bool reader_route = false;
+
+    if(crazypod_shell_product_active() &&
+       crazypod_ui_routes_depth() > 0) {
+        state = crazypod_ui_routes_current();
+        reader_route = state != NULL &&
+            state->route == BOOKS_ROUTE_READER;
+    }
+    return crazypod_reader_screen_exempt_decision(
+        reader_route, crazypod_lock_screen_is_locked(),
+        backlight_get_current_timeout());
+}
+
+/* Restart the backlight countdown before it can expire.
+ * backlight_on() on an already-lit panel only resets the
+ * timer (the driver skips the hardware write), so this
+ * never flickers. It runs only while the reader is up,
+ * unlocked and lit; leaving the reader or locking stops
+ * it and the countdown then runs from the last restart,
+ * i.e. a full timeout from leaving. */
+static void reader_screen_keepalive_tick(
+    const struct route_state *state, bool routed,
+    long now, bool locked)
+{
+    int timeout_ticks = backlight_get_current_timeout();
+    int interval = crazypod_reader_keepalive_interval_ticks(
+        timeout_ticks);
+    bool exempt = routed && state != NULL &&
+        crazypod_reader_screen_exempt_decision(
+            state->route == BOOKS_ROUTE_READER, locked,
+            timeout_ticks);
+
+    if(!exempt || !is_backlight_on(true)) {
+        /* Re-entering the reader restarts at once instead
+         * of inheriting a stale deadline. */
+        reader_keepalive_due_tick = 0;
+        return;
+    }
+    /* A charger change can shrink the timeout far below
+     * the interval the pending deadline was computed
+     * from; restart now instead of trusting it. */
+    if(reader_keepalive_due_tick != 0 &&
+       TIME_BEFORE(now, reader_keepalive_due_tick) &&
+       reader_keepalive_due_tick - now <= interval)
+        return;
+    backlight_on();
+    reader_keepalive_due_tick = now + interval;
+}
+
 static int active_route_wait_ticks(long now)
 {
     const struct route_state *state;
@@ -68,11 +122,27 @@ static int active_route_wait_ticks(long now)
        crazypod_ui_routes_depth() <= 0)
         return CRAZYPOD_STATIC_WAIT_TICKS;
     state = crazypod_ui_routes_current();
+    if(state == NULL)
+        return CRAZYPOD_STATIC_WAIT_TICKS;
     route = state->route;
-    if(route == BOOKS_ROUTE_READER &&
-       !crazypod_choice_coordinator_visible())
-        return crazypod_books_feature_reader_wait_ticks(
-            state, now, CRAZYPOD_STATIC_WAIT_TICKS);
+    if(route == BOOKS_ROUTE_READER) {
+        int wait = CRAZYPOD_STATIC_WAIT_TICKS;
+        int interval =
+            crazypod_reader_keepalive_interval_ticks(
+                backlight_get_current_timeout());
+
+        if(!crazypod_choice_coordinator_visible())
+            wait = crazypod_books_feature_reader_wait_ticks(
+                state, now, CRAZYPOD_STATIC_WAIT_TICKS);
+        /* Wake in time for the next keepalive restart;
+         * with a normal timeout the static 1 s wake is
+         * already far inside the interval, so only a
+         * very short timeout shortens the wait. An
+         * overlay over the reader keeps the exemption. */
+        if(interval > 0 && interval < wait)
+            wait = interval;
+        return wait;
+    }
     if(route == CLOCK_ROUTE_VIEW)
         return CRAZYPOD_CLOCK_WAIT_TICKS;
     if(route == STOPWATCH_ROUTE_VIEW ||
@@ -90,6 +160,7 @@ void crazypod_runtime_services_configure(
 void crazypod_runtime_services_start(void)
 {
     screen_off_idle = false;
+    reader_keepalive_due_tick = 0;
     /* Request, do not run, the package scan: the scan
      * walks three directories, loads the package
      * index and CRC-verifies (then extracts) every changed
@@ -292,6 +363,7 @@ void crazypod_runtime_services_tick(
 
     crazypod_miniapp_alarm_tick(
         crazypod_miniapp_host_epoch_seconds());
+    reader_screen_keepalive_tick(state, routed, now, locked);
     /* Deferred boot work, one slice per tick after the
      * lock frame: the persisted music catalog first
      * (the capsule and lock screen read it), then one
