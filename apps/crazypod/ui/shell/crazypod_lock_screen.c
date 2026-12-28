@@ -974,8 +974,10 @@ void crazypod_lock_screen_process(void)
     lock_state.backlight_off_generation = off_generation;
     if(went_off) {
         if(!lock_state.locked &&
-           lock_state.callbacks.lock_inhibited != NULL &&
-           lock_state.callbacks.lock_inhibited()) {
+           ((lock_state.callbacks.lock_inhibited != NULL &&
+             lock_state.callbacks.lock_inhibited()) ||
+            (lock_state.callbacks.auto_lock_inhibited != NULL &&
+             lock_state.callbacks.auto_lock_inhibited()))) {
             backlight_on();
             lock_state.backlight_was_on = true;
             lock_state.backlight_off_generation =
