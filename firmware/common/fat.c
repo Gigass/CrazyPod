@@ -1456,6 +1456,8 @@ static int fat_extend_dir(struct bpb *fat_bpb, struct fat_filestr *dirstr)
 
     long cluster    = dirstr->lastcluster;
     long newcluster = next_write_cluster(fat_bpb, cluster);
+    if ((newcluster < 0 && cluster >= 0) || newcluster == 1)
+        FAT_ERROR(-1);
 
     if (!newcluster)
     {
@@ -2601,13 +2603,18 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
         {
             /* file is empty; try to allocate its first cluster */
             newcluster = next_write_cluster(fat_bpb, 0);
+            if (newcluster < 0 || newcluster == 1)
+                FAT_ERROR(-1);
             file->firstcluster = newcluster;
         }
 
         if (newcluster)
         {
+            unsigned long first = cluster2sec(fat_bpb, newcluster);
+            if (!first || newcluster == 1)
+                FAT_ERROR(-1);
             cluster = newcluster;
-            sector = cluster2sec(fat_bpb, cluster) - 1;
+            sector = first - 1;
 
         #ifdef HAVE_FAT16SUPPORT
             if (fat_bpb->is_fat16 && file->firstcluster < 0)
@@ -2638,8 +2645,16 @@ long fat_readwrite(struct fat_filestr *filestr, unsigned long sectorcount,
                                       get_next_cluster(fat_bpb, cluster);
             if (newcluster)
             {
+                /* A negative link from a data cluster is an I/O error.
+                 * Only an existing FAT16 pseudo-root can have negative
+                 * links. Never decrement an invalid sector zero. */
+                if ((newcluster < 0 && cluster >= 0) || newcluster == 1)
+                    FAT_ERROR(-1);
+                unsigned long first = cluster2sec(fat_bpb, newcluster);
+                if (!first)
+                    FAT_ERROR(-1);
                 cluster = newcluster;
-                sector = cluster2sec(fat_bpb, cluster) - 1;
+                sector = first - 1;
                 clusternum++;
                 sectornum = 0;
 

@@ -76,6 +76,7 @@ static long ata_last_activity_value = -1;
 static long ata_sleep_timeout = 7 * HZ;
 static long ata_sleep_retry_not_before;
 static bool ata_powered;
+static volatile bool cp32_clean_idle;
 static bool ata_ssd_mode = false;
 static bool ata_clock_gated;
 static long ssd_sleep_tick;
@@ -113,17 +114,37 @@ static int ata_reset(void);
 
 #include "ata-common.c"
 
+/* Do not start another transaction after a controller-port deadline.
+ * The enclosing BSY/DRQ limits cannot run if a register access spins.
+ * No retries, resets or writes after such a failure until the next boot. */
+static unsigned cp32_port_fault;
+static bool cp32_port(unsigned mask)
+{
+    if (cp32_port_fault) return false;
+    if (ATA_PIO_READY & mask) return true;
+    uint32_t start = USEC_TIMER;
+    while (!(ATA_PIO_READY & mask))
+    {
+        if ((uint32_t)(USEC_TIMER - start) >= 1000000u)
+        {
+            cp32_port_fault = mask;
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint16_t ata_read_cbr(uint32_t volatile* reg)
 {
-    while (!(ATA_PIO_READY & 2));
+    if (!cp32_port(2)) return 0xffff;
     volatile uint32_t dummy __attribute__((unused)) = *reg;
-    while (!(ATA_PIO_READY & 1));
+    if (!cp32_port(1)) return 0xffff;
     return ATA_PIO_RDATA;
 }
 
 static void ata_write_cbr(uint32_t volatile* reg, uint16_t data)
 {
-    while (!(ATA_PIO_READY & 2));
+    if (!cp32_port(2)) return;
     *reg = data;
 }
 
@@ -133,6 +154,7 @@ static int ata_wait_for_not_bsy(long timeout)
     while (true)
     {
         uint8_t csd = ata_read_cbr(&ATA_PIO_CSD);
+        if (cp32_port_fault) RET_ERR(3);
         if (!(csd & BIT(7)))
             return 0;
         if (TIMEOUT_EXPIRED(startusec, timeout))
@@ -148,6 +170,7 @@ static int ata_wait_for_rdy(long timeout)
     while (true)
     {
         uint8_t dad = ata_read_cbr(&ATA_PIO_DAD);
+        if (cp32_port_fault) RET_ERR(3);
         if (dad & BIT(6))
             return 0;
         if (TIMEOUT_EXPIRED(startusec, timeout))
@@ -163,6 +186,7 @@ static int ata_wait_for_start_of_transfer(long timeout)
     while (true)
     {
         uint8_t dad = ata_read_cbr(&ATA_PIO_DAD);
+        if (cp32_port_fault) RET_ERR(3);
         if (dad & BIT(0))
             RET_ERR(1);
         if ((dad & (BIT(7) | BIT(3))) == BIT(3))
@@ -177,6 +201,7 @@ static int ata_wait_for_end_of_transfer(long timeout)
 {
     PASS_RC(ata_wait_for_not_bsy(timeout), 2, 0);
     uint8_t dad = ata_read_cbr(&ATA_PIO_DAD);
+    if (cp32_port_fault) RET_ERR(3);
     if (dad & BIT(0))
         RET_ERR(1);
     if ((dad & (BIT(3) | BITRANGE(5, 7))) == BIT(6))
@@ -584,12 +609,14 @@ static int ata_identify(uint16_t* buf)
         PASS_RC(ata_wait_for_start_of_transfer(10000000), 1, 1);
         for (i = 0; i < ATA_IDENTIFY_WORDS; i++)
             buf[i] = ata_read_cbr(&ATA_PIO_DTR);
+        if (cp32_port_fault) RET_ERR(3);
     }
     return 0;
 }
 
 static void ata_set_active(void)
 {
+    cp32_clean_idle = false;
     ata_last_activity_value = current_tick;
 }
 
@@ -601,7 +628,7 @@ static void ata_defer_sleep_retry(void)
 
 bool ata_disk_is_active(void)
 {
-    return ata_powered;
+    return ata_powered && !cp32_clean_idle;
 }
 
 static int ata_set_feature(uint32_t feature, uint32_t param)
@@ -684,6 +711,7 @@ static int ata_get_best_mode(unsigned short identword, int max, int modetype)
  */
 static int ata_power_up(void)
 {
+    if (cp32_port_fault) RET_ERR(3);
     logf("ata POWERUP %ld", current_tick);
 
     ata_set_active();
@@ -752,7 +780,7 @@ static int ata_power_up(void)
         ATA_PIO_TIME = 0x191f7;
         ATA_PIO_LHR = 0;
         ATA_CFG = BIT(6);
-        while (!(ATA_PIO_READY & BIT(1))) yield();
+        if (!cp32_port(BIT(1))) RET_ERR(3);
 
         PASS_RC(ata_identify(identify_info), 3, 3);
 
@@ -969,17 +997,25 @@ static int ata_rw_chunk(uint64_t sector, uint32_t cnt, void* buffer, bool write)
     return rc;
 }
 
-static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int write)
+static int cp32_transfer_raw(uint64_t sector, int count, void* buffer, int write)
 {
-    if (!ata_powered)
-        PASS_RC(ata_power_up(), 1, 0);
-    if (sector + count > total_sectors)
+    if (cp32_port_fault || !buffer || count <= 0) RET_ERR(3);
+    if (!ata_powered) {
+        /* Never use stale geometry or issue a transfer after failed
+         * re-identification, including when the caller requested a write. */
+        int wake_rc = ata_power_up();
+        if (wake_rc)
+            return wake_rc;
+    }
+    if (sector >= total_sectors || (uint64_t)count > total_sectors - sector)
         RET_ERR(0);
     /* Successful foreground I/O is a new opportunity to retry a previously
      * rejected standby command after the normal idle timeout. */
     ata_sleep_retry_not_before = 0;
     ata_set_active();
     if (ata_dma) {
+        if (!log_sector_size || (uint32_t)count > 0x7fffffffu / log_sector_size)
+            RET_ERR(3);
         int xfer_size = count * log_sector_size;
         if (write)
             commit_dcache_range(buffer, xfer_size);
@@ -996,8 +1032,12 @@ static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int wr
         uint32_t cnt = MIN(ata_lba48 ? 65536 : 256, count);
         int rc = -1;
         rc = ata_rw_chunk(sector, cnt, buffer, write);
-        if (rc && ata_error_srst)
-            ata_reset();
+        if (cp32_port_fault) RET_ERR(3);
+        if (rc && ata_error_srst) {
+            int reset_rc = ata_reset();
+            if (IS_ERR(reset_rc) || !ata_powered)
+                return rc;
+        }
         if (rc && ata_retries)
         {
             void* buf = buffer;
@@ -1009,8 +1049,12 @@ static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int wr
                 while (tries-- && rc)
                 {
                     rc = ata_rw_chunk(sect, 1, buf, write);
-                    if (rc && ata_error_srst)
-                        ata_reset();
+                    if (cp32_port_fault) RET_ERR(3);
+                    if (rc && ata_error_srst) {
+                        int reset_rc = ata_reset();
+                        if (IS_ERR(reset_rc) || !ata_powered)
+                            return rc;
+                    }
                 }
                 if (rc)
                     break;
@@ -1026,13 +1070,29 @@ static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int wr
     return 0;
 }
 
+/* Keep encoded 0x8000xxxx target errors inside the driver. The shared
+ * adapter adds stage information with rc * 10 - stage. Applying that
+ * arithmetic to an encoded error can overflow and look like success to
+ * the FAT layer. Discard a possibly modified partial-sector cache too. */
+static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int write)
+{
+    int rc = cp32_transfer_raw(sector, count, buffer, write);
+    if (!rc)
+        return 0;
+#ifdef MAX_PHYS_SECTOR_SIZE
+    sector_cache.inuse = false;
+#endif
+    return -1;
+}
+
 /* API Functions */
 int ata_soft_reset(void)
 {
     int rc;
     mutex_lock(&ata_mutex);
+    if (cp32_port_fault) RET_ERR_MTX(3, &ata_mutex);
     if (!ata_powered)
-        PASS_RC(ata_power_up(), 1, 0);
+        PASS_RC_MTX(ata_power_up(), 1, 0, &ata_mutex);
     ata_set_active();
     if (ceata)
     {
@@ -1054,7 +1114,8 @@ int ata_soft_reset(void)
 int ata_hard_reset(void)
 {
     mutex_lock(&ata_mutex);
-    PASS_RC(ata_power_up(), 0, 0);
+    if (cp32_port_fault) RET_ERR_MTX(3, &ata_mutex);
+    PASS_RC_MTX(ata_power_up(), 0, 0, &ata_mutex);
     ata_set_active();
     mutex_unlock(&ata_mutex);
     return 0;
@@ -1064,21 +1125,24 @@ static int ata_reset(void)
 {
     int rc;
     mutex_lock(&ata_mutex);
+    if (cp32_port_fault) RET_ERR_MTX(3, &ata_mutex);
     if (!ata_powered)
-        PASS_RC(ata_power_up(), 2, 0);
+        PASS_RC_MTX(ata_power_up(), 2, 0, &ata_mutex);
     ata_set_active();
     rc = ata_soft_reset();
+    if (cp32_port_fault) { mutex_unlock(&ata_mutex); RET_ERR(3); }
     if (IS_ERR(rc))
     {
         rc = ata_hard_reset();
+        if (cp32_port_fault) { mutex_unlock(&ata_mutex); RET_ERR(3); }
         if (IS_ERR(rc))
         {
-            rc = ERR_RC((rc << 2) | 1);
+            rc = ERR_RC(((uint32_t)rc << 2) | 1);
             ata_power_down();
             sleep(HZ * 3);
             int rc2 = ata_power_up();
             if (IS_ERR(rc2))
-                rc = ERR_RC((rc << 2) | 2);
+                rc = ERR_RC(((uint32_t)rc << 2) | 2);
         }
         else rc = 1;
     }
@@ -1118,6 +1182,8 @@ int ata_write_sectors(IF_MD(int drive,) sector_t start, int count,
 void ata_spindown(int seconds)
 {
     ata_sleep_timeout = seconds * HZ;
+    if (seconds == 1)
+        cp32_clean_idle = false;
 }
 
 static bool ata_flush_cache(void)
@@ -1165,11 +1231,23 @@ static bool ata_flush_cache(void)
 
 int ata_flush(void)
 {
+    int rc = 0;
     mutex_lock(&ata_mutex);
-    if (ata_powered)
-        (void)ata_flush_cache();
+    /* CrazyPod's flush helper returns true on success. */
+    if (cp32_port_fault || (ata_powered && !ata_flush_cache()))
+        rc = -1;
     mutex_unlock(&ata_mutex);
-    return 0;
+    return rc;
+}
+
+/* Local MTS400/JM20330 quirk. Raw ATA strings are word-swapped.
+ * Leave all unrelated drives on the regular power-management path. */
+static bool cp32_keep_powered(void)
+{
+    return !ceata && ata_lba48 && canflush && log_sector_size == 512 &&
+           total_sectors == 1000215216u &&
+           !memcmp(identify_info + 23, "1P22C51H", 8) &&
+           !memcmp(identify_info + 27, "ST15G2TM4S00", 12);
 }
 
 void ata_sleepnow(void)
@@ -1196,7 +1274,25 @@ void ata_sleepnow(void)
         mutex_unlock(&ata_mutex);
         return;
     }
+    if (cp32_port_fault) {
+        ata_defer_sleep_retry();
+        mutex_unlock(&ata_mutex);
+        return;
+    }
+    bool keep = cp32_keep_powered();
     flush_succeeded = ata_flush_cache();
+    if (cp32_port_fault || (keep && !flush_succeeded)) {
+        ata_defer_sleep_retry();
+        mutex_unlock(&ata_mutex);
+        return;
+    }
+    /* Preserve both the controller and the drive on ordinary idle.
+     * Leave CrazyPod's explicit one-second shutdown path intact. */
+    if (keep && ata_sleep_timeout != HZ) {
+        cp32_clean_idle = true;
+        mutex_unlock(&ata_mutex);
+        return;
+    }
 
     if (ceata) {
         if (!flush_succeeded) {
@@ -1413,6 +1509,7 @@ static int ata_smart(uint16_t* buf, uint8_t cmd)
         PASS_RC(ata_wait_for_start_of_transfer(10000000), 3, 7);
         for (i = 0; i < 0x100; i++)
             buf[i] = ata_read_cbr(&ATA_PIO_DTR);
+        if (cp32_port_fault) RET_ERR(3);
     }
     ata_set_active();
     return 0;
@@ -1480,7 +1577,7 @@ int ata_event(long id, intptr_t data)
         long ssd_deep_timeout =
             is_backlight_on(true) ? 30 * HZ : 10 * HZ;
 
-        if (!ata_powered ||
+        if (!ata_powered || cp32_clean_idle ||
             TIME_BEFORE(current_tick,
                         ata_last_activity_value + ata_sleep_timeout) ||
             (ata_sleep_retry_not_before != 0 &&
