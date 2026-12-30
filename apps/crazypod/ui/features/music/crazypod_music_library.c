@@ -121,7 +121,7 @@ static void describe(char *text, size_t size,
         if(library.scan_failure == CRAZYPOD_MUSIC_SCAN_SAVE_FAILED) {
             uint32_t error = crazypod_music_io_failure();
             if(error) {
-                snprintf(text, size, "%s\nCP34 ATA %08lx",
+                snprintf(text, size, "%s\nCP35 ATA %08lx",
                          scan_failure_detail(), (unsigned long)error);
                 return;
             }
