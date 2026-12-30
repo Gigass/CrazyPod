@@ -850,5 +850,16 @@
   "Not enough memory for this game": "게임 실행 메모리 부족",
   "Game save is damaged; original preserved": "게임 저장 손상, 원본 파일 유지",
   "Game emulation stopped": "게임 실행 중지됨",
-  "Game file or save could not be written/read": "게임 또는 저장 파일 읽기/쓰기 실패"
+  "Game file or save could not be written/read": "게임 또는 저장 파일 읽기/쓰기 실패",
+  "Library Save Failed": "보관함 저장 실패",
+  "Could not save the library cache": "보관함 캐시를 저장할 수 없습니다",
+  "Counting Music Files": "음악 파일 수 확인 중",
+  "Reading Song Tags": "곡 정보 읽는 중",
+  "Organizing Music": "음악 정리 중",
+  "Saving Music Library": "보관함 저장 중",
+  "Finishing Library Save": "저장 확인 중",
+  "Keep the player on": "전원을 끄지 마세요",
+  "%lu files checked": "%lu개 파일 확인됨",
+  "%lu files found": "%lu개 파일 발견",
+  "%lu / %lu KiB": "%lu / %lu KiB"
 }

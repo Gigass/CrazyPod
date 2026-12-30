@@ -103,6 +103,46 @@ static unsigned search_cache_generation;
 static long scan_stack[(DEFAULT_STACK_SIZE + 0x3000) / sizeof(long)];
 static struct mutex catalog_mutex;
 
+/* Independent of catalog_mutex: the UI never follows the scanner into
+ * a file operation. A snapshot always belongs to exactly one pass. */
+static struct mutex progress_mutex;
+static struct crazypod_music_progress progress;
+
+static void report_progress(enum crazypod_music_phase phase,
+                            uint32_t done, uint32_t total)
+{
+    mutex_lock(&progress_mutex);
+    progress.phase = phase;
+    progress.done = done;
+    progress.total = total;
+    mutex_unlock(&progress_mutex);
+}
+
+static void advance_progress(uint32_t count)
+{
+    mutex_lock(&progress_mutex);
+    progress.done += count;
+    mutex_unlock(&progress_mutex);
+}
+
+struct crazypod_music_progress crazypod_music_progress_snapshot(void)
+{
+    struct crazypod_music_progress result;
+    mutex_lock(&progress_mutex);
+    result = progress;
+    mutex_unlock(&progress_mutex);
+    return result;
+}
+
+/* Group construction is also used on a warm boot. Report only a scan. */
+static void report_index(unsigned step)
+{
+    if(scanning && !scan_abort_requested) {
+        report_progress(CP_MUSIC_INDEX, step, 6);
+        yield();
+    }
+}
+
 static void wait_for_scan_resume(void);
 static int compare_track_order(const struct crazypod_track *left,
                                const struct crazypod_track *right);
@@ -223,6 +263,7 @@ static bool write_exact_while_scanning(
         count = write(fd, cursor, chunk);
         if(count <= 0)
             return false;
+        advance_progress((uint32_t)count);
         cursor += count;
         size -= (size_t)count;
     }
@@ -369,6 +410,11 @@ static bool music_cache_save(unsigned expected_epoch)
     header.playlist_track_count = (uint32_t)playlist_track_count;
     header.source_fingerprint = scan_fingerprint;
     header.checksum = music_cache_checksum(&header);
+    report_progress(CP_MUSIC_WRITE, 0,
+        sizeof(header) + (size_t)track_count * sizeof(tracks[0]) +
+        (size_t)playlist_count * sizeof(playlists[0]) +
+        (size_t)playlist_track_count * sizeof(playlist_track_indices[0]));
+    yield();
 
     wait_for_scan_resume();
     if(scan_abort_requested)
@@ -391,9 +437,11 @@ static bool music_cache_save(unsigned expected_epoch)
             sizeof(playlist_track_indices[0]));
     if(complete) {
         wait_for_scan_resume();
+        report_progress(CP_MUSIC_SYNC, 0, 0);
         complete = !scan_abort_requested && fsync(fd) >= 0;
     }
-    close(fd);
+    if(close(fd) < 0)
+        complete = false;
     mutex_lock(&catalog_mutex);
     complete = complete && !scan_abort_requested &&
         expected_epoch == catalog_epoch &&
@@ -658,6 +706,7 @@ static bool count_directory_tracks(
                 return false;
             }
             ++*count;
+            report_progress(CP_MUSIC_COUNT, *count, 0);
         }
 
         if((++visited & 15) == 0)
@@ -800,6 +849,10 @@ static void scan_directory(const char *path, int depth,
                     info.size, info.mtime, 1);
                 add_track(
                     child, info.size, info.mtime, format);
+                /* Count inspected candidates, including skipped tags. */
+                if(!scan_abort_requested &&
+                   scan_failure == CRAZYPOD_MUSIC_SCAN_OK)
+                    advance_progress(1);
             }
         }
 
@@ -866,6 +919,7 @@ static bool validate_directory(
             fingerprint_add(
                 fingerprint, child, info.size, info.mtime, 1);
 
+        report_progress(CP_MUSIC_CHECK, fingerprint->file_count, 0);
         if((++visited & 15) == 0)
             yield();
     }
@@ -888,12 +942,15 @@ static void build_groups(void)
         qsort(artist_track_indices, track_count,
               sizeof(artist_track_indices[0]),
               compare_artist_track_indices);
+        report_index(2);
         qsort(album_track_indices, track_count,
               sizeof(album_track_indices[0]),
               compare_album_track_indices);
+        report_index(3);
         qsort(path_track_indices, track_count,
               sizeof(path_track_indices[0]),
               compare_path_track_indices);
+        report_index(4);
     }
 
     artist_count = 0;
@@ -1257,6 +1314,8 @@ static int compare_track_order(const struct crazypod_track *left,
 void crazypod_music_init(void)
 {
     mutex_init(&catalog_mutex);
+    mutex_init(&progress_mutex);
+    report_progress(CP_MUSIC_WAIT, 0, 0);
     crazypod_music_storage_release(&catalog_storage);
     crazypod_music_storage_init(&catalog_storage);
     track_count = 0;
@@ -1303,6 +1362,7 @@ void crazypod_music_scan(void)
     bool published = false;
 
     scanning = true;
+    report_progress(CP_MUSIC_COUNT, 0, 0);
     mutex_lock(&catalog_mutex);
     build_epoch = ++catalog_epoch;
     catalog_ready = false;
@@ -1340,8 +1400,10 @@ void crazypod_music_scan(void)
         scan_failure = CRAZYPOD_MUSIC_SCAN_NO_MEMORY;
 
     if(!scan_abort_requested &&
-       scan_failure == CRAZYPOD_MUSIC_SCAN_OK)
+       scan_failure == CRAZYPOD_MUSIC_SCAN_OK) {
+        report_progress(CP_MUSIC_READ, 0, candidate_count);
         scan_directory("/Music", 0, true);
+    }
     if(!scan_abort_requested && include_ipod_music &&
        scan_failure == CRAZYPOD_MUSIC_SCAN_OK)
         scan_directory("/iPod_Control/Music", 0, true);
@@ -1356,6 +1418,7 @@ void crazypod_music_scan(void)
         scan_directory(ROCKBOX_DIR "/albumart", 0, false);
     if(!scan_abort_requested &&
        scan_failure == CRAZYPOD_MUSIC_SCAN_OK) {
+        report_index(0);
         crazypod_music_storage_shrink_tracks(
             &catalog_storage, (size_t)track_count);
         if(!crazypod_music_storage_allocate_groups(
@@ -1367,12 +1430,14 @@ void crazypod_music_scan(void)
         wait_for_scan_resume();
         if(!scan_abort_requested && track_count > 1)
             qsort(tracks, track_count, sizeof(tracks[0]), compare_tracks);
+        report_index(1);
     }
     if(!scan_abort_requested &&
        scan_failure == CRAZYPOD_MUSIC_SCAN_OK) {
         wait_for_scan_resume();
         if(!scan_abort_requested)
             build_groups();
+        report_index(5);
     }
     if(!scan_abort_requested &&
        scan_failure == CRAZYPOD_MUSIC_SCAN_OK) {
@@ -1380,14 +1445,22 @@ void crazypod_music_scan(void)
         if(!scan_abort_requested) {
             parse_playlists();
             load_favorites();
+            report_index(6);
         }
     }
     if(!scan_abort_requested &&
        scan_failure == CRAZYPOD_MUSIC_SCAN_OK) {
         wait_for_scan_resume();
         if(!scan_abort_requested) {
-            (void)music_cache_save(build_epoch);
-            if(!scan_abort_requested) {
+            bool saved = music_cache_save(build_epoch);
+            if(!scan_abort_requested && !saved) {
+                mutex_lock(&catalog_mutex);
+                scan_failure = build_epoch == catalog_epoch
+                    ? CRAZYPOD_MUSIC_SCAN_SAVE_FAILED
+                    : CRAZYPOD_MUSIC_SCAN_LIBRARY_CHANGED;
+                mutex_unlock(&catalog_mutex);
+            }
+            else if(!scan_abort_requested) {
                 mutex_lock(&catalog_mutex);
                 if(!scan_abort_requested && build_epoch == catalog_epoch) {
                     catalog_fingerprint = scan_fingerprint;
@@ -1485,6 +1558,7 @@ bool crazypod_music_scan_async(void)
         return false;
     }
     scan_abort_requested = false;
+    report_progress(CP_MUSIC_COUNT, 0, 0);
     scanning = true;
     mutex_unlock(&catalog_mutex);
     id = create_thread(scan_thread, scan_stack, sizeof(scan_stack), 0,
@@ -1513,6 +1587,7 @@ bool crazypod_music_validate_catalog_async(void)
         return false;
     }
     scan_abort_requested = false;
+    report_progress(CP_MUSIC_CHECK, 0, 0);
     validating = true;
     catalog_validation =
         CRAZYPOD_MUSIC_VALIDATION_RUNNING;

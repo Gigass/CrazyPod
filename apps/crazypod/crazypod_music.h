@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "file.h"
+#include "crazypod_music_progress.h"
 
 #define CRAZYPOD_MAX_PLAYLISTS 64
 #define CRAZYPOD_MAX_PLAYLIST_TRACKS 8192
@@ -85,6 +86,7 @@ enum crazypod_music_scan_failure {
     CRAZYPOD_MUSIC_SCAN_OK,
     CRAZYPOD_MUSIC_SCAN_NO_MEMORY,
     CRAZYPOD_MUSIC_SCAN_LIBRARY_CHANGED,
+    CRAZYPOD_MUSIC_SCAN_SAVE_FAILED,
 };
 
 void crazypod_music_init(void);
@@ -97,6 +99,7 @@ crazypod_music_catalog_validation(void);
 bool crazypod_music_take_catalog_stale(void);
 void crazypod_music_cancel_scan(void);
 bool crazypod_music_is_scanning(void);
+struct crazypod_music_progress crazypod_music_progress_snapshot(void);
 unsigned crazypod_music_scan_generation(void);
 bool crazypod_music_catalog_ready(void);
 enum crazypod_music_scan_failure

@@ -850,5 +850,16 @@
   "Not enough memory for this game": "ゲームを実行するメモリが不足",
   "Game save is damaged; original preserved": "セーブデータが破損しています。元のファイルは保持されます",
   "Game emulation stopped": "ゲームの実行が停止しました",
-  "Game file or save could not be written/read": "ゲームまたはセーブの読み書きに失敗"
+  "Game file or save could not be written/read": "ゲームまたはセーブの読み書きに失敗",
+  "Library Save Failed": "ライブラリの保存に失敗",
+  "Could not save the library cache": "キャッシュを保存できません",
+  "Counting Music Files": "音楽ファイルを集計中",
+  "Reading Song Tags": "曲の情報を読み込み中",
+  "Organizing Music": "音楽を整理中",
+  "Saving Music Library": "ライブラリを保存中",
+  "Finishing Library Save": "保存を確認中",
+  "Keep the player on": "電源を切らないでください",
+  "%lu files checked": "確認済み %lu 件",
+  "%lu files found": "検出 %lu 件",
+  "%lu / %lu KiB": "%lu / %lu KiB"
 }
