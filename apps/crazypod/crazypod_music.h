@@ -99,6 +99,7 @@ crazypod_music_catalog_validation(void);
 bool crazypod_music_take_catalog_stale(void);
 void crazypod_music_cancel_scan(void);
 bool crazypod_music_is_scanning(void);
+uint32_t crazypod_music_io_failure(void);
 struct crazypod_music_progress crazypod_music_progress_snapshot(void);
 unsigned crazypod_music_scan_generation(void);
 bool crazypod_music_catalog_ready(void);

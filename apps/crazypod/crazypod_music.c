@@ -17,6 +17,8 @@
 #include "kernel.h"
 #include "metadata.h"
 #include "system.h"
+#include "storage.h"
+#include "powermgmt.h"
 
 #include "crazypod_collation.h"
 #include "crazypod_music.h"
@@ -139,6 +141,7 @@ static void report_index(unsigned step)
 {
     if(scanning && !scan_abort_requested) {
         report_progress(CP_MUSIC_INDEX, step, 6);
+        reset_poweroff_timer();
         yield();
     }
 }
@@ -248,24 +251,75 @@ static bool write_exact(int fd, const void *data, size_t size)
     return true;
 }
 
+/* Keep the scanner's clock request independent of UI animations.
+ * Drop the request on lock and at every exit from the worker. */
+static bool scan_clock_held;
+#ifdef CP34_LIBRARY_GUARD
+static uint32_t scan_io_epoch;
+#endif
+
+static void scan_clock(bool active)
+{
+    if(scan_clock_held == active)
+        return;
+#ifdef HAVE_ADJUSTABLE_CPU_FREQ
+    cpu_boost(active);
+#endif
+    scan_clock_held = active;
+}
+
+static bool scan_storage_ready(void)
+{
+#ifdef CP34_LIBRARY_GUARD
+    return ata_cp34_library_ready(scan_io_epoch);
+#else
+    return true;
+#endif
+}
+
+/* Stage a contiguous stream instead of feeding a 48-byte header and
+ * a series of misaligned records to FAT. Keep it off the scan stack.
+ * Only the last write may be shorter than one 8 KiB cluster. */
+static unsigned char scan_output[8192] STORAGE_ALIGN_ATTR;
+static size_t scan_pending;
+
+static bool flush_scan_output(int fd)
+{
+    size_t offset = 0;
+    while(offset < scan_pending) {
+        ssize_t count;
+
+        wait_for_scan_resume();
+        if(scan_abort_requested)
+            return false;
+        count = write(fd, scan_output + offset, scan_pending - offset);
+        if(count <= 0 || (size_t)count > scan_pending - offset)
+            return false;
+        offset += (size_t)count;
+        advance_progress((uint32_t)count);
+    }
+    scan_pending = 0;
+    yield();
+    return true;
+}
+
 static bool write_exact_while_scanning(
     int fd, const void *data, size_t size)
 {
     const unsigned char *cursor = data;
 
     while(size > 0) {
-        size_t chunk = size > 16384 ? 16384 : size;
-        ssize_t count;
-
-        wait_for_scan_resume();
+        size_t chunk = sizeof(scan_output) - scan_pending;
+        if(chunk > size)
+            chunk = size;
         if(scan_abort_requested)
             return false;
-        count = write(fd, cursor, chunk);
-        if(count <= 0)
+        memcpy(scan_output + scan_pending, cursor, chunk);
+        scan_pending += chunk;
+        cursor += chunk;
+        size -= chunk;
+        if(scan_pending == sizeof(scan_output) && !flush_scan_output(fd))
             return false;
-        advance_progress((uint32_t)count);
-        cursor += count;
-        size -= (size_t)count;
     }
     return true;
 }
@@ -396,6 +450,9 @@ static bool music_cache_save(unsigned expected_epoch)
     bool complete;
     int fd;
 
+    if(!scan_storage_ready())
+        return false;
+    scan_pending = 0;
     mkdir(CRAZYPOD_STATE_DIRECTORY);
     mkdir(CRAZYPOD_CACHE_DIRECTORY);
     memset(&header, 0, sizeof(header));
@@ -417,7 +474,7 @@ static bool music_cache_save(unsigned expected_epoch)
     yield();
 
     wait_for_scan_resume();
-    if(scan_abort_requested)
+    if(scan_abort_requested || !scan_storage_ready())
         return false;
     remove(CRAZYPOD_MUSIC_CACHE_TEMP);
     fd = open(CRAZYPOD_MUSIC_CACHE_TEMP,
@@ -434,7 +491,8 @@ static bool music_cache_save(unsigned expected_epoch)
         write_exact_while_scanning(
             fd, playlist_track_indices,
             (size_t)playlist_track_count *
-            sizeof(playlist_track_indices[0]));
+            sizeof(playlist_track_indices[0])) &&
+        flush_scan_output(fd);
     if(complete) {
         wait_for_scan_resume();
         report_progress(CP_MUSIC_SYNC, 0, 0);
@@ -442,6 +500,8 @@ static bool music_cache_save(unsigned expected_epoch)
     }
     if(close(fd) < 0)
         complete = false;
+    if(!scan_storage_ready())
+        return false;
     mutex_lock(&catalog_mutex);
     complete = complete && !scan_abort_requested &&
         expected_epoch == catalog_epoch &&
@@ -459,8 +519,15 @@ static bool music_cache_save(unsigned expected_epoch)
 
 static void wait_for_scan_resume(void)
 {
+    if(!scan_suspended || scan_abort_requested)
+        return;
+    bool held = scan_clock_held;
+    if(held)
+        scan_clock(false);
     while(scan_suspended && !scan_abort_requested)
         sleep(HZ / 4 > 0 ? HZ / 4 : 1);
+    if(held && !scan_abort_requested)
+        scan_clock(true);
 }
 
 static int compare_text(const char *left, const char *right)
@@ -628,7 +695,14 @@ static int compare_artist_track_indices(const void *left_ptr,
     int result = crazypod_collation_compare(
         left->artist, right->artist);
 
-    return result != 0 ? result : compare_tracks(left, right);
+    if(result != 0)
+        return result;
+    /* The scanner already sorted tracks by compare_tracks. Reuse that
+     * order on ties instead of parsing names again for each comparison.
+     * On a cache load keep the original comparator. */
+    if(scanning)
+        return (left > right) - (left < right);
+    return compare_tracks(left, right);
 }
 
 static int compare_album_track_indices(const void *left_ptr,
@@ -1362,6 +1436,10 @@ void crazypod_music_scan(void)
     bool published = false;
 
     scanning = true;
+    scan_clock(true);
+#ifdef CP34_LIBRARY_GUARD
+    scan_io_epoch = ata_cp34_io_epoch();
+#endif
     report_progress(CP_MUSIC_COUNT, 0, 0);
     mutex_lock(&catalog_mutex);
     build_epoch = ++catalog_epoch;
@@ -1496,6 +1574,7 @@ void crazypod_music_scan(void)
         ++scan_generation;
         mutex_unlock(&catalog_mutex);
     }
+    scan_clock(false);
     mutex_lock(&catalog_mutex);
     scanning = false;
     mutex_unlock(&catalog_mutex);
@@ -1652,6 +1731,17 @@ void crazypod_music_cancel_scan(void)
     scan_abort_requested = true;
     while(scanning || validating)
         yield();
+}
+
+uint32_t crazypod_music_io_failure(void)
+{
+#ifdef CP34_LIBRARY_GUARD
+    if(ata_cp34_io_epoch() != scan_io_epoch ||
+       (ata_cp34_io_detail() & 0x70030000u) == 0x70000000u ||
+       (ata_cp34_io_detail() & 0x00030000u))
+        return ata_cp34_io_detail();
+#endif
+    return 0;
 }
 
 bool crazypod_music_is_scanning(void)

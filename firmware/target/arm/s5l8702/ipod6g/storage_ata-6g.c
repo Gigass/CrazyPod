@@ -875,6 +875,11 @@ static void ata_power_down(void)
     ata_powered = false;
 }
 
+static bool cp32_keep_powered(void);
+#ifdef MAX_PHYS_SECTOR_SIZE
+static unsigned char cp34_check[MAX_PHYS_SECTOR_SIZE] STORAGE_ALIGN_ATTR;
+#endif
+
 static int ata_rw_chunk_internal(uint64_t sector, uint32_t cnt, void* buffer, bool write)
 {
     if (ceata) {
@@ -906,7 +911,14 @@ static int ata_rw_chunk_internal(uint64_t sector, uint32_t cnt, void* buffer, bo
     }
 
     {
-        PASS_RC(ata_wait_for_rdy(100000), 2, 0);
+        long ready_us = 100000;
+#ifdef MAX_PHYS_SECTOR_SIZE
+        if (!write && cnt == 8 && phys_sector_mult == 8 &&
+            (buffer == sector_cache.data || buffer == cp34_check) &&
+            cp32_keep_powered())
+            ready_us = 1000000;
+#endif
+        PASS_RC(ata_wait_for_rdy(ready_us), 2, 0);
         ata_write_cbr(&ATA_PIO_DVR, 0);
         if (ata_lba48)
         {
@@ -997,6 +1009,109 @@ static int ata_rw_chunk(uint64_t sector, uint32_t cnt, void* buffer, bool write)
     return rc;
 }
 
+/* CP34. A partial FAT update on the 512-byte ATA view must preserve
+ * the rest of its 4 KiB block. Keep this path separate from media writes.
+ * All access to the buffers and the bus is under ata_mutex. */
+static volatile uint32_t cp34_io_epoch;
+static volatile uint32_t cp34_io_detail;
+static unsigned cp34_recovery_stage;
+static unsigned cp34_last_alt;
+
+uint32_t ata_cp34_io_epoch(void)
+{
+    return cp34_io_epoch;
+}
+
+uint32_t ata_cp34_io_detail(void)
+{
+    return cp34_io_detail;
+}
+
+/* Never resume a pending DRQ or treat a floating bus as ready. Use
+ * alternate status so this check does not acknowledge an interrupt. */
+static bool cp34_quiet(void)
+{
+    uint32_t start = USEC_TIMER;
+
+    for (;;) {
+        if (cp32_port_fault || !ata_powered || ata_clock_gated ||
+            ssd_deep_asleep || !cp32_keep_powered())
+            return false;
+        unsigned s = ata_read_cbr(&ATA_PIO_DAD) & 0xff;
+        cp34_last_alt = s;
+        if (cp32_port_fault)
+            return false;
+        if (s == 0x50 || s == 0x40)
+            return true;
+        if (!(s & BIT(7)) || s == 0xfe || s == 0xff ||
+            (uint32_t)(USEC_TIMER - start) >= 1000000u)
+            return false;
+        sleep(1);
+    }
+}
+
+/* Fail before opening a new cache file if an earlier scan operation
+ * lost the drive. A failed metadata read must not erase a good catalog. */
+bool ata_cp34_library_ready(uint32_t epoch)
+{
+    bool ok;
+    mutex_lock(&ata_mutex);
+    ok = !cp32_port_fault && cp34_io_epoch == epoch;
+    if (ok && cp32_keep_powered()) {
+        ok = cp34_quiet();
+        if (ok)
+            ata_set_active();
+        else
+            cp34_io_detail = 0x70000000u | (cp32_port_fault << 16) |
+                             (cp34_last_alt << 8);
+    }
+    if (cp32_port_fault)
+        cp34_io_detail |= cp32_port_fault << 16;
+    mutex_unlock(&ata_mutex);
+    return ok;
+}
+
+#ifdef MAX_PHYS_SECTOR_SIZE
+
+static bool cp34_cache_read(uint64_t sector, uint32_t count,
+                            const void *buffer, bool write)
+{
+    return !write && buffer == sector_cache.data && count == 8 &&
+           phys_sector_mult == 8 && !(sector & 7) &&
+           sizeof(cp34_check) >= 4096 && cp32_keep_powered();
+}
+
+/* The first read failed. Never use its bytes, split the transfer into
+ * 512-byte retries or power-cycle the drive under a dirty directory.
+ * Two new full reads into different buffers must complete and agree. */
+static bool cp34_confirm_block(uint64_t sector)
+{
+    unsigned char *dst[2] = { sector_cache.data, cp34_check };
+    sector_cache.inuse = false;
+
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        cp34_recovery_stage = 1 + pass * 2;
+        if (!cp34_quiet())
+            return false;
+        sleep(1);
+        if (!cp34_quiet())
+            return false;
+        memset(dst[pass], pass ? 0x5a : 0xa5, 4096);
+        if (ata_dma)
+            commit_discard_dcache_range(dst[pass], 4096);
+        ++cp34_recovery_stage;
+        if (ata_rw_chunk(sector, 8, dst[pass], false) ||
+            !cp34_quiet())
+            return false;
+    }
+    cp34_recovery_stage = 5;
+    if (memcmp(dst[0], dst[1], 4096) != 0)
+        return false;
+    cp34_recovery_stage = 0;
+    return true;
+}
+#endif
+
 static int cp32_transfer_raw(uint64_t sector, int count, void* buffer, int write)
 {
     if (cp32_port_fault || !buffer || count <= 0) RET_ERR(3);
@@ -1033,6 +1148,13 @@ static int cp32_transfer_raw(uint64_t sector, int count, void* buffer, int write
         int rc = -1;
         rc = ata_rw_chunk(sector, cnt, buffer, write);
         if (cp32_port_fault) RET_ERR(3);
+#ifdef MAX_PHYS_SECTOR_SIZE
+        if (rc && cp34_cache_read(sector, cnt, buffer, write)) {
+            if (!cp34_confirm_block(sector))
+                return rc;
+            rc = 0;
+        }
+#endif
         if (rc && ata_error_srst) {
             int reset_rc = ata_reset();
             if (IS_ERR(reset_rc) || !ata_powered)
@@ -1076,9 +1198,24 @@ static int cp32_transfer_raw(uint64_t sector, int count, void* buffer, int write
  * the FAT layer. Discard a possibly modified partial-sector cache too. */
 static int ata_transfer_sectors(uint64_t sector, int count, void* buffer, int write)
 {
+    cp34_recovery_stage = 0;
+    cp34_last_alt = 0;
+#ifdef MAX_PHYS_SECTOR_SIZE
+    /* A direct write (e.g. USB) can supersede a cached directory block.
+     * A later partial write must fetch its new neighbours from disk. */
+    if (write && count > 0 && buffer != sector_cache.data &&
+        sector_cache.inuse && cp32_keep_powered() &&
+        sector <= sector_cache.sectornum &&
+        sector_cache.sectornum - sector < (uint64_t)count)
+        sector_cache.inuse = false;
+#endif
     int rc = cp32_transfer_raw(sector, count, buffer, write);
     if (!rc)
         return 0;
+    ++cp34_io_epoch;
+    cp34_io_detail = (write ? BIT(31) : 0) |
+        (cp34_recovery_stage << 28) | (cp32_port_fault << 16) |
+        (cp34_last_alt << 8) | ((uint32_t)rc & 0xff);
 #ifdef MAX_PHYS_SECTOR_SIZE
     sector_cache.inuse = false;
 #endif

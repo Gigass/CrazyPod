@@ -396,8 +396,14 @@ void dc_writeback_callback(IF_MV(int volume,) sector_t sector, void *buf)
         int rc = storage_write_sectors(IF_MD(fat_bpb->drive,) sector, 1, buf);
         if (rc < 0)
         {
+#ifdef CP34_LIBRARY_GUARD
+            panicf("%s() - Could not write sector %llu"
+                   " (error %d)\nCP34 ATA %08lx", __func__,
+                   (uint64_t)sector, rc, (unsigned long)ata_cp34_io_detail());
+#else
             panicf("%s() - Could not write sector %llu"
                    " (error %d)\n", __func__, (uint64_t)sector, rc);
+#endif
         }
 
         if (--copies == 0)

@@ -118,6 +118,14 @@ static void describe(char *text, size_t size,
                      struct crazypod_music_progress p)
 {
     if(has_failure()) {
+        if(library.scan_failure == CRAZYPOD_MUSIC_SCAN_SAVE_FAILED) {
+            uint32_t error = crazypod_music_io_failure();
+            if(error) {
+                snprintf(text, size, "%s\nCP34 ATA %08lx",
+                         scan_failure_detail(), (unsigned long)error);
+                return;
+            }
+        }
         snprintf(text, size, "%s", library.artwork_cache_failed
             ? CP_FMT("Could not commit the album artwork cache")
             : scan_failure_detail());
