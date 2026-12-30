@@ -7,6 +7,12 @@ trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 
 cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod" \
+    "$repo_root/tests/crazypod_music_progress_host_test.c" \
+    -o "$test_root/crazypod_music_progress_host_test"
+"$test_root/crazypod_music_progress_host_test"
+
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod" \
     -I"$repo_root/apps/crazypod/ui" \
     "$repo_root/apps/crazypod/crazypod_collation.c" \
     "$repo_root/apps/crazypod/ui/features/organizer/crazypod_calendar_model.c" \

@@ -133,7 +133,13 @@ void crazypod_status_bars_update(void)
     char percent_text[8];
     struct tm *now = get_time();
     int minute = now->tm_hour * 60 + now->tm_min;
+#ifdef CP36_STATUS_METER
+    int level = cp36_display_percent();
+    if(level < 0)
+        level = battery_level();
+#else
     int level = battery_level();
+#endif
     int battery_width;
     bool charging = false;
     int status = audio_status();
@@ -164,7 +170,9 @@ void crazypod_status_bars_update(void)
         ? BATTERY_FILL_MIN +
           ((BATTERY_FILL_MAX - BATTERY_FILL_MIN) * level + 50) / 100
         : 0;
-#if CONFIG_CHARGING >= CHARGING_MONITOR
+#ifdef CP36_STATUS_METER
+    charging = cp36_display_charging();
+#elif CONFIG_CHARGING >= CHARGING_MONITOR
     /* Fully charged but still plugged in is not "charging" */
     charging = charge_state > DISCHARGING && !charge_complete();
 #endif

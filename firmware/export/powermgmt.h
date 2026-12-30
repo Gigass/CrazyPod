@@ -124,6 +124,12 @@ struct battery_tables_t {
 
 /* Returns battery status, filtered for runtime estimation */
 int battery_level(void); /* percent */
+#if defined(IPOD_6G) && !defined(BOOTLOADER) && !defined(SIMULATOR) && \
+    (CONFIG_PLATFORM & PLATFORM_NATIVE)
+#define CP36_STATUS_METER
+int cp36_display_percent(void);
+bool cp36_display_charging(void);
+#endif
 int battery_time(void); /* minutes */
 int battery_voltage(void); /* filtered batt. voltage in millivolts */
 int battery_current(void); /* battery current in milliamps

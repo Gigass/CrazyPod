@@ -220,6 +220,13 @@ static inline int ata_disk_can_sleep(void)
 
 int ata_flush(void);
 
+#if defined(IPOD_6G) && !defined(BOOTLOADER) && !defined(SIMULATOR)
+#define CP34_LIBRARY_GUARD
+uint32_t ata_cp34_io_epoch(void);
+uint32_t ata_cp34_io_detail(void);
+bool ata_cp34_library_ready(uint32_t epoch);
+#endif
+
 /* Set storage mode: 0=auto, 1=HDD, 2=SSD */
 void ata_set_storage_mode(int mode);
 /* Returns true if SSD-optimized behavior is active */

@@ -21,6 +21,9 @@
 struct music_library_state {
     struct crazypod_music_library_host host;
     lv_obj_t *loading_detail;
+    lv_obj_t *fill;
+    lv_obj_t *percent;
+    struct crazypod_music_progress last;
     bool loaded;
     bool loading;
     bool scan_start_failed;
@@ -39,6 +42,8 @@ static const char *scan_failure_detail(void)
     switch(library.scan_failure) {
     case CRAZYPOD_MUSIC_SCAN_NO_MEMORY:
         return CP_FMT("Not enough memory to build the music library");
+    case CRAZYPOD_MUSIC_SCAN_SAVE_FAILED:
+        return CP_FMT("Could not save the library cache");
     case CRAZYPOD_MUSIC_SCAN_LIBRARY_CHANGED:
         return CP_FMT("Music files changed during the library scan");
     case CRAZYPOD_MUSIC_SCAN_OK:
@@ -47,65 +52,210 @@ static const char *scan_failure_detail(void)
     }
 }
 
+#define PROGRESS_LEFT 46
+#define PROGRESS_WIDTH 228
+
+static bool has_failure(void)
+{
+    return library.artwork_cache_failed || library.scan_start_failed ||
+        library.scan_failure != CRAZYPOD_MUSIC_SCAN_OK;
+}
+
+static struct crazypod_music_progress current_progress(void)
+{
+    struct crazypod_music_progress p = { CP_MUSIC_WAIT, 0, 0 };
+
+    if(has_failure())
+        return p;
+    if(library.artwork_preparing) {
+        p.phase = CP_MUSIC_ART;
+        p.done = crazypod_artwork_library_prime_completed();
+        p.total = crazypod_artwork_library_prime_total();
+        return p;
+    }
+    if(crazypod_music_is_scanning() ||
+       crazypod_music_catalog_validation() ==
+           CRAZYPOD_MUSIC_VALIDATION_RUNNING)
+        return crazypod_music_progress_snapshot();
+    return p;
+}
+
+static const char *phase_title(enum crazypod_music_phase phase)
+{
+    if(library.artwork_cache_failed)
+        return CP_TR("Artwork Cache Failed");
+    if(library.scan_failure == CRAZYPOD_MUSIC_SCAN_SAVE_FAILED)
+        return CP_TR("Library Save Failed");
+    if(has_failure())
+        return CP_TR("Library Scan Failed");
+    switch(phase) {
+    case CP_MUSIC_COUNT: return CP_TR("Counting Music Files");
+    case CP_MUSIC_READ:  return CP_TR("Reading Song Tags");
+    case CP_MUSIC_INDEX: return CP_TR("Organizing Music");
+    case CP_MUSIC_WRITE: return CP_TR("Saving Music Library");
+    case CP_MUSIC_SYNC:  return CP_TR("Finishing Library Save");
+    case CP_MUSIC_CHECK: return CP_TR("Checking Music Library");
+    case CP_MUSIC_ART:   return CP_TR("Preparing Album Artwork");
+    default:             return CP_TR("Building Music Library");
+    }
+}
+
+static const char *phase_icon(enum crazypod_music_phase phase)
+{
+    if(has_failure())
+        return LV_SYMBOL_WARNING;
+    switch(phase) {
+    case CP_MUSIC_READ:  return LV_SYMBOL_AUDIO;
+    case CP_MUSIC_INDEX: return LV_SYMBOL_LIST;
+    case CP_MUSIC_WRITE:
+    case CP_MUSIC_SYNC:  return LV_SYMBOL_SAVE;
+    case CP_MUSIC_ART:   return LV_SYMBOL_IMAGE;
+    default:             return LV_SYMBOL_REFRESH;
+    }
+}
+
+static void describe(char *text, size_t size,
+                     struct crazypod_music_progress p)
+{
+    if(has_failure()) {
+        if(library.scan_failure == CRAZYPOD_MUSIC_SCAN_SAVE_FAILED) {
+            uint32_t error = crazypod_music_io_failure();
+            if(error) {
+                snprintf(text, size, "%s\nCP35 ATA %08lx",
+                         scan_failure_detail(), (unsigned long)error);
+                return;
+            }
+        }
+        snprintf(text, size, "%s", library.artwork_cache_failed
+            ? CP_FMT("Could not commit the album artwork cache")
+            : scan_failure_detail());
+    }
+    else if(p.phase == CP_MUSIC_SYNC)
+        snprintf(text, size, "%s", CP_FMT("Keep the player on"));
+    else if(p.phase == CP_MUSIC_WAIT)
+        snprintf(text, size, "%s", CP_FMT("Reading local files and metadata"));
+    else if(p.phase == CP_MUSIC_CHECK && p.done == 0)
+        snprintf(text, size, "%s",
+                 CP_FMT("Checking local file names, sizes and dates"));
+    else if(!crazypod_music_has_total(p)) {
+        const char *format = p.phase == CP_MUSIC_CHECK
+            ? CP_FMT("%lu files checked") : CP_FMT("%lu files found");
+        snprintf(text, size, format, (unsigned long)p.done);
+    }
+    else if(p.phase == CP_MUSIC_ART)
+        snprintf(text, size, CP_FMT("%d / %d albums"),
+                 (int)p.done, (int)p.total);
+    else if(p.phase == CP_MUSIC_WRITE)
+        snprintf(text, size, CP_FMT("%lu / %lu KiB"),
+                 (unsigned long)(p.done / 1024),
+                 (unsigned long)(1 + (p.total - 1) / 1024));
+    else
+        snprintf(text, size, "%lu / %lu", (unsigned long)p.done,
+                 (unsigned long)p.total);
+}
+
+static void draw_progress(struct crazypod_music_progress p)
+{
+    unsigned percent = crazypod_music_percent(p);
+    char text[128];
+
+    describe(text, sizeof(text), p);
+    CP_LV_LABEL_SET_TEXT(library.loading_detail, text);
+    if(library.fill != NULL) {
+        char value[16];
+        unsigned width = (uint64_t)p.done * PROGRESS_WIDTH / p.total;
+        if(p.done && !width)
+            width = 1;
+        if(p.phase == CP_MUSIC_WRITE && width == PROGRESS_WIDTH)
+            --width;
+        lv_obj_set_width(library.fill, (int)width);
+        snprintf(value, sizeof(value), "%u%%", percent);
+        lv_label_set_text(library.percent, value);
+    }
+    library.last = p;
+}
+
+static void loading_deleted(lv_event_t *e)
+{
+    if(lv_event_get_target(e) == library.loading_detail) {
+        library.loading_detail = NULL;
+        library.fill = NULL;
+        library.percent = NULL;
+    }
+}
+
 static void render_loading(void)
 {
+    struct crazypod_music_progress p = current_progress();
+    bool bar = crazypod_music_has_total(p);
+    lv_obj_t *parent = library.host.parent;
     lv_obj_t *symbol;
     lv_obj_t *title;
-    lv_obj_t *detail_label;
-    char detail[64];
+    lv_obj_t *detail;
 
-    if(library.host.parent == NULL ||
-       library.host.prepare_loading_surface == NULL)
+    if(parent == NULL || library.host.prepare_loading_surface == NULL)
         return;
     library.host.prepare_loading_surface();
+    library.fill = NULL;
+    library.percent = NULL;
     symbol = crazypod_ui_widget_label(
-        library.host.parent, LV_SYMBOL_REFRESH,
-        &lv_font_montserrat_24, COLOR_CYAN, LV_OPA_COVER);
-    lv_obj_set_pos(symbol, 148, 91);
+        parent, phase_icon(p.phase), &lv_font_montserrat_24,
+        has_failure() ? 0xFF766A : COLOR_CYAN, LV_OPA_COVER);
+    lv_obj_set_width(symbol, 60);
+    lv_obj_set_style_text_align(symbol, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(symbol, 130, bar ? 51 : 66);
     title = crazypod_ui_widget_label(
-        library.host.parent,
-        library.artwork_cache_failed
-            ? CP_TR("Artwork Cache Failed")
-            : library.scan_start_failed ||
-                library.scan_failure != CRAZYPOD_MUSIC_SCAN_OK
-                ? CP_TR("Library Scan Failed")
-                : library.artwork_preparing
-                    ? CP_TR("Preparing Album Artwork")
-                    : crazypod_music_catalog_validation() ==
-                        CRAZYPOD_MUSIC_VALIDATION_RUNNING
-                        ? CP_TR("Checking Music Library")
-                        : CP_TR("Building Music Library"),
-        &lv_font_montserrat_12, COLOR_WHITE, LV_OPA_COVER);
-    lv_obj_set_width(title, 260);
+        parent, phase_title(p.phase), &lv_font_montserrat_12,
+        COLOR_WHITE, LV_OPA_COVER);
+    lv_obj_set_width(title, 300);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(title, 30, 132);
-    if(library.artwork_preparing) {
-        snprintf(detail, sizeof(detail), CP_FMT("%d / %d albums"),
-                 crazypod_artwork_library_prime_completed(),
-                 crazypod_artwork_library_prime_total());
+    lv_obj_set_pos(title, 10, bar ? 90 : 108);
+    detail = crazypod_ui_widget_label(
+        parent, "", bar ? &lv_font_montserrat_16 :
+            &lv_font_montserrat_10, COLOR_WHITE, 220);
+    library.loading_detail = detail;
+    lv_obj_add_event_cb(detail, loading_deleted, LV_EVENT_DELETE, NULL);
+    if(bar) {
+        crazypod_ui_widget_box(parent, PROGRESS_LEFT, 131,
+            PROGRESS_WIDTH, 7, 4, COLOR_WHITE, 42);
+        library.fill = crazypod_ui_widget_box(
+            parent, PROGRESS_LEFT, 131, 0, 7, 4, COLOR_CYAN, LV_OPA_COVER);
+        lv_obj_set_width(detail, PROGRESS_WIDTH - 52);
+        lv_obj_set_pos(detail, PROGRESS_LEFT, 151);
+        library.percent = crazypod_ui_widget_label(
+            parent, "0%", &lv_font_montserrat_16, COLOR_CYAN, LV_OPA_COVER);
+        lv_obj_set_width(library.percent, 54);
+        lv_obj_set_style_text_align(library.percent, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(library.percent, PROGRESS_LEFT + PROGRESS_WIDTH - 54,
+                       151);
     }
     else {
-        snprintf(
-            detail, sizeof(detail), "%s",
-            library.artwork_cache_failed
-                ? CP_FMT("Could not commit the album artwork cache")
-                : library.scan_start_failed ||
-                    library.scan_failure != CRAZYPOD_MUSIC_SCAN_OK
-                    ? scan_failure_detail()
-                    : crazypod_music_catalog_validation() ==
-                        CRAZYPOD_MUSIC_VALIDATION_RUNNING
-                        ? CP_FMT("Checking local file names, sizes and dates")
-                        : CP_FMT("Reading local files and metadata"));
+        lv_obj_set_width(detail, 292);
+        lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(detail, 14, 142);
     }
-    detail_label = crazypod_ui_widget_label(
-        library.host.parent, detail, &lv_font_montserrat_8,
-        COLOR_WHITE, 110);
-    library.loading_detail = detail_label;
-    lv_obj_set_width(detail_label, 260);
-    lv_obj_set_style_text_align(
-        detail_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(detail_label, 30, 155);
+    draw_progress(p);
 }
+
+/* Only the UI timer touches LVGL. No disk polling or logging. */
+static void refresh_progress(void)
+{
+    if(!library.loading || has_failure())
+        return;
+    struct crazypod_music_progress p = current_progress();
+
+    if(library.loading_detail == NULL) {
+        if(library.host.route_visible && library.host.route_visible())
+            render_loading();
+        return;
+    }
+    if(p.phase != library.last.phase ||
+       crazypod_music_has_total(p) != (library.fill != NULL))
+        render_loading();
+    else if(crazypod_music_progress_changed(library.last, p))
+        draw_progress(p);
+}
+
 
 static void finish_loading(void)
 {
@@ -298,14 +448,6 @@ bool crazypod_music_library_update(void)
         begin_artwork_preparation();
     }
     if(library.artwork_preparing) {
-        if(library.loading_detail != NULL) {
-            char progress[48];
-
-            snprintf(progress, sizeof(progress), CP_FMT("%d / %d albums"),
-                     crazypod_artwork_library_prime_completed(),
-                     crazypod_artwork_library_prime_total());
-            CP_LV_LABEL_SET_TEXT(library.loading_detail, progress);
-        }
         if(crazypod_artwork_library_prime_failed()) {
             library.artwork_preparing = false;
             library.artwork_cache_failed = true;
@@ -326,6 +468,7 @@ bool crazypod_music_library_update(void)
             }
         }
     }
+    refresh_progress();
     return library.loading;
 }
 

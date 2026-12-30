@@ -4574,6 +4574,67 @@
       "locations": [
         "apps/crazypod/ui/features/miniapps/crazypod_gameboy_screen.c"
       ]
+    },
+    "Library Save Failed": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:88"
+      ]
+    },
+    "Could not save the library cache": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:46"
+      ]
+    },
+    "Counting Music Files": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:92"
+      ]
+    },
+    "Reading Song Tags": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:93"
+      ]
+    },
+    "Organizing Music": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:94"
+      ]
+    },
+    "Saving Music Library": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:95"
+      ]
+    },
+    "Finishing Library Save": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:96"
+      ]
+    },
+    "Keep the player on": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:126"
+      ]
+    },
+    "%lu files checked": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:134"
+      ]
+    },
+    "%lu files found": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:134"
+      ]
+    },
+    "%lu / %lu KiB": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:141"
+      ]
+    },
+    "Game Boy / Game Boy Color": {
+      "keepEnglish": true,
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapps_feature.c:141"
+      ]
     }
   }
 }

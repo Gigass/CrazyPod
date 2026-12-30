@@ -273,12 +273,20 @@ int battery_current(void)
 #endif
 }
 
+#ifdef CP36_STATUS_METER
+static void cp36_meter_sample(int mv);
+#endif
+
 /* Initialize the battery voltage/current filters. This is called
  * once by the power thread before entering the main polling loop. */
 static void average_init(void)
 {
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
-    voltage_now = _battery_voltage() + 15;
+    int initial_mv = _battery_voltage();
+    voltage_now = initial_mv + 15;
+#ifdef CP36_STATUS_METER
+    cp36_meter_sample(initial_mv);
+#endif
 
     /* The battery voltage is usually a little lower directly after
        turning on, because the disk was used heavily. Raise it by 5% */
@@ -307,6 +315,9 @@ static void average_step(bool low_battery)
 {
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
     int millivolts = _battery_voltage();
+#ifdef CP36_STATUS_METER
+    cp36_meter_sample(millivolts);
+#endif
     if(low_battery) {
         voltage_now = (millivolts + voltage_now + 1) / 2;
         voltage_avg += voltage_now - voltage_avg / BATT_AVE_SAMPLES;
@@ -400,6 +411,154 @@ static int voltage_to_battery_level(int millivolts)
     return level;
 }
 #endif /* CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE */
+
+/* CP36: presentation only. The existing voltage, battery events, storage
+ * safety, charging control and shutdown paths do not read this state.
+ * Single writer: power thread. The UI only reads the published integer. */
+#ifdef CP36_STATUS_METER
+static volatile int cp36_shown = -1;
+static volatile bool cp36_bolt;
+
+int cp36_display_percent(void)
+{
+    return cp36_shown;
+}
+
+bool cp36_display_charging(void)
+{
+    return cp36_bolt;
+}
+
+/* Native power thread cadence is 2 Hz. Count accepted samples rather
+ * than wall time: no catch-up jumps after suspend or a delayed ADC. */
+static void cp36_meter_sample(int mv)
+{
+    static int filter, origin, base, settle, delay, full, weak, low;
+    static bool external;
+    bool plugged = charger_inserted();
+    bool charging = plugged && charging_state();
+    int shown = cp36_shown;
+    int volts, rest, on_charge, target, interval;
+    bool edge = (shown < 0 || external != plugged);
+
+    cp36_bolt = charging;
+    if (mv < 2500 || mv > 4600)
+        return;
+
+    if (edge) {
+        external = plugged;
+        filter = mv * 32;
+        settle = 30;
+        delay = 0;
+        weak = 0;
+        full = 0;
+    }
+
+    /* ~2 s during settling, ~16 s otherwise. Keep fractional mV. */
+    filter += (32 * mv - filter) / (settle ? 4 : 32);
+    volts = (filter + 16) / 32;
+    rest = voltage_to_percent(volts, (const short *)percent_to_volt_discharge);
+    on_charge = voltage_to_percent(volts, (const short *)percent_to_volt_charge);
+    if (on_charge > 99)
+        on_charge = 99;
+
+    if (shown < 0) {
+        /* No trustworthy history after a cold start. Use the measured
+         * voltage, not the disk spin-up adjustment used by the OS. */
+        shown = charging ? on_charge : rest;
+        if (plugged && shown == 100)
+            shown = 99;
+        cp36_shown = shown;
+    }
+
+    if (mv <= battery_level_disksafe) {
+        if (low < 6)
+            ++low;
+    } else {
+        low = 0;
+    }
+    if (low >= 6) {
+        /* Never hide sustained critically low voltage behind smoothing. */
+        cp36_shown = 0;
+        settle = 30;
+        delay = 0;
+        full = weak = 0;
+        return;
+    }
+
+    if (plugged && !charging && charge_complete() &&
+        mv >= percent_to_volt_charge[8]) {
+        if (full < 10)
+            ++full;
+    } else {
+        full = 0;
+    }
+
+    if (settle) {
+        /* Map the new curve through the last displayed percentage only
+         * after the immediate electrical step on connect/disconnect. */
+        origin = plugged ? on_charge : rest;
+        base = shown;
+        --settle;
+        return;
+    }
+
+    target = shown;
+    interval = 40;
+    if (plugged) {
+        if (full >= 10) {
+            target = 100;
+            interval = 4;
+        } else if (charging && on_charge > origin && origin < 99) {
+            target = base + (on_charge - origin) * (99 - base)
+                            / (99 - origin);
+            if (target < shown)
+                target = shown;
+        }
+        /* External power need not cover the load. Even the discharge
+         * estimate is low: after a minute, allow a downward correction.
+         * No timer alone is allowed to fabricate an increase. */
+        if (rest + 3 < shown) {
+            if (weak < 120)
+                ++weak;
+            target = weak >= 120 ? rest : shown;
+        } else {
+            weak = 0;
+        }
+    } else {
+        if (rest < origin && origin > 0)
+            target = base * rest / origin;
+        if (target > rest && (rest < origin || rest + 3 < shown))
+            target = rest;
+        if (target > shown)
+            target = shown;
+    }
+
+    if (rest <= 10 && rest < shown) {
+        target = rest;
+        interval = 2;
+    } else if (shown - target > 10) {
+        interval = 10;
+    }
+    if (target == shown) {
+        delay = 0;
+        return;
+    }
+    if (++delay < interval)
+        return;
+    delay = 0;
+    if (target < shown) {
+        --shown;
+        if (plugged) {
+            base = shown;
+            origin = on_charge;
+        }
+    } else {
+        ++shown;
+    }
+    cp36_shown = shown;
+}
+#endif /* CP36_STATUS_METER */
 
 /* Update battery percentage and time remaining information.
  *
@@ -809,6 +968,13 @@ static inline void power_thread_step(void)
             sys_poweroff();
         }
     }
+#ifdef CP36_STATUS_METER
+    else {
+        /* iPod SSDs can remain active for the entire playback session.
+         * Only update the display gauge, not the disk safety filter. */
+        cp36_meter_sample(_battery_voltage());
+    }
+#endif
 } /* power_thread_step */
 
 static void power_thread(void)

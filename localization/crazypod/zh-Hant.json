@@ -850,5 +850,16 @@
   "Not enough memory for this game": "記憶體不足，無法執行遊戲",
   "Game save is damaged; original preserved": "遊戲存檔損壞，已保留原檔案",
   "Game emulation stopped": "遊戲執行已停止",
-  "Game file or save could not be written/read": "遊戲或存檔檔案讀寫失敗"
+  "Game file or save could not be written/read": "遊戲或存檔檔案讀寫失敗",
+  "Library Save Failed": "儲存音樂資料庫失敗",
+  "Could not save the library cache": "無法儲存資料庫快取",
+  "Counting Music Files": "正在統計音樂檔案",
+  "Reading Song Tags": "正在讀取歌曲資訊",
+  "Organizing Music": "正在整理音樂索引",
+  "Saving Music Library": "正在儲存音樂資料庫",
+  "Finishing Library Save": "正在確認資料庫寫入",
+  "Keep the player on": "請勿關機或重新啟動",
+  "%lu files checked": "已檢查 %lu 個檔案",
+  "%lu files found": "已找到 %lu 個檔案",
+  "%lu / %lu KiB": "%lu / %lu KiB"
 }

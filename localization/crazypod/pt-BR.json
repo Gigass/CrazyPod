@@ -850,5 +850,16 @@
   "Not enough memory for this game": "Memória insuficiente para este jogo",
   "Game save is damaged; original preserved": "Jogo salvo danificado; original preservado",
   "Game emulation stopped": "Emulação interrompida",
-  "Game file or save could not be written/read": "Falha ao ler/gravar o jogo ou a partida"
+  "Game file or save could not be written/read": "Falha ao ler/gravar o jogo ou a partida",
+  "Library Save Failed": "Falha ao salvar a biblioteca",
+  "Could not save the library cache": "O cache não foi salvo",
+  "Counting Music Files": "Contando arquivos de música",
+  "Reading Song Tags": "Lendo dados das faixas",
+  "Organizing Music": "Organizando músicas",
+  "Saving Music Library": "Salvando a biblioteca",
+  "Finishing Library Save": "Concluindo gravação",
+  "Keep the player on": "Não desligue o aparelho",
+  "%lu files checked": "%lu arquivos verificados",
+  "%lu files found": "%lu arquivos encontrados",
+  "%lu / %lu KiB": "%lu / %lu KiB"
 }

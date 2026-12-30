@@ -93,17 +93,16 @@ SECTIONS
     {
        *(.stack)
        . = ALIGN(8);
-       stackbegin = .;
-       _stackbegin = .;
 #ifdef CRAZYPOD_IAP_SIMPLE_REMOTE
-       /* CrazyPod runs its UI on a dedicated DRAM stack. Reclaim 128 bytes
-        * here for the UART ISR/code that must remain in the 48 KiB IRAM. */
+       /* Keep the original IRQ and FIQ addresses. main now uses DRAM. */
        . += 0x1f80;
 #else
+       stackbegin = .;
+       _stackbegin = .;
        . += 0x2000;
-#endif
        stackend = .;
        _stackend = .;
+#endif
        _irqstackbegin = .;
        . += 0x400;
        _irqstackend = .;
@@ -124,12 +123,38 @@ SECTIONS
        _end = .;
     } > DRAM
 
+#ifdef CRAZYPOD_IAP_SIMPLE_REMOTE
+    /* The notes recovery path alone nests over 28 KiB during main().
+     * crt0 initializes this region before main, and the scheduler checks
+     * the same lower bound. Keep the buffer allocator above the stack. */
+    .main_stack (NOLOAD) :
+    {
+        . = ALIGN(32);
+        stackbegin = .;
+        _stackbegin = .;
+        . += 0x10000;
+        stackend = .;
+        _stackend = .;
+    } > DRAM
+#endif
+
     .audiobuf (NOLOAD) :
     {
         . = ALIGN(4);
         _audiobuffer = .;
         audiobuffer = .;
     } > DRAM
+
+#ifdef CRAZYPOD_IAP_SIMPLE_REMOTE
+    ASSERT(ABSOLUTE(stackbegin) >= ABSOLUTE(_end),
+           "CrazyPod main stack overlaps BSS")
+    ASSERT(ABSOLUTE(stackend) <= ABSOLUTE(audiobuffer),
+           "CrazyPod main stack overlaps audio buffer")
+    ASSERT(ABSOLUTE(stackend) - ABSOLUTE(stackbegin) == 0x10000,
+           "CrazyPod main stack size")
+    ASSERT(((ABSOLUTE(stackbegin) | ABSOLUTE(stackend)) & 31) == 0,
+           "CrazyPod main stack alignment")
+#endif
 
     .audiobufend ENDAUDIOADDR (NOLOAD) :
     {
