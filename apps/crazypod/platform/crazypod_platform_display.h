@@ -7,6 +7,9 @@
 #include "lvgl.h"
 
 struct crazypod_platform_display_host {
+    bool (*home_native_active)(void);
+    int home_native_top;
+    int home_native_bottom;
     bool (*capture_desktop_native)(const lv_area_t *area);
     void (*capture_flush)(const lv_area_t *area);
     bool (*coverflow_active)(void);

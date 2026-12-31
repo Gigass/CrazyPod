@@ -349,6 +349,106 @@ static void test_home_touch_defers_ordinary_lvgl_until_release(void)
     assert(lcd_height == 3);
 }
 
+static void test_disjoint_ordinary_rects_never_bridge_home_band(void)
+{
+    reset_lcd();
+    crazypod_present_init(0);
+
+    /* Status bar (top) + title/capsule (bottom) must stay separate so they
+       never merge across the native Home icon band (y = 40..143). */
+    crazypod_present_queue_rect(34, 7, 256, 19);
+    crazypod_present_queue_rect(0, 150, LCD_WIDTH, 24);
+    crazypod_present_queue_rect(0, 174, LCD_WIDTH, 66);
+
+    crazypod_present_now();
+    assert(lcd_calls == 1);
+    assert(lcd_sync_mode == 0);
+    assert(lcd_y == 7);
+    assert(lcd_height == 19);
+
+    crazypod_present_now();
+    assert(lcd_calls == 2);
+    assert(lcd_sync_mode == 0);
+    assert(lcd_y == 150);
+    assert(lcd_height == 90);
+}
+
+static void test_deferred_top_and_bottom_stay_split_during_home_motion(void)
+{
+    reset_lcd();
+    crazypod_present_init(0);
+    crazypod_present_set_home_interaction(true);
+
+    crazypod_present_queue_home_rect(0, 40, LCD_WIDTH, 103);
+    crazypod_present_queue_rect(34, 7, 256, 19);
+    crazypod_present_queue_rect(0, 150, LCD_WIDTH, 24);
+    crazypod_present_tick();
+    assert(lcd_calls == 1);
+    assert(lcd_sync_mode == 1);
+    assert(lcd_y == 40);
+    assert(lcd_height == 103);
+
+    /* Next Home frame still wins and paces directly on hardware TE without
+       waiting for the 50 Hz software tick gate. */
+    test_current_tick = 1;
+    crazypod_present_queue_home_rect(0, 40, LCD_WIDTH, 103);
+    crazypod_present_tick();
+    assert(lcd_calls == 2);
+    assert(lcd_sync_mode == 1);
+
+    /* After motion settles, deferred bottom and top commit separately
+       without ever merging across the Home icon band. */
+    crazypod_present_set_home_interaction(false);
+    test_current_tick = 3;
+    crazypod_present_tick();
+    assert(lcd_calls == 3);
+    assert(lcd_sync_mode == 0);
+    assert(lcd_y == 150);
+    assert(lcd_height == 24);
+
+    test_current_tick = 5;
+    crazypod_present_tick();
+    assert(lcd_calls == 4);
+    assert(lcd_sync_mode == 0);
+    assert(lcd_y == 7);
+    assert(lcd_height == 19);
+}
+
+static void test_music_sync_bypasses_software_gate_until_failure(void)
+{
+    reset_lcd();
+    crazypod_present_init(0);
+
+    crazypod_present_queue_music_rect(0, 28, LCD_WIDTH, 152);
+    crazypod_present_tick();
+    assert(lcd_calls == 1);
+    assert(lcd_sync_mode == 2);
+
+    /* Next CoverFlow frame paces directly on hardware TE on the next tick. */
+    test_current_tick = 1;
+    crazypod_present_queue_music_rect(0, 28, LCD_WIDTH, 152);
+    crazypod_present_tick();
+    assert(lcd_calls == 2);
+    assert(lcd_sync_mode == 2);
+
+    /* After a sync submit failure, retries wait for the software frame clock. */
+    lcd_sync_submit_succeeds = false;
+    test_current_tick = 2;
+    crazypod_present_queue_music_rect(0, 28, LCD_WIDTH, 152);
+    crazypod_present_tick();
+    assert(lcd_calls == 3);
+
+    lcd_sync_submit_succeeds = true;
+    test_current_tick = 3;
+    crazypod_present_tick();
+    assert(lcd_calls == 3);
+
+    test_current_tick = 4;
+    crazypod_present_tick();
+    assert(lcd_calls == 4);
+    assert(lcd_sync_mode == 2);
+}
+
 int main(void)
 {
     test_frameclock_cadence();
@@ -363,5 +463,8 @@ int main(void)
     test_failed_home_sync_retries_without_consuming_frame();
     test_failed_full_sync_retries_without_consuming_frame();
     test_home_touch_defers_ordinary_lvgl_until_release();
+    test_disjoint_ordinary_rects_never_bridge_home_band();
+    test_deferred_top_and_bottom_stay_split_during_home_motion();
+    test_music_sync_bypasses_software_gate_until_failure();
     return 0;
 }

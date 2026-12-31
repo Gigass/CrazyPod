@@ -253,6 +253,7 @@ static void advance_motion(long now)
 {
     long elapsed = now - motion_last_tick;
     long steps;
+    int32_t previous_position = position_q16;
 
     if(elapsed <= 0)
         return;
@@ -261,11 +262,13 @@ static void advance_motion(long now)
         position_q16 = selected_position_q16();
         spring_velocity_q16 = 0;
         springing = false;
+        if(position_q16 != previous_position)
+            crazypod_desktop_native_invalidate(false);
         return;
     }
     for(steps = 0; steps < elapsed; ++steps)
         advance_spring_tick();
-    if(springing)
+    if(springing || position_q16 != previous_position)
         crazypod_desktop_native_invalidate(false);
 }
 

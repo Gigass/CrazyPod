@@ -112,10 +112,11 @@ static int runtime_wait_ticks(long now)
         }
         return CRAZYPOD_STATIC_WAIT_TICKS;
     }
-    if(crazypod_miniapps_feature_motion_active() ||
-       lv_anim_count_running() ||
-       crazypod_desktop_motion_active() ||
+    if(crazypod_desktop_motion_active() ||
        crazypod_coverflow_motion_active())
+        return 1;
+    if(crazypod_miniapps_feature_motion_active() ||
+       lv_anim_count_running())
         return CRAZYPOD_FRAME_WAIT_TICKS;
     if(crazypod_artwork_busy() || crazypod_photos_busy() ||
        crazypod_videos_busy())

@@ -184,6 +184,7 @@ cc -std=c99 -Wall -Wextra -Werror \
     -I"$repo_root/apps/crazypod" \
     "$repo_root/apps/crazypod/crazypod_coverflow_motion.c" \
     "$repo_root/tests/crazypod_coverflow_motion_host_test.c" \
+    -lm \
     -o "$test_root/crazypod_coverflow_motion_host_test"
 
 "$test_root/crazypod_coverflow_motion_host_test"

@@ -167,6 +167,7 @@ static volatile bool lcd_dma_te_synchronized;
 static bool lcd_te_phase_armed;
 static uint32_t lcd_te_last_target_us;
 static uint32_t lcd_last_frame_edge_us;
+static uint32_t lcd_te_last_hw_edge_us;
 static uint32_t lcd_te_period_us;
 static void displaylcd_dma_complete(void *cb_data);
 #endif
@@ -458,11 +459,10 @@ static void displaylcd_wait_dma(void)
 #define LCD_SCAN_SYNC_WRAP_LINES            64
 #define LCD_RCMD_READY_TIMEOUT_US          1000
 #define LCD_TE_INPUT_PROBE_US             120000
-#define LCD_TE_INPUT_POLL_US                   5
+#define LCD_TE_GPIO_POLL_US                    2
 #define LCD_TE_EXPECTED_PERIOD_US          14720
 #define LCD_TE_MIN_PERIOD_US               12000
 #define LCD_TE_MAX_PERIOD_US               18000
-#define LCD_TE_INPUT_BITS                    160
 #define LCD_TE_GPIO_SOURCE                      7
 #define LCD_TE_GPIO_GROUP                       6
 #define LCD_TE_GPIO_BIT                         7
@@ -470,11 +470,14 @@ static void displaylcd_wait_dma(void)
 #define LCD_TE_MIN_PULSE_US                    20
 #define LCD_TE_MAX_PULSE_US                  4000
 #define LCD_TE_MAX_PERIOD_SPREAD_US           500
+#define LCD_TE_PROBE_MAX_EDGES                 16
+#define LCD_TE_PROBE_MIN_VALID_INTERVALS        4
 #define LCD_TE_HOME_GUARD_LINES                 12
 #define LCD_TE_MUSIC_GUARD_LINES                 2
 #define LCD_TE_EDGE_TIMEOUT_US \
     (LCD_TE_MAX_PERIOD_US * 3)
 #define LCD_TE_PHASE_RELOCK_FRAMES              32
+#define LCD_TE_PHASE_MAX_DRIFT_PERIODS          16
 
 static enum lcd_frame_sync_method lcd_frame_sync_method;
 static bool lcd_frame_marker_idle_high;
@@ -484,293 +487,218 @@ static bool lcd_te_input_valid;
 static bool lcd_te_active_high;
 static bool lcd_te_phase_locked;
 static unsigned lcd_te_phase_frames;
-static uint32_t lcd_te_probe_high[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_transitions[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_last_edge[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_min_edge[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_last_rise[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_period_count[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_period_sum[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_min_period[LCD_TE_INPUT_BITS];
-static uint32_t lcd_te_probe_max_period[LCD_TE_INPUT_BITS];
 
-static unsigned displaylcd_te_probe_index(unsigned source, unsigned bit)
+static void displaylcd_probe_te_inputs(bool force)
 {
-    if (source == 0)
-        return bit;
-    return 32 + ((source - 1) * 8) + bit;
-}
-
-static unsigned displaylcd_te_probe_source_bits(unsigned source)
-{
-    return source == 0 ? 32 : 8;
-}
-
-static uint32_t displaylcd_te_probe_read(unsigned source)
-{
-    if (source == 0)
-        return LCD_INTCON;
-    return PDAT(source - 1) & 0xff;
-}
-
-static uint32_t displaylcd_te_candidate_score(unsigned index)
-{
-    uint32_t count = lcd_te_probe_period_count[index];
-    uint32_t average;
-    uint32_t error;
-
-    if (count < 2)
-        return UINT32_MAX;
-    average = lcd_te_probe_period_sum[index] / count;
-    if (average < LCD_TE_MIN_PERIOD_US ||
-        average > LCD_TE_MAX_PERIOD_US)
-        return UINT32_MAX;
-    error = average > LCD_TE_EXPECTED_PERIOD_US
-        ? average - LCD_TE_EXPECTED_PERIOD_US
-        : LCD_TE_EXPECTED_PERIOD_US - average;
-    return error;
-}
-
-static void displaylcd_te_probe_add_candidate(
-    unsigned source, unsigned bit, unsigned index)
-{
-    struct lcd_te_probe_candidate candidate;
-    uint32_t score = displaylcd_te_candidate_score(index);
-    unsigned count = lcd_frame_sync_diagnostics.te_probe_candidate_count;
-    unsigned insert;
-
-    if (score == UINT32_MAX)
-        return;
-
-    candidate.source = source;
-    candidate.bit = bit;
-    candidate.transitions = lcd_te_probe_transitions[index];
-    candidate.high_samples = lcd_te_probe_high[index];
-    candidate.period_count = lcd_te_probe_period_count[index];
-    candidate.average_period_us =
-        lcd_te_probe_period_sum[index] / candidate.period_count;
-    candidate.min_period_us = lcd_te_probe_min_period[index];
-    candidate.max_period_us = lcd_te_probe_max_period[index];
-    candidate.min_edge_interval_us = lcd_te_probe_min_edge[index];
-
-    insert = count;
-    if (insert > LCD_TE_PROBE_CANDIDATES)
-        insert = LCD_TE_PROBE_CANDIDATES;
-    while (insert > 0)
-    {
-        const struct lcd_te_probe_candidate *previous =
-            &lcd_frame_sync_diagnostics.te_probe_candidates[insert - 1];
-        uint32_t previous_error = previous->average_period_us >
-            LCD_TE_EXPECTED_PERIOD_US
-            ? previous->average_period_us - LCD_TE_EXPECTED_PERIOD_US
-            : LCD_TE_EXPECTED_PERIOD_US - previous->average_period_us;
-
-        if (previous_error <= score)
-            break;
-        if (insert < LCD_TE_PROBE_CANDIDATES)
-            lcd_frame_sync_diagnostics.te_probe_candidates[insert] =
-                *previous;
-        --insert;
-    }
-    if (insert < LCD_TE_PROBE_CANDIDATES)
-        lcd_frame_sync_diagnostics.te_probe_candidates[insert] = candidate;
-    if (count < LCD_TE_PROBE_CANDIDATES)
-        lcd_frame_sync_diagnostics.te_probe_candidate_count = count + 1;
-}
-
-static void displaylcd_validate_gpio_te(void)
-{
-    unsigned index = displaylcd_te_probe_index(
-        LCD_TE_GPIO_SOURCE, LCD_TE_GPIO_BIT);
-    uint32_t period_count = lcd_te_probe_period_count[index];
-    uint32_t high_samples = lcd_te_probe_high[index];
-    uint32_t samples = lcd_frame_sync_diagnostics.te_probe_samples;
-    uint32_t average_period = period_count == 0 ? 0
-        : lcd_te_probe_period_sum[index] / period_count;
-    uint32_t period_spread =
-        lcd_te_probe_max_period[index] -
-        lcd_te_probe_min_period[index];
-    bool narrow_high = high_samples > 0 &&
-        high_samples < samples / 3;
-    bool narrow_low = high_samples > (samples * 2) / 3 &&
-        high_samples < samples;
-
-    lcd_te_input_valid = period_count >= 2 &&
-        lcd_te_probe_transitions[index] >= 6 &&
-        average_period >= LCD_TE_MIN_PERIOD_US &&
-        average_period <= LCD_TE_MAX_PERIOD_US &&
-        period_spread <= LCD_TE_MAX_PERIOD_SPREAD_US &&
-        lcd_te_probe_min_edge[index] >= LCD_TE_MIN_PULSE_US &&
-        lcd_te_probe_min_edge[index] <= LCD_TE_MAX_PULSE_US &&
-        (narrow_high || narrow_low);
-    lcd_te_active_high = narrow_high;
-    lcd_frame_sync_diagnostics.te_sync_input_valid =
-        lcd_te_input_valid ? 1 : 0;
-    lcd_frame_sync_diagnostics.te_sync_active_high =
-        lcd_te_active_high ? 1 : 0;
-    if (lcd_te_input_valid)
-    {
-        lcd_te_period_us = average_period;
-        lcd_frame_sync_method = LCD_FRAME_SYNC_GPIO_TE;
-    }
-}
-
-static void displaylcd_probe_te_inputs(void)
-{
-    uint32_t previous[1 + LCD_TE_PROBE_GPIO_GROUPS];
+    uint32_t rise_edges[LCD_TE_PROBE_MAX_EDGES];
+    uint32_t fall_edges[LCD_TE_PROBE_MAX_EDGES];
+    unsigned rise_count = 0;
+    unsigned fall_count = 0;
+    uint32_t last_rise = 0;
+    uint32_t last_fall = 0;
+    uint32_t min_high_pulse = 0;
+    uint32_t min_low_pulse = 0;
+    uint32_t samples = 0;
+    uint32_t high_samples = 0;
+    uint32_t transitions = 0;
+    uint32_t reg;
+    uint32_t reg_or;
+    uint32_t reg_and;
+    uint32_t reg_changed = 0;
     uint32_t started;
     uint32_t deadline;
-    unsigned source;
-    unsigned bit;
+    bool prev_high;
+    bool narrow_high;
+    bool narrow_low;
+    const uint32_t *active_edges;
+    unsigned edge_count;
+    uint32_t min_pulse;
+    uint32_t valid_intervals = 0;
+    uint32_t period_sum = 0;
+    uint32_t min_period = 0;
+    uint32_t max_period = 0;
+    unsigned run_start = 0;
+    unsigned best_run_len = 0;
+    uint32_t best_run_span = 0;
+    uint32_t average_period = 0;
+    uint32_t period_spread;
+    unsigned i;
 
-    if (lcd_te_input_probe_complete)
+    if (!force && lcd_te_input_probe_complete && lcd_te_input_valid)
         return;
-    lcd_te_input_probe_complete = true;
 
-    memset(lcd_te_probe_high, 0, sizeof(lcd_te_probe_high));
-    memset(lcd_te_probe_transitions, 0,
-        sizeof(lcd_te_probe_transitions));
-    memset(lcd_te_probe_last_edge, 0,
-        sizeof(lcd_te_probe_last_edge));
-    memset(lcd_te_probe_min_edge, 0,
-        sizeof(lcd_te_probe_min_edge));
-    memset(lcd_te_probe_last_rise, 0,
-        sizeof(lcd_te_probe_last_rise));
-    memset(lcd_te_probe_period_count, 0,
-        sizeof(lcd_te_probe_period_count));
-    memset(lcd_te_probe_period_sum, 0,
-        sizeof(lcd_te_probe_period_sum));
-    memset(lcd_te_probe_min_period, 0,
-        sizeof(lcd_te_probe_min_period));
-    memset(lcd_te_probe_max_period, 0,
-        sizeof(lcd_te_probe_max_period));
     memset(lcd_frame_sync_diagnostics.te_probe_candidates, 0,
         sizeof(lcd_frame_sync_diagnostics.te_probe_candidates));
     lcd_frame_sync_diagnostics.te_probe_candidate_count = 0;
+    lcd_frame_sync_diagnostics.te_probe_samples = 0;
 
-    previous[0] = displaylcd_te_probe_read(0);
-    lcd_frame_sync_diagnostics.te_probe_intcon_first = previous[0];
-    lcd_frame_sync_diagnostics.te_probe_intcon_or = previous[0];
-    lcd_frame_sync_diagnostics.te_probe_intcon_and = previous[0];
-    for (source = 1; source <= LCD_TE_PROBE_GPIO_GROUPS; ++source)
-    {
-        unsigned group = source - 1;
-
-        previous[source] = displaylcd_te_probe_read(source);
-        lcd_frame_sync_diagnostics.te_probe_gpio_pcon[group] =
-            PCON(group);
-        lcd_frame_sync_diagnostics.te_probe_gpio_first[group] =
-            previous[source];
-        lcd_frame_sync_diagnostics.te_probe_gpio_or[group] =
-            previous[source];
-        lcd_frame_sync_diagnostics.te_probe_gpio_and[group] =
-            previous[source];
-    }
+    reg = PDAT(LCD_TE_GPIO_GROUP) & 0xff;
+    reg_or = reg;
+    reg_and = reg;
+    prev_high = (reg & LCD_TE_GPIO_MASK) != 0;
+    lcd_frame_sync_diagnostics.te_probe_gpio_pcon[LCD_TE_GPIO_GROUP] =
+        PCON(LCD_TE_GPIO_GROUP);
+    lcd_frame_sync_diagnostics.te_probe_gpio_first[LCD_TE_GPIO_GROUP] = reg;
 
     started = USEC_TIMER;
     deadline = started + LCD_TE_INPUT_PROBE_US;
     while (TIME_BEFORE(USEC_TIMER, deadline))
     {
         uint32_t now;
+        uint32_t current;
+        bool high;
 
-        udelay(LCD_TE_INPUT_POLL_US);
+        udelay(LCD_TE_GPIO_POLL_US);
+        current = PDAT(LCD_TE_GPIO_GROUP) & 0xff;
         now = USEC_TIMER;
-        ++lcd_frame_sync_diagnostics.te_probe_samples;
-        for (source = 0; source <= LCD_TE_PROBE_GPIO_GROUPS; ++source)
-        {
-            uint32_t current = displaylcd_te_probe_read(source);
-            uint32_t changed = current ^ previous[source];
-            unsigned bits = displaylcd_te_probe_source_bits(source);
+        ++samples;
+        reg_or |= current;
+        reg_and &= current;
+        reg_changed |= current ^ reg;
+        reg = current;
 
-            if (source == 0)
+        high = (current & LCD_TE_GPIO_MASK) != 0;
+        if (high)
+            ++high_samples;
+        if (high != prev_high)
+        {
+            ++transitions;
+            if (high)
             {
-                lcd_frame_sync_diagnostics.te_probe_intcon_or |= current;
-                lcd_frame_sync_diagnostics.te_probe_intcon_and &= current;
-                lcd_frame_sync_diagnostics.te_probe_intcon_changed |=
-                    changed;
+                if (rise_count < LCD_TE_PROBE_MAX_EDGES)
+                    rise_edges[rise_count++] = now;
+                if (last_fall != 0)
+                {
+                    uint32_t pulse = now - last_fall;
+
+                    if (min_low_pulse == 0 || pulse < min_low_pulse)
+                        min_low_pulse = pulse;
+                }
+                last_rise = now;
             }
             else
             {
-                unsigned group = source - 1;
-
-                lcd_frame_sync_diagnostics.te_probe_gpio_or[group] |=
-                    current;
-                lcd_frame_sync_diagnostics.te_probe_gpio_and[group] &=
-                    current;
-                lcd_frame_sync_diagnostics.te_probe_gpio_changed[group] |=
-                    changed;
-            }
-
-            for (bit = 0; bit < bits; ++bit)
-            {
-                uint32_t mask = 1u << bit;
-                unsigned index =
-                    displaylcd_te_probe_index(source, bit);
-
-                if (current & mask)
-                    ++lcd_te_probe_high[index];
-                if (changed & mask)
+                if (fall_count < LCD_TE_PROBE_MAX_EDGES)
+                    fall_edges[fall_count++] = now;
+                if (last_rise != 0)
                 {
-                    uint32_t edge_interval =
-                        now - lcd_te_probe_last_edge[index];
+                    uint32_t pulse = now - last_rise;
 
-                    ++lcd_te_probe_transitions[index];
-                    if (lcd_te_probe_last_edge[index] != 0 &&
-                        (lcd_te_probe_min_edge[index] == 0 ||
-                         edge_interval < lcd_te_probe_min_edge[index]))
-                        lcd_te_probe_min_edge[index] = edge_interval;
-                    lcd_te_probe_last_edge[index] = now;
-
-                    if (current & mask)
-                    {
-                        uint32_t period =
-                            now - lcd_te_probe_last_rise[index];
-
-                        if (lcd_te_probe_last_rise[index] != 0)
-                        {
-                            ++lcd_te_probe_period_count[index];
-                            lcd_te_probe_period_sum[index] += period;
-                            if (lcd_te_probe_min_period[index] == 0 ||
-                                period < lcd_te_probe_min_period[index])
-                                lcd_te_probe_min_period[index] = period;
-                            if (period > lcd_te_probe_max_period[index])
-                                lcd_te_probe_max_period[index] = period;
-                        }
-                        lcd_te_probe_last_rise[index] = now;
-                    }
+                    if (min_high_pulse == 0 || pulse < min_high_pulse)
+                        min_high_pulse = pulse;
                 }
+                last_fall = now;
             }
-            previous[source] = current;
+            prev_high = high;
+            if (rise_count >= 9 && fall_count >= 9)
+                break;
         }
     }
 
-    lcd_frame_sync_diagnostics.te_probe_elapsed_us =
-        USEC_TIMER - started;
-    lcd_frame_sync_diagnostics.te_probe_intcon_last = previous[0];
-    for (source = 1; source <= LCD_TE_PROBE_GPIO_GROUPS; ++source)
-        lcd_frame_sync_diagnostics.te_probe_gpio_last[source - 1] =
-            previous[source];
+    lcd_frame_sync_diagnostics.te_probe_samples = samples;
+    lcd_frame_sync_diagnostics.te_probe_elapsed_us = USEC_TIMER - started;
+    lcd_frame_sync_diagnostics.te_probe_gpio_last[LCD_TE_GPIO_GROUP] = reg;
+    lcd_frame_sync_diagnostics.te_probe_gpio_or[LCD_TE_GPIO_GROUP] = reg_or;
+    lcd_frame_sync_diagnostics.te_probe_gpio_and[LCD_TE_GPIO_GROUP] = reg_and;
+    lcd_frame_sync_diagnostics.te_probe_gpio_changed[LCD_TE_GPIO_GROUP] =
+        reg_changed;
 
-    for (source = 0; source <= LCD_TE_PROBE_GPIO_GROUPS; ++source)
+    narrow_high = samples > 0 && high_samples > 0 &&
+        high_samples < samples / 3;
+    narrow_low = samples > 0 && high_samples > (samples * 2) / 3 &&
+        high_samples < samples;
+    active_edges = narrow_high ? rise_edges : fall_edges;
+    edge_count = narrow_high ? rise_count : fall_count;
+    min_pulse = narrow_high ? min_high_pulse : min_low_pulse;
+
+    /* Evaluate each inter-edge interval and skip isolated IRQ-missed pulses
+       so a single timer interrupt cannot poison the whole boot probe. */
+    for (i = 1; i < edge_count; ++i)
     {
-        unsigned bits = displaylcd_te_probe_source_bits(source);
+        uint32_t dt = active_edges[i] - active_edges[i - 1];
 
-        for (bit = 0; bit < bits; ++bit)
+        if (dt >= LCD_TE_MIN_PERIOD_US && dt <= LCD_TE_MAX_PERIOD_US)
         {
-            unsigned index = displaylcd_te_probe_index(source, bit);
+            unsigned run_len = i - run_start;
 
-            displaylcd_te_probe_add_candidate(source, bit, index);
+            ++valid_intervals;
+            period_sum += dt;
+            if (min_period == 0 || dt < min_period)
+                min_period = dt;
+            if (dt > max_period)
+                max_period = dt;
+            if (run_len > best_run_len)
+            {
+                best_run_len = run_len;
+                best_run_span = active_edges[i] - active_edges[run_start];
+            }
+        }
+        else
+        {
+            run_start = i;
         }
     }
-    displaylcd_validate_gpio_te();
+
+    if (best_run_len >= 2)
+        average_period = (best_run_span + best_run_len / 2) / best_run_len;
+    else if (valid_intervals > 0)
+        average_period =
+            (period_sum + valid_intervals / 2) / valid_intervals;
+    period_spread = valid_intervals > 0 ? max_period - min_period : UINT32_MAX;
+
+    if (valid_intervals > 0)
+    {
+        struct lcd_te_probe_candidate *candidate =
+            &lcd_frame_sync_diagnostics.te_probe_candidates[0];
+
+        candidate->source = LCD_TE_GPIO_SOURCE;
+        candidate->bit = LCD_TE_GPIO_BIT;
+        candidate->transitions = transitions;
+        candidate->high_samples = high_samples;
+        candidate->period_count = valid_intervals;
+        candidate->average_period_us = average_period;
+        candidate->min_period_us = min_period;
+        candidate->max_period_us = max_period;
+        candidate->min_edge_interval_us = min_pulse;
+        lcd_frame_sync_diagnostics.te_probe_candidate_count = 1;
+    }
+
+    lcd_te_input_valid = (narrow_high || narrow_low) &&
+        valid_intervals >= LCD_TE_PROBE_MIN_VALID_INTERVALS &&
+        average_period >= LCD_TE_MIN_PERIOD_US &&
+        average_period <= LCD_TE_MAX_PERIOD_US &&
+        period_spread <= LCD_TE_MAX_PERIOD_SPREAD_US &&
+        min_pulse >= LCD_TE_MIN_PULSE_US &&
+        min_pulse <= LCD_TE_MAX_PULSE_US;
+    lcd_te_active_high = narrow_high;
+    lcd_frame_sync_diagnostics.te_sync_input_valid =
+        lcd_te_input_valid ? 1 : 0;
+    lcd_frame_sync_diagnostics.te_sync_active_high =
+        lcd_te_active_high ? 1 : 0;
+    lcd_te_input_probe_complete = true;
+
+    if (lcd_te_input_valid)
+    {
+        lcd_te_period_us = average_period;
+        lcd_frame_sync_method = LCD_FRAME_SYNC_GPIO_TE;
+    }
+    else if (lcd_info->seq_frame_sync == NULL)
+    {
+        lcd_frame_sync_method = LCD_FRAME_SYNC_UNAVAILABLE;
+    }
 }
 
 static void displaylcd_reset_frame_sync(void)
 {
-    lcd_frame_sync_method = lcd_te_input_valid
-        ? LCD_FRAME_SYNC_GPIO_TE : LCD_FRAME_SYNC_PROBING;
+    if (lcd_te_input_valid)
+        lcd_frame_sync_method = LCD_FRAME_SYNC_GPIO_TE;
+    else if (lcd_info->seq_frame_sync != NULL)
+        lcd_frame_sync_method = LCD_FRAME_SYNC_PROBING;
+    else
+        lcd_frame_sync_method = LCD_FRAME_SYNC_UNAVAILABLE;
     lcd_frame_marker_idle_high = false;
     lcd_last_frame_edge_us = 0;
+    lcd_te_last_hw_edge_us = 0;
     lcd_te_phase_locked = false;
     lcd_te_phase_frames = 0;
     lcd_te_phase_armed = false;
@@ -794,18 +722,37 @@ static bool displaylcd_wait_gpio_te(void)
     {
         if (!displaylcd_gpio_te_active())
             break;
-        udelay(LCD_FRAME_SYNC_POLL_US);
+        udelay(LCD_TE_GPIO_POLL_US);
     }
     while (TIME_BEFORE(USEC_TIMER, deadline))
     {
         if (displaylcd_gpio_te_active())
         {
+            uint32_t previous_hw_edge = lcd_te_last_hw_edge_us;
+
             displaylcd_note_frame_edge();
+            lcd_te_last_hw_edge_us = lcd_last_frame_edge_us;
+            if (previous_hw_edge != 0 && lcd_te_period_us != 0)
+            {
+                uint32_t delta = lcd_te_last_hw_edge_us - previous_hw_edge;
+
+                if (delta >= LCD_TE_MIN_PERIOD_US &&
+                    delta <= LCD_TE_MAX_PERIOD_US)
+                {
+                    uint32_t diff = delta > lcd_te_period_us
+                        ? delta - lcd_te_period_us
+                        : lcd_te_period_us - delta;
+
+                    if (diff <= LCD_TE_MAX_PERIOD_SPREAD_US)
+                        lcd_te_period_us =
+                            (lcd_te_period_us * 7 + delta + 4) / 8;
+                }
+            }
             lcd_te_phase_locked = true;
             lcd_te_phase_frames = 0;
             return true;
         }
-        udelay(LCD_FRAME_SYNC_POLL_US);
+        udelay(LCD_TE_GPIO_POLL_US);
     }
     return false;
 }
@@ -828,6 +775,7 @@ static bool displaylcd_wait_te_phase(
     uint32_t target_phase;
     uint32_t target_time;
     unsigned bottom = y + height;
+    bool need_relock;
 
     lcd_te_phase_armed = false;
     ++lcd_frame_sync_diagnostics.waits;
@@ -838,8 +786,37 @@ static bool displaylcd_wait_te_phase(
         return true;
     }
 
-    if (!lcd_te_phase_locked ||
-        lcd_te_phase_frames >= LCD_TE_PHASE_RELOCK_FRAMES)
+    if (bottom > LCD_HEIGHT)
+        bottom = LCD_HEIGHT;
+    bottom += guard_lines;
+    if (bottom > LCD_HEIGHT)
+        bottom = LCD_HEIGHT;
+    target_phase = (lcd_te_period_us * bottom) / LCD_HEIGHT;
+
+    now = USEC_TIMER;
+    need_relock = !lcd_te_phase_locked ||
+        lcd_te_phase_frames >= LCD_TE_PHASE_RELOCK_FRAMES ||
+        (uint32_t)(now - lcd_te_last_hw_edge_us) >=
+            lcd_te_period_us * LCD_TE_PHASE_MAX_DRIFT_PERIODS;
+
+    if (!need_relock)
+    {
+        phase = now - lcd_last_frame_edge_us;
+        if (phase >= lcd_te_period_us)
+        {
+            uint32_t periods = phase / lcd_te_period_us;
+
+            lcd_last_frame_edge_us += periods * lcd_te_period_us;
+            phase -= periods * lcd_te_period_us;
+        }
+        /* Already past target_phase in this frame: waiting for the next
+           panel cycle crosses a real TE pulse anyway, so re-lock directly
+           onto hardware instead of extrapolating. */
+        if (phase > target_phase)
+            need_relock = true;
+    }
+
+    if (need_relock)
     {
         if (!displaylcd_wait_gpio_te())
         {
@@ -852,31 +829,9 @@ static bool displaylcd_wait_te_phase(
         ++lcd_frame_sync_diagnostics.te_phase_relocks;
     }
 
-    if (bottom > LCD_HEIGHT)
-        bottom = LCD_HEIGHT;
-    bottom += guard_lines;
-    if (bottom > LCD_HEIGHT)
-        bottom = LCD_HEIGHT;
-    target_phase = (lcd_te_period_us * bottom) / LCD_HEIGHT;
-
-    now = USEC_TIMER;
-    phase = now - lcd_last_frame_edge_us;
-    if (phase >= lcd_te_period_us)
-    {
-        uint32_t periods = phase / lcd_te_period_us;
-
-        lcd_last_frame_edge_us += periods * lcd_te_period_us;
-        phase -= periods * lcd_te_period_us;
-    }
     target_time = lcd_last_frame_edge_us + target_phase;
-    if (phase > target_phase)
-    {
-        lcd_last_frame_edge_us += lcd_te_period_us;
-        target_time = lcd_last_frame_edge_us + target_phase;
-    }
-
     while (TIME_BEFORE(USEC_TIMER, target_time))
-        udelay(LCD_FRAME_SYNC_POLL_US);
+        udelay(LCD_TE_GPIO_POLL_US);
 
     lcd_frame_sync_diagnostics.last_te_phase_us =
         USEC_TIMER - lcd_last_frame_edge_us;
@@ -1190,6 +1145,11 @@ static bool displaylcd_wait_frame_start(void)
     bool synced = false;
 
     ++lcd_frame_sync_diagnostics.waits;
+    if (lcd_frame_sync_method == LCD_FRAME_SYNC_UNAVAILABLE)
+    {
+        displaylcd_note_wait_duration(started);
+        return true;
+    }
     if (lcd_frame_sync_method == LCD_FRAME_SYNC_GPIO_TE)
     {
         synced = displaylcd_wait_gpio_te();
@@ -1315,7 +1275,8 @@ static bool displaylcd_update_rect(
         }
 
 #ifdef IPOD_6G
-        if (!frame_sync && lcd_info->seq_frame_sync != NULL &&
+        if (!frame_sync &&
+            (lcd_info->seq_frame_sync != NULL || lcd_te_input_valid) &&
             x == 0 && y == 0 &&
             width == LCD_WIDTH && height == LCD_HEIGHT &&
             !displaylcd_wait_frame_start())
@@ -1356,13 +1317,15 @@ void lcd_update_rect(int x, int y, int width, int height)
 bool lcd_update_rect_frame_sync(int x, int y, int width, int height)
 {
     return displaylcd_update_rect(x, y, width, height,
-        lcd_info->seq_frame_sync != NULL ? LCD_TE_HOME_GUARD_LINES : -1);
+        (lcd_info->seq_frame_sync != NULL || lcd_te_input_valid)
+            ? LCD_TE_HOME_GUARD_LINES : -1);
 }
 
 bool lcd_update_rect_music_sync(int x, int y, int width, int height)
 {
     return displaylcd_update_rect(x, y, width, height,
-        lcd_info->seq_frame_sync != NULL ? LCD_TE_MUSIC_GUARD_LINES : -1);
+        (lcd_info->seq_frame_sync != NULL || lcd_te_input_valid)
+            ? LCD_TE_MUSIC_GUARD_LINES : -1);
 }
 
 bool lcd_update_full_sync(void)
@@ -1496,7 +1459,12 @@ void lcd_awake(void)
     {
         lcd_run_seq(lcd_info->seq_frame_sync);
         displaylcd_reset_frame_sync();
-        displaylcd_probe_te_inputs();
+        displaylcd_probe_te_inputs(false);
+    }
+    else
+    {
+        displaylcd_reset_frame_sync();
+        displaylcd_probe_te_inputs(true);
     }
 #endif
     lcd_ispowered = true;       // XXX: we have to put the lcd_ispowered before the lcd_update()
@@ -1574,11 +1542,9 @@ void lcd_init_device(void)
 #endif
 #ifdef IPOD_6G
     if (lcd_info->seq_frame_sync != NULL)
-    {
         lcd_run_seq(lcd_info->seq_frame_sync);
-        displaylcd_reset_frame_sync();
-        displaylcd_probe_te_inputs();
-    }
+    displaylcd_reset_frame_sync();
+    displaylcd_probe_te_inputs(true);
 #endif
     lcd_ispowered = true;
 }

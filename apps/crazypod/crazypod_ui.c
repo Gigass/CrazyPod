@@ -723,12 +723,17 @@ static uint32_t rockbox_tick_ms(void)
     return (uint32_t)((current_tick * 1000L) / HZ);
 }
 
-static bool platform_capture_desktop_native(
-    const lv_area_t *area)
+static bool platform_home_native_active(void)
 {
     return !crazypod_lock_screen_is_locked() &&
         !crazypod_shell_product_active() && !modal_prompt_visible() &&
-        !crazypod_scene_transition_owns_framebuffer() &&
+        !crazypod_scene_transition_owns_framebuffer();
+}
+
+static bool platform_capture_desktop_native(
+    const lv_area_t *area)
+{
+    return platform_home_native_active() &&
         area->y1 < CRAZYPOD_DESKTOP_NATIVE_BOTTOM &&
         area->y2 >= CRAZYPOD_DESKTOP_NATIVE_TOP;
 }
@@ -810,6 +815,12 @@ void crazypod_ui_run(void)
 
     {
         const struct crazypod_platform_display_host display_host = {
+            .home_native_active =
+                platform_home_native_active,
+            .home_native_top =
+                CRAZYPOD_DESKTOP_NATIVE_TOP,
+            .home_native_bottom =
+                CRAZYPOD_DESKTOP_NATIVE_BOTTOM,
             .capture_desktop_native =
                 platform_capture_desktop_native,
             .capture_flush =
@@ -1018,11 +1029,13 @@ void crazypod_ui_run(void)
                 !modal_prompt_visible();
             bool wheel_touch_active =
                 crazypod_desktop_wheel_touch_active();
+            bool home_interaction =
+                home_active &&
+                (wheel_touch_active || crazypod_desktop_motion_active());
 
-            crazypod_present_set_home_interaction(
-                home_active && wheel_touch_active);
+            crazypod_present_set_home_interaction(home_interaction);
             crazypod_now_capsule_tick(
-                current_tick, home_active, wheel_touch_active);
+                current_tick, home_active, home_interaction);
         }
         if(!locked) {
             crazypod_playback_tick_wave(current_tick);

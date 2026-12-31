@@ -20,9 +20,21 @@
 extern struct frame_buffer_t lcd_framebuffer_default;
 #endif
 
+#define PRESENT_DEFERRED_SLOTS 2
+#define PRESENT_MERGE_MAX_GAP_ROWS 32
+
+struct present_rect {
+    bool valid;
+    int x1;
+    int y1;
+    int x2;
+    int y2;
+};
+
 static struct crazypod_frameclock present_clock;
 static bool present_initialized;
 static bool home_interaction_active;
+static bool last_sync_failed;
 static bool present_pending;
 static int present_x1;
 static int present_y1;
@@ -34,11 +46,7 @@ enum present_sync_mode {
     PRESENT_SYNC_MUSIC,
 };
 static enum present_sync_mode present_sync;
-static bool deferred_present_pending;
-static int deferred_present_x1;
-static int deferred_present_y1;
-static int deferred_present_x2;
-static int deferred_present_y2;
+static struct present_rect deferred_presents[PRESENT_DEFERRED_SLOTS];
 static uint32_t present_sequence;
 static long present_tick;
 static struct crazypod_present_diagnostics present_diagnostics;
@@ -83,14 +91,78 @@ uint32_t crazypod_monotonic_usec(void)
 #endif
 }
 
+static void clear_deferred_presents(void)
+{
+    int i;
+
+    for(i = 0; i < PRESENT_DEFERRED_SLOTS; ++i)
+        deferred_presents[i].valid = false;
+}
+
+static bool has_deferred_present(void)
+{
+    int i;
+
+    for(i = 0; i < PRESENT_DEFERRED_SLOTS; ++i) {
+        if(deferred_presents[i].valid)
+            return true;
+    }
+    return false;
+}
+
+static bool is_full_rect(int x1, int y1, int x2, int y2)
+{
+    return x1 == 0 && y1 == 0 &&
+        x2 == LCD_WIDTH - 1 && y2 == LCD_HEIGHT - 1;
+}
+
+static bool rects_vertically_close(
+    int a_y1, int a_y2, int b_y1, int b_y2)
+{
+    return a_y2 + PRESENT_MERGE_MAX_GAP_ROWS >= b_y1 &&
+        b_y2 + PRESENT_MERGE_MAX_GAP_ROWS >= a_y1;
+}
+
+static int rect_vertical_gap(
+    int a_y1, int a_y2, int b_y1, int b_y2)
+{
+    if(b_y1 > a_y2)
+        return b_y1 - a_y2;
+    if(a_y1 > b_y2)
+        return a_y1 - b_y2;
+    return 0;
+}
+
+static void merge_into_rect(
+    struct present_rect *slot, int x1, int y1, int x2, int y2)
+{
+    if(!slot->valid) {
+        slot->x1 = x1;
+        slot->y1 = y1;
+        slot->x2 = x2;
+        slot->y2 = y2;
+        slot->valid = true;
+        return;
+    }
+    if(x1 < slot->x1)
+        slot->x1 = x1;
+    if(y1 < slot->y1)
+        slot->y1 = y1;
+    if(x2 > slot->x2)
+        slot->x2 = x2;
+    if(y2 > slot->y2)
+        slot->y2 = y2;
+}
+
 void crazypod_present_init(long now)
 {
     crazypod_frameclock_reset(&present_clock, now);
     present_initialized = true;
     home_interaction_active = false;
+    last_sync_failed = false;
     present_pending = false;
     present_sync = PRESENT_SYNC_NONE;
-    deferred_present_pending = false;
+    clear_deferred_presents();
     memset(&present_diagnostics, 0, sizeof(present_diagnostics));
 }
 
@@ -114,33 +186,82 @@ static void set_present_rect(
 static void merge_deferred_present_rect(
     int x1, int y1, int x2, int y2)
 {
-    if(!deferred_present_pending) {
-        deferred_present_x1 = x1;
-        deferred_present_y1 = y1;
-        deferred_present_x2 = x2;
-        deferred_present_y2 = y2;
-        deferred_present_pending = true;
+    int i;
+    int closest_index = 0;
+    int closest_gap;
+
+    if(is_full_rect(x1, y1, x2, y2)) {
+        deferred_presents[0].valid = true;
+        deferred_presents[0].x1 = x1;
+        deferred_presents[0].y1 = y1;
+        deferred_presents[0].x2 = x2;
+        deferred_presents[0].y2 = y2;
+        for(i = 1; i < PRESENT_DEFERRED_SLOTS; ++i)
+            deferred_presents[i].valid = false;
         return;
     }
-    if(x1 < deferred_present_x1)
-        deferred_present_x1 = x1;
-    if(y1 < deferred_present_y1)
-        deferred_present_y1 = y1;
-    if(x2 > deferred_present_x2)
-        deferred_present_x2 = x2;
-    if(y2 > deferred_present_y2)
-        deferred_present_y2 = y2;
+    if(deferred_presents[0].valid &&
+       is_full_rect(
+           deferred_presents[0].x1, deferred_presents[0].y1,
+           deferred_presents[0].x2, deferred_presents[0].y2))
+        return;
+
+    for(i = 0; i < PRESENT_DEFERRED_SLOTS; ++i) {
+        if(!deferred_presents[i].valid)
+            continue;
+        if(rects_vertically_close(
+               deferred_presents[i].y1, deferred_presents[i].y2,
+               y1, y2)) {
+            merge_into_rect(&deferred_presents[i], x1, y1, x2, y2);
+            if(PRESENT_DEFERRED_SLOTS == 2 &&
+               deferred_presents[0].valid &&
+               deferred_presents[1].valid &&
+               rects_vertically_close(
+                   deferred_presents[0].y1, deferred_presents[0].y2,
+                   deferred_presents[1].y1, deferred_presents[1].y2)) {
+                merge_into_rect(
+                    &deferred_presents[0],
+                    deferred_presents[1].x1, deferred_presents[1].y1,
+                    deferred_presents[1].x2, deferred_presents[1].y2);
+                deferred_presents[1].valid = false;
+            }
+            return;
+        }
+    }
+    for(i = 0; i < PRESENT_DEFERRED_SLOTS; ++i) {
+        if(!deferred_presents[i].valid) {
+            merge_into_rect(&deferred_presents[i], x1, y1, x2, y2);
+            return;
+        }
+    }
+
+    closest_gap = rect_vertical_gap(
+        deferred_presents[0].y1, deferred_presents[0].y2, y1, y2);
+    for(i = 1; i < PRESENT_DEFERRED_SLOTS; ++i) {
+        int gap = rect_vertical_gap(
+            deferred_presents[i].y1, deferred_presents[i].y2, y1, y2);
+
+        if(gap < closest_gap) {
+            closest_gap = gap;
+            closest_index = i;
+        }
+    }
+    merge_into_rect(&deferred_presents[closest_index], x1, y1, x2, y2);
 }
 
 static void promote_deferred_present(void)
 {
-    if(!deferred_present_pending)
+    int i;
+
+    if(!deferred_presents[0].valid)
         return;
     set_present_rect(
-        deferred_present_x1, deferred_present_y1,
-        deferred_present_x2, deferred_present_y2,
+        deferred_presents[0].x1, deferred_presents[0].y1,
+        deferred_presents[0].x2, deferred_presents[0].y2,
         PRESENT_SYNC_NONE);
-    deferred_present_pending = false;
+    for(i = 1; i < PRESENT_DEFERRED_SLOTS; ++i)
+        deferred_presents[i - 1] = deferred_presents[i];
+    deferred_presents[PRESENT_DEFERRED_SLOTS - 1].valid = false;
 }
 
 static void queue_present_rect(
@@ -175,25 +296,22 @@ static void queue_present_rect(
 
     /* A synchronized moving band owns the next panel frame. Even a complete
        ordinary framebuffer must wait instead of discarding that request. */
-    if(x == 0 && y == 0 && x2 == LCD_WIDTH - 1 &&
-       y2 == LCD_HEIGHT - 1) {
+    if(is_full_rect(x, y, x2, y2)) {
         if(present_pending && present_sync != PRESENT_SYNC_NONE) {
             merge_deferred_present_rect(x, y, x2, y2);
             return;
         }
-        if(present_pending || deferred_present_pending)
+        if(present_pending || has_deferred_present())
             ++present_diagnostics.coalesced_requests;
         set_present_rect(x, y, x2, y2, PRESENT_SYNC_NONE);
-        deferred_present_pending = false;
+        clear_deferred_presents();
         return;
     }
     if(!present_pending) {
         set_present_rect(x, y, x2, y2, sync);
         return;
     }
-    if(present_x1 == 0 && present_y1 == 0 &&
-       present_x2 == LCD_WIDTH - 1 &&
-       present_y2 == LCD_HEIGHT - 1) {
+    if(is_full_rect(present_x1, present_y1, present_x2, present_y2)) {
         if(sync != PRESENT_SYNC_NONE) {
             merge_deferred_present_rect(
                 present_x1, present_y1, present_x2, present_y2);
@@ -217,6 +335,15 @@ static void queue_present_rect(
         merge_deferred_present_rect(
             present_x1, present_y1, present_x2, present_y2);
         set_present_rect(x, y, x2, y2, sync);
+        return;
+    }
+
+    /* Keep disjoint ordinary regions (e.g. status bar + Home title/capsule)
+       separate so they never coalesce across an untouched middle band. */
+    if(sync == PRESENT_SYNC_NONE &&
+       present_sync == PRESENT_SYNC_NONE &&
+       !rects_vertically_close(present_y1, present_y2, y, y2)) {
+        merge_deferred_present_rect(x, y, x2, y2);
         return;
     }
 
@@ -264,14 +391,13 @@ void crazypod_present_take_fullscreen_ownership(void)
         crazypod_present_init(current_tick);
     present_pending = false;
     present_sync = PRESENT_SYNC_NONE;
-    deferred_present_pending = false;
+    last_sync_failed = false;
+    clear_deferred_presents();
 }
 
 static bool crazypod_present_is_full(void)
 {
-    return present_x1 == 0 && present_y1 == 0 &&
-        present_x2 == LCD_WIDTH - 1 &&
-        present_y2 == LCD_HEIGHT - 1;
+    return is_full_rect(present_x1, present_y1, present_x2, present_y2);
 }
 
 void crazypod_present_now(void)
@@ -306,6 +432,7 @@ void crazypod_present_now(void)
                         present_y2 - present_y1 + 1);
     duration_us = crazypod_monotonic_usec() - started_us;
     if(!submitted) {
+        last_sync_failed = true;
         ++present_diagnostics.sync_submit_failures;
         present_diagnostics.last_present_us = duration_us;
         if(duration_us > present_diagnostics.max_present_us)
@@ -314,6 +441,7 @@ void crazypod_present_now(void)
             ++present_diagnostics.present_timeouts;
         return;
     }
+    last_sync_failed = false;
     present_pending = false;
     present_sync = PRESENT_SYNC_NONE;
     ++present_sequence;
@@ -340,14 +468,16 @@ void crazypod_present_tick(void)
 {
     long now = current_tick;
     uint32_t late_ticks;
+    bool bypass_software_gate;
 
     if(!present_pending)
         return;
 
-    /* While a finger remains on the Home wheel, ordinary LVGL dirt can
-       continue to arrive from playback progress, status timers, or a frame
-       queued just before the touch began. Keep it in the framebuffer until
-       release; only the TE-synchronized Home band may reach the panel. */
+    /* While Home horizontal motion or wheel contact is active, ordinary LVGL
+       dirt can continue to arrive from selection chrome, playback progress,
+       status timers, or a frame queued before motion began. Keep it in the
+       framebuffer until motion settles; only TE-synchronized Home frames may
+       reach the panel. */
     if(home_interaction_active && present_sync == PRESENT_SYNC_NONE &&
        !crazypod_present_is_full())
         return;
@@ -356,21 +486,33 @@ void crazypod_present_tick(void)
        still waits for TE/FMARK when hardware synchronization is available. */
     if(crazypod_present_is_full()) {
         crazypod_present_now();
-        crazypod_frameclock_reset(&present_clock, now);
+        crazypod_frameclock_reset(&present_clock, current_tick);
         return;
     }
 
-    if(!crazypod_frameclock_due(&present_clock, now))
+    /* Hardware TE-synchronized Home and CoverFlow motion frames pace directly
+       on the panel's TE phase instead of beating against the 50 Hz software
+       cadence. After a sync submit failure, fall back to the software clock so
+       retries never tight-spin within the same tick. */
+    bypass_software_gate =
+        (present_sync == PRESENT_SYNC_HOME ||
+         present_sync == PRESENT_SYNC_MUSIC) &&
+        !last_sync_failed;
+    if(!bypass_software_gate &&
+       !crazypod_frameclock_due(&present_clock, now))
         return;
 
-    if(TIME_AFTER(now, present_clock.next_tick)) {
+    if(!bypass_software_gate &&
+       TIME_AFTER(now, present_clock.next_tick)) {
         late_ticks = (uint32_t)(now - present_clock.next_tick);
         ++present_diagnostics.deadline_misses;
         if(late_ticks > present_diagnostics.max_late_ticks)
             present_diagnostics.max_late_ticks = late_ticks;
     }
     crazypod_present_now();
-    crazypod_frameclock_schedule_next(&present_clock, now);
+    if(bypass_software_gate)
+        crazypod_frameclock_reset(&present_clock, current_tick);
+    crazypod_frameclock_schedule_next(&present_clock, current_tick);
 }
 
 uint32_t crazypod_present_sequence(void)
