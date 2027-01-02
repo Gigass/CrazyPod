@@ -302,6 +302,7 @@ static bool read_header(int fd, struct mp3entry* id3, const unsigned char *chunk
     uint64_t chunksize;
     uint64_t offset = len + namelen;
     int read_data;
+    bool id3_parsed = false;
 
     memset(&fmt, 0, sizeof(struct wave_fmt));
  
@@ -365,10 +366,32 @@ static bool read_header(int fd, struct mp3entry* id3, const unsigned char *chunk
             if (fmt.formattag == WAVE_FORMAT_ATRAC3)
                 id3->first_frame_offset = offset;
         }
+        else if (!is_64 && !id3_parsed && chunksize >= 10 &&
+                 chunksize <= 0x7fffffff &&
+                 (memcmp(buf, "id3 ", 4) == 0 ||
+                  memcmp(buf, "ID3 ", 4) == 0))
+        {
+            /* Embedded ID3v2 tag, as written by common taggers.
+             * It carries title/artist/APIC cover that LIST INFO
+             * cannot, so it takes precedence: a later LIST chunk
+             * is skipped because both parsers share id3v2buf. */
+            char magic[3];
+
+            if (read(fd, magic, 3) == 3 &&
+                memcmp(magic, "ID3", 3) == 0)
+            {
+                lseek(fd, offset, SEEK_SET);
+                id3->id3v2len = (int)chunksize;
+                setid3v2title(fd, id3);
+                id3_parsed = true;
+            }
+            lseek(fd, offset, SEEK_SET);
+        }
         else if (memcmp(buf, chunknames + LIST_CHUNK * namelen, namelen) == 0)
         {
             DEBUGF("find 'LIST' chunk\n");
-            parse_list_chunk(fd, id3, chunksize, is_64);
+            if (!id3_parsed)
+                parse_list_chunk(fd, id3, chunksize, is_64);
             lseek(fd, offset, SEEK_SET);
         }
 

@@ -31,6 +31,11 @@ CODEC_HEADER
 /* This codec supports the following AIFC compressionType formats */
 enum {
     AIFC_FORMAT_PCM          = FOURCC('N', 'O', 'N', 'E'), /* AIFC PCM Format (big endian) */
+    AIFC_FORMAT_PCM_BE       = FOURCC('t', 'w', 'o', 's'), /* AIFC PCM, big endian */
+    AIFC_FORMAT_PCM_LE       = FOURCC('s', 'o', 'w', 't'), /* AIFC PCM, little endian */
+    AIFC_FORMAT_PCM24_BE     = FOURCC('i', 'n', '2', '4'), /* AIFC PCM 24-bit, big endian */
+    AIFC_FORMAT_PCM32_BE     = FOURCC('i', 'n', '3', '2'), /* AIFC PCM 32-bit, big endian */
+    AIFC_FORMAT_RAW          = FOURCC('r', 'a', 'w', ' '), /* AIFC unsigned 8-bit PCM */
     AIFC_FORMAT_ALAW         = FOURCC('a', 'l', 'a', 'w'), /* AIFC ALaw compressed */
     AIFC_FORMAT_MULAW        = FOURCC('u', 'l', 'a', 'w'), /* AIFC uLaw compressed */
     AIFC_FORMAT_IEEE_FLOAT32 = FOURCC('f', 'l', '3', '2'), /* AIFC IEEE float 32 bit */
@@ -40,6 +45,11 @@ enum {
 
 static const struct pcm_entry pcm_codecs[] = {
     { AIFC_FORMAT_PCM,          get_linear_pcm_codec      },
+    { AIFC_FORMAT_PCM_BE,       get_linear_pcm_codec      },
+    { AIFC_FORMAT_PCM_LE,       get_linear_pcm_codec      },
+    { AIFC_FORMAT_PCM24_BE,     get_linear_pcm_codec      },
+    { AIFC_FORMAT_PCM32_BE,     get_linear_pcm_codec      },
+    { AIFC_FORMAT_RAW,          get_linear_pcm_codec      },
     { AIFC_FORMAT_ALAW,         get_itut_g711_alaw_codec  },
     { AIFC_FORMAT_MULAW,        get_itut_g711_mulaw_codec },
     { AIFC_FORMAT_IEEE_FLOAT32, get_ieee_float_codec      },
@@ -177,6 +187,12 @@ enum codec_status codec_run(void)
                     format.bitspersample = 8;
                 else if (format.formattag == AIFC_FORMAT_QT_IMA_ADPCM)
                     format.bitspersample = 4;
+                else if (format.formattag == AIFC_FORMAT_PCM_LE)
+                    format.is_little_endian = true;
+                else if (format.formattag == AIFC_FORMAT_RAW) {
+                    format.is_signed = false;
+                    format.bitspersample = 8;
+                }
             }
             else
                 format.formattag = AIFC_FORMAT_PCM;
