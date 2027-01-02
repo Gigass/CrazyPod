@@ -16,6 +16,7 @@
 #endif
 
 #include "audio.h"
+#include "backlight.h"
 #include "bmp.h"
 #include "buflib.h"
 #include "button.h"
@@ -591,6 +592,7 @@ enum crazypod_video_result crazypod_video_play(int index)
     bool repost_system_event = false;
     bool controls_visible = true;
     long controls_hide_tick = 0;
+    long backlight_keepalive_due_tick = 0;
     const char *screenshot_message = NULL;
     long screenshot_message_until = 0;
     int system_event = 0;
@@ -746,6 +748,34 @@ enum crazypod_video_result crazypod_video_play(int index)
          * paused playback neither powers off nor goes stale;
          * only the wake rate and the CPU boost change. */
         reset_poweroff_timer();
+        /* Watching a video must not auto-screen-off.
+         * Playback is a synchronous loop, so the route
+         * keepalive never runs here; restart the
+         * backlight countdown at a quarter of the
+         * timeout while actually playing. Paused
+         * playback follows the normal timeout, and a
+         * zero/negative timeout (always-on, hold-switch
+         * always-off) is not fought. */
+        if(!paused && is_backlight_on(true)) {
+            int timeout_ticks =
+                backlight_get_current_timeout();
+            int interval = timeout_ticks > 4
+                ? timeout_ticks / 4
+                : (timeout_ticks > 0 ? 1 : 0);
+
+            if(interval > 0 &&
+               (backlight_keepalive_due_tick == 0 ||
+                !TIME_BEFORE(current_tick,
+                             backlight_keepalive_due_tick) ||
+                backlight_keepalive_due_tick -
+                        current_tick > interval)) {
+                backlight_on();
+                backlight_keepalive_due_tick =
+                    current_tick + interval;
+            }
+        }
+        else
+            backlight_keepalive_due_tick = 0;
         button = button_get_w_tmo(paused ? HZ : HZ / 20);
         if(button == BUTTON_NONE)
             continue;
