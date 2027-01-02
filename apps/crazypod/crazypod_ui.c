@@ -387,7 +387,7 @@ static void create_lock_screen(void)
         .lock_inhibited =
             crazypod_music_library_preparing_artwork,
         .auto_lock_inhibited =
-            crazypod_runtime_services_reader_screen_exempt,
+            crazypod_runtime_services_screen_exempt,
         .prewarm_desktop = prewarm_desktop,
         .lock_shown = crazypod_desktop_prewarm_reset,
     };

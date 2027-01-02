@@ -16,11 +16,11 @@ struct crazypod_lock_screen_callbacks {
     void (*unlocked)(bool transition_started);
     bool (*lock_inhibited)(void);
     /* Blocks only the automatic lock after a backlight
-     * timeout, never an explicit lock request: the book
-     * reader uses it as a fallback behind its keepalive
-     * restarts, so a stalled UI loop cannot lock the
-     * device mid-read, while the lock button still works
-     * from the reader. */
+     * timeout, never an explicit lock request: screen-
+     * off-exempt pages use it as a fallback behind their
+     * keepalive restarts, so a stalled UI loop cannot
+     * lock the device mid-read or mid-view, while the
+     * lock button still works from those pages. */
     bool (*auto_lock_inhibited)(void);
     bool (*prewarm_desktop)(void);
     void (*lock_shown)(void);
