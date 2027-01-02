@@ -582,6 +582,56 @@ static void compose_video_controls(
               268, panel_y + 25, 318, white);
 }
 
+/* Presentation state for crazypod_lcd_draw_video_frame().  The caller
+ * serializes frames (video_controls_mutex in crazypod_videos.c), so
+ * plain statics are safe here.  A full update is forced whenever the
+ * video rectangle or the controls visibility changes, and at least
+ * every VIDEO_FULL_UPDATE_INTERVAL frames so that anything drawn over
+ * the letterbox bars by another surface (lock screen, overlay) is
+ * repainted black within about two seconds instead of staying stale.
+ * Between full updates only the video rectangle is pushed to the LCD:
+ * that skips the framebuffer->DMA-buffer copy and the DMA transfer
+ * for the bars, and a non-full update also avoids the driver's
+ * wait-for-frame-start (TE) block, which otherwise stalls the video
+ * thread for up to one panel period (~14.7 ms) on every frame. */
+#define VIDEO_FULL_UPDATE_INTERVAL 60
+
+static int video_last_x = -1;
+static int video_last_y = -1;
+static int video_last_width = -1;
+static int video_last_height = -1;
+static bool video_last_controls_visible = true;
+static unsigned video_frames_since_full_update;
+
+/* Clear only the letterbox area around the video rectangle.  The
+ * rectangle itself is overwritten by the YUV blit (and the control
+ * panel by compose_video_controls()), so clearing the whole 320x240
+ * framebuffer every frame was pure waste: 153.6 KB of writes per
+ * frame that also evicted the decoder's working set from cache. */
+static void clear_video_letterbox(int x, int y, int width, int height)
+{
+    int row;
+
+    if(y > 0)
+        memset(&crazypod_framebuffer[0][0], 0,
+               (size_t)y * LCD_WIDTH * sizeof(fb_data));
+    if(y + height < LCD_HEIGHT)
+        memset(&crazypod_framebuffer[y + height][0], 0,
+               (size_t)(LCD_HEIGHT - y - height) * LCD_WIDTH *
+                   sizeof(fb_data));
+    if(x > 0 || x + width < LCD_WIDTH) {
+        for(row = y; row < y + height; ++row) {
+            if(x > 0)
+                memset(&crazypod_framebuffer[row][0], 0,
+                       (size_t)x * sizeof(fb_data));
+            if(x + width < LCD_WIDTH)
+                memset(&crazypod_framebuffer[row][x + width], 0,
+                       (size_t)(LCD_WIDTH - x - width) *
+                           sizeof(fb_data));
+        }
+    }
+}
+
 void crazypod_lcd_draw_video_frame(
     unsigned char * const source[3],
     int source_x, int source_y, int stride,
@@ -591,18 +641,53 @@ void crazypod_lcd_draw_video_frame(
     uint32_t elapsed_seconds, uint32_t duration_seconds,
     int volume, bool paused, const char *message)
 {
-    memset(crazypod_framebuffer, 0, sizeof(crazypod_framebuffer));
+    /* Match the even-size masking blit_yuv_to_framebuffer() applies. */
+    int video_width = width & ~1;
+    int video_height = height & ~1;
+    bool rect_valid = video_width > 0 && video_height > 0 &&
+        destination_x >= 0 && destination_y >= 0 &&
+        destination_x + video_width <= LCD_WIDTH &&
+        destination_y + video_height <= LCD_HEIGHT;
+    bool blit_ok;
+    bool full_update;
+
+    if(rect_valid)
+        clear_video_letterbox(destination_x, destination_y,
+                              video_width, video_height);
     /* A failed frame used to return without updating the
      * LCD, freezing the previous frame with no controls.
      * Show the black frame plus controls instead. */
-    (void)blit_yuv_to_framebuffer(
+    blit_ok = blit_yuv_to_framebuffer(
         source, source_x, source_y, stride,
         destination_x, destination_y, width, height);
+    if(!blit_ok)
+        memset(crazypod_framebuffer, 0, sizeof(crazypod_framebuffer));
     if(controls_visible)
         compose_video_controls(
             title, elapsed_seconds, duration_seconds,
             volume, paused, message);
-    lcd_update();
+
+    full_update = !blit_ok || controls_visible ||
+        video_last_controls_visible ||
+        destination_x != video_last_x ||
+        destination_y != video_last_y ||
+        video_width != video_last_width ||
+        video_height != video_last_height ||
+        video_frames_since_full_update >= VIDEO_FULL_UPDATE_INTERVAL;
+    if(full_update) {
+        lcd_update();
+        video_frames_since_full_update = 0;
+    }
+    else {
+        lcd_update_rect(destination_x, destination_y,
+                        video_width, video_height);
+        ++video_frames_since_full_update;
+    }
+    video_last_x = destination_x;
+    video_last_y = destination_y;
+    video_last_width = video_width;
+    video_last_height = video_height;
+    video_last_controls_visible = controls_visible;
 }
 
 void crazypod_lcd_show_panic(const char *message)
