@@ -18,6 +18,7 @@ crazypod/video/crazypod_video_catalog.c
 crazypod/video/crazypod_video_poster.c
 crazypod/video/crazypod_video_engine.c
 crazypod/video/crazypod_video_engine_mpeg.c
+crazypod/video/crazypod_mp4_probe.c
 #ifdef SIMULATOR
 crazypod/video/crazypod_video_engine_ffmpeg.c
 #endif

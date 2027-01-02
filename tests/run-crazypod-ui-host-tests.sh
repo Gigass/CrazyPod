@@ -456,3 +456,13 @@ cc -std=c99 -Wall -Wextra -Werror \
     -o "$test_root/crazypod_battery_level_filter_host_test"
 
 "$test_root/crazypod_battery_level_filter_host_test"
+
+# MP4-family identification: box headers only, allocation-free,
+# must reject garbage/truncation without claiming a codec.
+cc -std=c99 -Wall -Wextra -Werror \
+    -I"$repo_root/apps/crazypod/video" \
+    "$repo_root/apps/crazypod/video/crazypod_mp4_probe.c" \
+    "$repo_root/tests/crazypod_mp4_probe_host_test.c" \
+    -o "$test_root/crazypod_mp4_probe_host_test"
+
+"$test_root/crazypod_mp4_probe_host_test"
