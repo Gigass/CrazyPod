@@ -96,6 +96,34 @@ int crazypod_calendar_controller_upcoming_event_index(
     return -1;
 }
 
+int crazypod_calendar_controller_event_count_on_date(int date)
+{
+    int count = 0;
+    int i;
+
+    for(i = 0; i < crazypod_calendar_event_count(); ++i) {
+        const struct crazypod_calendar_event *event =
+            crazypod_calendar_event_get(i);
+        if(event != NULL && event->date == date)
+            ++count;
+    }
+    return count;
+}
+
+int crazypod_calendar_controller_upcoming_event_count(int today)
+{
+    int count = 0;
+    int i;
+
+    for(i = 0; i < crazypod_calendar_event_count(); ++i) {
+        const struct crazypod_calendar_event *event =
+            crazypod_calendar_event_get(i);
+        if(event != NULL && event->date >= today)
+            ++count;
+    }
+    return count;
+}
+
 void crazypod_calendar_controller_begin_editor(
     uint32_t id, int fallback_date)
 {
@@ -106,8 +134,9 @@ void crazypod_calendar_controller_begin_editor(
     editor_date = event != NULL ? event->date : fallback_date;
     editor_minutes = event != NULL
         ? crazypod_ui_calendar_parse_minutes(event->time) : -1;
-    snprintf(editor_summary, sizeof(editor_summary), "%s",
-             event != NULL ? event->summary : "");
+    crazypod_ui_text_copy_truncated(
+        editor_summary, sizeof(editor_summary),
+        event != NULL ? event->summary : "");
     editor_cursor = strlen(editor_summary);
     editor_error = 0;
 }
@@ -168,19 +197,20 @@ void crazypod_calendar_controller_move_editor_cursor(int direction)
         editor_summary, &editor_cursor, direction);
 }
 
-void crazypod_calendar_controller_clear_error(void)
-{
-    editor_error = 0;
-}
-
 uint32_t crazypod_calendar_controller_commit(void)
 {
     char time[16];
     uint32_t id;
 
-    if(editor_summary[0] == '\0') {
-        editor_error = 1;
-        return 0;
+    {
+        const char *cursor = editor_summary;
+
+        while(*cursor == ' ' || *cursor == '\t')
+            ++cursor;
+        if(*cursor == '\0') {
+            editor_error = 1;
+            return 0;
+        }
     }
     crazypod_ui_calendar_format_time(
         time, sizeof(time), editor_minutes);

@@ -72,6 +72,9 @@ void crazypod_shell_open_product(void)
 void crazypod_shell_close_product(void)
 {
     shell.active = false;
+    /* The desktop is dark; do not let the last light app
+     * page leak its theme into home overlays. */
+    crazypod_ui_widget_set_light_mode(false);
     lv_obj_add_flag(shell.screen, LV_OBJ_FLAG_HIDDEN);
     lv_obj_move_background(shell.screen);
 }

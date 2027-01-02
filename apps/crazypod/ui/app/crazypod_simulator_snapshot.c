@@ -29,17 +29,20 @@
 #include "../features/books/crazypod_books_feature.h"
 #include "../features/music/crazypod_music_feature.h"
 #include "../features/miniapps/crazypod_miniapps_feature.h"
-#include "../features/notes/crazypod_notes_feature.h"
 #include "../features/now_playing/crazypod_now_playing_feature.h"
 #include "../features/organizer/crazypod_organizer_feature.h"
+#include "../navigation/crazypod_render_scheduler.h"
 #include "../navigation/crazypod_route_query.h"
 #include "../shell/crazypod_desktop.h"
+#include "../presentation/crazypod_alpha_jump_hud.h"
 #include "../shell/crazypod_headphone_popup.h"
+#include "../shell/crazypod_home_actions.h"
 #include "../shell/crazypod_lock_screen.h"
 #include "../shell/crazypod_notification.h"
 #include "../shell/crazypod_shell.h"
 #include "crazypod_app_input.h"
 #include "crazypod_choice_coordinator.h"
+#include "crazypod_menu_preview.h"
 #include "crazypod_simulator_snapshot.h"
 
 long crazypod_simulator_snapshot_settle_ticks(void)
@@ -164,24 +167,6 @@ static void select_bounded(
         requested = count > 0 ? count - 1 : 0;
     current_route()->selected = requested;
     host->render(false);
-}
-
-static int notes_home_note_start(void)
-{
-    return crazypod_notes_feature_draft_available() ? 2 : 1;
-}
-
-static int notes_home_deleted_index(void)
-{
-    return notes_home_note_start() + crazypod_notes_count(false) + 1;
-}
-
-static bool books_has_continue(void)
-{
-    int index = crazypod_books_recent_index();
-    const struct crazypod_book *book = crazypod_book_get(index);
-
-    return book != NULL && book->progress > 0;
 }
 
 static void open_photos_route(
@@ -1145,28 +1130,19 @@ bool crazypod_simulator_snapshot_prepare(
         host->open_app(CRAZYPOD_APP_BOOKS);
         select_bounded(host, preview_index);
     }
-    else if(strcmp(screen, "notes-new") == 0) {
+    else if(strcmp(screen, "notes-item") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
         select_bounded(host, 0);
     }
-    else if(strcmp(screen, "notes-draft") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(
-            host, crazypod_notes_feature_draft_available() ? 1 : 0);
-    }
-    else if(strcmp(screen, "notes-item") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(
-            host, crazypod_notes_count(false) > 0
-                ? notes_home_note_start() : 0);
-    }
     else if(strcmp(screen, "notes-search") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(host, notes_home_deleted_index() - 1);
+        select_bounded(host, crazypod_notes_count());
     }
-    else if(strcmp(screen, "notes-deleted") == 0) {
+    else if(strcmp(screen, "note-reader") == 0) {
         host->open_app(CRAZYPOD_APP_NOTES);
-        select_bounded(host, notes_home_deleted_index());
+        select_bounded(host, 0);
+        if(crazypod_notes_count() > 0)
+            host->activate_selected();
     }
     else if(strcmp(screen, "more") == 0)
         host->open_app(CRAZYPOD_APP_EXTRAS);
@@ -1202,6 +1178,10 @@ bool crazypod_simulator_snapshot_prepare(
         host->activate_selected();
         if(strcmp(screen, "settings-language-receipt") == 0)
             host->activate_selected();
+    }
+    else if(strcmp(screen, "settings-brightness-choice") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_DISPLAY);
+        host->activate_selected();
     }
     else if(strcmp(screen, "settings-reduce-motion") == 0) {
         host->open_root_route(SETTINGS_ROUTE_DISPLAY);
@@ -1286,26 +1266,160 @@ bool crazypod_simulator_snapshot_prepare(
         return open_now_playing_default_lyrics(host);
     else if(strcmp(screen, "now-playing-default") == 0)
         return open_now_playing_theme_snapshot(host, NULL);
-    else if(strcmp(screen, "note-compose") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
+    else if(strcmp(screen, "settings-menu") == 0)
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+    else if(sscanf(screen, "settings-menu-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
     }
-    else if(strcmp(screen, "note-exit-actions") == 0) {
-        host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
-        host->push_route(NOTES_ROUTE_EXIT_ACTIONS, -1);
+    else if(sscanf(screen, "settings-display-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_DISPLAY);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
     }
-    else if(strcmp(screen, "note-exit-failure") == 0) {
+    else if(sscanf(screen, "books-move-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+    }
+    else if(sscanf(screen, "settings-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "books-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "notes-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
         host->open_app(CRAZYPOD_APP_NOTES);
-        host->begin_note_composer(0, false);
-        host->push_route(NOTES_ROUTE_EXIT_ACTIONS, -1);
-        host->activate_selected();
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "extras-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_EXTRAS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "customize-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_CUSTOMIZE);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "clock-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(CLOCK_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "workouts-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_root_route(WORKOUT_ROUTE_MENU);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "contacts-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_CONTACTS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(sscanf(screen, "photos-preview-%d",
+                   &preview_index) == 1) {
+        int step;
+
+        host->open_app(CRAZYPOD_APP_PHOTOS);
+        for(step = 0; step < preview_index; ++step)
+            host->move_selection(1);
+        crazypod_render_scheduler_refresh_rows();
+        crazypod_menu_preview_render(current_route(), false);
+    }
+    else if(strcmp(screen, "settings-power-prompt") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        host->show_power_prompt();
+    }
+    else if(strcmp(screen, "settings-headphone") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_state_set_headphone_popup_style(
+            CRAZYPOD_HEADPHONE_POPUP_AIRPODS);
+        crazypod_headphone_popup_simulator_show();
+    }
+    else if(strcmp(screen, "settings-home-actions") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_home_actions_show();
+    }
+    else if(strcmp(screen, "settings-notification") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_notification_show_for(
+            CRAZYPOD_NOTIFICATION_SUCCESS,
+            CP_TR("Saved to Photos"), 5000);
+    }
+    else if(strcmp(screen, "settings-alpha-hud") == 0) {
+        host->open_root_route(SETTINGS_ROUTE_MENU);
+        crazypod_alpha_jump_hud_show(
+            'S', current_tick, 10 * HZ);
     }
     else if(strcmp(screen, "books") == 0)
         host->open_app(CRAZYPOD_APP_BOOKS);
+    else if(strcmp(screen, "books-library") == 0) {
+        host->open_app(CRAZYPOD_APP_BOOKS);
+        select_bounded(host, (crazypod_books_has_continue() ? 1 : 0) + 1);
+        host->activate_selected();
+    }
     else if(strcmp(screen, "books-reading") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);
-        select_bounded(host, (books_has_continue() ? 1 : 0) + 4);
+        select_bounded(host, (crazypod_books_has_continue() ? 1 : 0) + 4);
     }
     else if(strcmp(screen, "book-reader") == 0) {
         host->open_app(CRAZYPOD_APP_BOOKS);

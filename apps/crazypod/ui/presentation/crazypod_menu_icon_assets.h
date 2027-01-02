@@ -5,8 +5,6 @@
 
 #include "../crazypod_menu_icon.h"
 
-#define CRAZYPOD_MENU_ICON_SIZE 14
-
 const lv_image_dsc_t *crazypod_menu_icon_asset(
     enum crazypod_menu_icon icon);
 

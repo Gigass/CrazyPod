@@ -39,7 +39,6 @@ bool crazypod_videos_busy(void);
 bool crazypod_video_delete(int index);
 
 enum crazypod_video_result crazypod_video_play(int index);
-enum crazypod_video_result crazypod_video_last_result(void);
 const char *crazypod_video_result_message(
     enum crazypod_video_result result);
 

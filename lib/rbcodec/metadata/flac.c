@@ -48,7 +48,8 @@ bool parse_flac_album_art(unsigned char *buf, int bytes_read, enum mp3_aa_type *
     char *mime = buf + *picframe_pos + 4;
     *picframe_pos +=  4 + mime_length;
 
-    if (bytes_read < *picframe_pos)
+    /* Need the description length field in the buffer too. */
+    if (mime_length < 0 || bytes_read < *picframe_pos + 4)
     {
         logf("flac picture length invalid!");
         return false;
@@ -65,6 +66,12 @@ bool parse_flac_album_art(unsigned char *buf, int bytes_read, enum mp3_aa_type *
     }
 
     description_length  = get_long_be(&buf[(*picframe_pos)]);
+
+    if (description_length < 0)
+    {
+        logf("flac picture length invalid!");
+        return false;
+    }
 
     /* 16 = skip picture width,height,color-depth,color-used */
     *picframe_pos += 4 + description_length + 16;
@@ -173,13 +180,28 @@ bool get_flac_metadata(int fd, struct mp3entry* id3)
                 if (!parse_flac_album_art(buf, bytes_read, &id3->albumart.type, &picframe_pos))
                     return false;
 
-                /* if we support the format and image length is in the buffer */
+                /* If we support the format and the image length
+                 * field is inside the bytes actually read. The
+                 * old test subtracted an unsigned buf_size, so
+                 * it passed by wraparound and read past the
+                 * buffer when the picture header was long. */
                 if(id3->albumart.type != AA_TYPE_UNKNOWN
-                   && (picframe_pos + 4) - buf_size > 0)
+                   && picframe_pos >= 0
+                   && picframe_pos + 4 <= bytes_read)
                 {
-                    id3->has_embedded_albumart = true;
-                    id3->albumart.size = get_long_be(&buf[picframe_pos]);
-                    id3->albumart.pos += picframe_pos + 4;
+                    long art_size = get_long_be(&buf[picframe_pos]);
+                    /* Remaining picture block bytes after the
+                     * length field: unread tail plus the part
+                     * of the buffer past the header. */
+                    long block_left = (long)i + bytes_read
+                        - picframe_pos - 4;
+
+                    if (art_size > 0 && art_size <= block_left)
+                    {
+                        id3->has_embedded_albumart = true;
+                        id3->albumart.size = art_size;
+                        id3->albumart.pos += picframe_pos + 4;
+                    }
                 }
             }
 

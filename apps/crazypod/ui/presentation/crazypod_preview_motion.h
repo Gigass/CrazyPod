@@ -10,7 +10,6 @@ enum crazypod_preview_motion_profile {
     CRAZYPOD_PREVIEW_PROFILE_MUSIC,
     CRAZYPOD_PREVIEW_PROFILE_PHOTOS,
     CRAZYPOD_PREVIEW_PROFILE_NOTES,
-    CRAZYPOD_PREVIEW_PROFILE_BOOKS,
 };
 
 struct crazypod_preview_motion_host {
@@ -36,8 +35,6 @@ void crazypod_preview_motion_reset_root(lv_obj_t *parent);
 lv_obj_t *crazypod_preview_motion_parent(lv_obj_t *fallback);
 void crazypod_preview_motion_start_entrance(void);
 void crazypod_preview_motion_start_exit(void);
-/* Begin the idle "living" motion once a preview has settled. */
-void crazypod_preview_motion_start_ambient(void);
 bool crazypod_preview_motion_active(void);
 bool crazypod_preview_motion_reduced(void);
 void crazypod_preview_motion_settle(void);

@@ -25,7 +25,6 @@ cc -std=c11 -Wall -Wextra -Werror \
     apps/crazypod/epub/crazypod_epub_navigation.c \
     apps/crazypod/epub/crazypod_epub_parser.c \
     apps/crazypod/epub/cache/crazypod_epub_cache.c \
-    apps/crazypod/epub/cache/crazypod_epub_cover_store.c \
     apps/crazypod/epub/extraction/crazypod_epub_extraction.c \
     $zip_sources \
     -o "$test_root/epub_parser_test"
@@ -129,6 +128,8 @@ package = '''<?xml version="1.0" encoding="UTF-8"?>
    media-type="application/x-dtbncx+xml"/>
   <item id="chapter" href="chapter.xhtml"
    media-type="application/xhtml+xml"/>
+  <item id="pic" href="images/pic.jpg"
+   media-type="image/jpeg"/>
  </manifest>
  <spine toc="ncx"><itemref idref="chapter"/></spine>
 </package>
@@ -146,7 +147,9 @@ navigation = '''<?xml version="1.0" encoding="UTF-8"?>
 chapter = '''<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml">
  <head><title>Chapter One</title></head>
- <body><h1>Chapter One</h1><p>Deterministic EPUB 2 parser text.</p></body>
+ <body><h1>Chapter One</h1><p>Deterministic EPUB 2 parser text.</p>
+ <p><img src="images/pic.jpg" alt="Fixture picture"/></p>
+ <p><img src="https://example.com/remote.jpg" alt="Remote"/></p></body>
 </html>
 '''
 with zipfile.ZipFile(path, "w") as archive:
@@ -156,9 +159,88 @@ with zipfile.ZipFile(path, "w") as archive:
     archive.writestr("OPS/content.opf", package)
     archive.writestr("OPS/toc.ncx", navigation)
     archive.writestr("OPS/chapter.xhtml", chapter)
+    archive.writestr("OPS/images/pic.jpg",
+                     b"\xff\xd8\xff\xe0" + bytes(64))
 PY
 mkdir "$test_root/epub2-fixture"
 "$test_root/zip_extract_test" \
     "$test_root/epub2-fixture.epub" "$test_root/epub2-fixture"
+
+# Unpacked .epub directory, the layout Apple Books stores.
+python3 - "$test_root/directory-book.epub" <<'PY'
+import base64
+import os
+import sys
+
+root = sys.argv[1]
+os.makedirs(os.path.join(root, "META-INF"))
+os.makedirs(os.path.join(root, "OEBPS"))
+files = {
+    "mimetype": "application/epub+zip",
+    "META-INF/container.xml": '''<?xml version="1.0"?>
+<container version="1.0"
+ xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+ <rootfiles>
+  <rootfile full-path="OEBPS/content.opf"
+   media-type="application/oebps-package+xml"/>
+ </rootfiles>
+</container>
+''',
+    "OEBPS/content.opf": '''<?xml version="1.0" encoding="UTF-8"?>
+<package version="3.0" unique-identifier="book-id"
+ xmlns="http://www.idpf.org/2007/opf">
+ <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <dc:identifier id="book-id">directory-book</dc:identifier>
+  <dc:title>Directory Book</dc:title>
+  <dc:creator>CrazyPod Tests</dc:creator>
+  <dc:language>en</dc:language>
+  <meta name="cover" content="cover"/>
+ </metadata>
+ <manifest>
+  <item id="cover" href="cover.jpg" media-type="image/jpeg"
+   properties="cover-image"/>
+  <item id="chapter1" href="chapter1.xhtml"
+   media-type="application/xhtml+xml"/>
+  <item id="chapter2" href="chapter2.xhtml"
+   media-type="application/xhtml+xml"/>
+ </manifest>
+ <spine>
+  <itemref idref="chapter1"/>
+  <itemref idref="chapter2"/>
+ </spine>
+</package>
+''',
+    "OEBPS/chapter1.xhtml": '''<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+ <head><title>First Chapter</title></head>
+ <body><h1>First Chapter</h1><p>Directory books read in place.</p>
+ <p><img src="pic.png" alt="Directory picture"/></p></body>
+</html>
+''',
+    "OEBPS/chapter2.xhtml": '''<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+ <head><title>Second Chapter</title></head>
+ <body><h1>Second Chapter</h1><p>No archive was harmed.</p></body>
+</html>
+''',
+}
+for name, content in files.items():
+    with open(os.path.join(root, name), "w") as handle:
+        handle.write(content)
+jpeg = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////"
+    "////////////////////////////////////////////////2wBDAf//////"
+    "////////////////////////////////////////////////////////"
+    "////////////wAARCAABAAEDASIAAhEBAxEB/8QAFAABAAAAAAAAAAAA"
+    "AAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/xAAUAQEAAAAAAAAA"
+    "AAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMR"
+    "AD8AvwH/2Q==")
+with open(os.path.join(root, "OEBPS/cover.jpg"), "wb") as handle:
+    handle.write(jpeg)
+with open(os.path.join(root, "OEBPS/pic.png"), "wb") as handle:
+    handle.write(b"\x89PNG\r\n\x1a\n" + bytes(32))
+PY
 "$test_root/epub_parser_test" \
-    "$test_root/epub2-fixture" "$test_root/epub2-fixture.epub"
+    "$test_root/epub2-fixture" "$test_root/epub2-fixture.epub" \
+    "$test_root/directory-book.epub"
+test -f "$test_root/directory-book.epub/OEBPS/chapter1.xhtml"

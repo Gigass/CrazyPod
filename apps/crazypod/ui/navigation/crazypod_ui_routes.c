@@ -47,8 +47,24 @@ struct route_state *crazypod_ui_routes_at(int index)
 bool crazypod_ui_routes_push(
     enum crazypod_route route, int group, int selected)
 {
-    if(route_depth >= CRAZYPOD_UI_ROUTE_CAPACITY)
+    if(route_depth >= CRAZYPOD_UI_ROUTE_CAPACITY) {
+        int index;
+
+        /* A full stack must not strand the user: picking
+         * a chapter deep in Reader > Actions > Chapters
+         * pushes Reader again. Reuse the existing entry
+         * for the same route instead of failing after
+         * the caller already changed state. */
+        for(index = route_depth - 1; index >= 0; --index) {
+            if(route_stack[index].route != route)
+                continue;
+            route_stack[index].group = group;
+            route_stack[index].selected = selected;
+            route_depth = index + 1;
+            return true;
+        }
         return false;
+    }
 
     route_stack[route_depth].route = route;
     route_stack[route_depth].selected = selected;

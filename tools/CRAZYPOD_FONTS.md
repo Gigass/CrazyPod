@@ -150,3 +150,17 @@ font-size check does not prove that the other generated sizes are complete.
 The audit must report `U+0020` as covered; otherwise localized labels will
 visually concatenate words even when their source strings contain spaces.
 Artifact checks also reject spacing glyphs whose advance width is zero.
+
+## Reader charset (14/16px)
+
+The 14 and 16px fonts double as the Books reader faces, so they cover more
+than the UI manifest: the collected UI characters plus
+`localization/crazypod/reader-gb2312.txt` (all 6763 GB2312 hanzi, GB2312
+symbols, fullwidth forms and common punctuation; 8090 glyphs total).
+Simplified Chinese book text, including translated fiction, is covered;
+characters outside GB2312 (rare names, CJK extension blocks) may still be
+missing. These remain static LVGL bitmap fonts: glyph lookup is binary
+search over the sparse cmap and rendering does no disk I/O, so page turns
+do not get slower. To regenerate, collect the UI manifest as above, append
+`reader-gb2312.txt`, and generate sizes 14 and 16 with the symbols
+`lv_font_source_han_sans_sc_14_cjk` / `lv_font_source_han_sans_sc_16_cjk`.

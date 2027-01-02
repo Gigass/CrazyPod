@@ -15,8 +15,10 @@ enum crazypod_lyrics_status {
 };
 
 bool crazypod_lyrics_load(const char *track_path);
+void crazypod_lyrics_invalidate(void);
 bool crazypod_lyrics_available(void);
 bool crazypod_lyrics_synchronized(void);
+bool crazypod_lyrics_truncated(void);
 enum crazypod_lyrics_status crazypod_lyrics_get_status(void);
 int crazypod_lyrics_line_count(void);
 const char *crazypod_lyrics_line_text(int index);

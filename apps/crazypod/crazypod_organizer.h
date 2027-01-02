@@ -18,8 +18,8 @@ struct crazypod_calendar_event {
     bool editable;
 };
 
-void crazypod_organizer_scan(void);
-void crazypod_organizer_ensure_loaded(void);
+void crazypod_contacts_ensure_loaded(void);
+void crazypod_calendar_ensure_loaded(void);
 void crazypod_organizer_invalidate(void);
 int crazypod_contacts_count(void);
 const struct crazypod_contact *crazypod_contact_get(int index);

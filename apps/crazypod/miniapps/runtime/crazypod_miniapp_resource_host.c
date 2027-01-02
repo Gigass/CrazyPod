@@ -48,8 +48,10 @@ static int find_resource(
     uint8_t header[RESOURCE_HEADER_SIZE];
     uint8_t entry[RESOURCE_ENTRY_SIZE];
     size_t id_length;
-    uint16_t count;
-    uint16_t index;
+    uint32_t count;
+    uint32_t low;
+    uint32_t high;
+    off_t file_size;
     int fd;
 
     if(metadata == NULL ||
@@ -67,22 +69,43 @@ static int find_resource(
         return CRAZYPOD_MINIAPP_ERROR_IO;
     }
     count = read_le16(header + 6);
-    for(index = 0; index < count; ++index) {
+    /* Entries are stored in strictly increasing id
+     * order (the container validator enforces it), so
+     * binary search replaces the linear scan. Clamp
+     * the count to entries actually present so a
+     * corrupt count cannot make a probe read past EOF
+     * and mask an entry the linear scan would find. */
+    file_size = filesize(fd);
+    if(file_size < (off_t)RESOURCE_HEADER_SIZE) {
+        close(fd);
+        return CRAZYPOD_MINIAPP_ERROR_IO;
+    }
+    if(count > (uint32_t)(file_size - RESOURCE_HEADER_SIZE) /
+            RESOURCE_ENTRY_SIZE)
+        count = (uint32_t)(file_size - RESOURCE_HEADER_SIZE) /
+            RESOURCE_ENTRY_SIZE;
+    low = 0;
+    high = count;
+    while(low < high) {
+        uint32_t index = low + (high - low) / 2;
         int comparison;
+
         if(!read_at_exact(
                fd, RESOURCE_HEADER_SIZE +
-                       (uint32_t)index * RESOURCE_ENTRY_SIZE,
+                       index * RESOURCE_ENTRY_SIZE,
                entry, sizeof(entry)) ||
            memchr(entry, '\0', 32) == NULL) {
             close(fd);
             return CRAZYPOD_MINIAPP_ERROR_IO;
         }
         comparison = strcmp(id, (const char *)entry);
-        if(comparison > 0)
+        if(comparison > 0) {
+            low = index + 1;
             continue;
+        }
         if(comparison < 0) {
-            close(fd);
-            return CRAZYPOD_MINIAPP_ERROR_FORMAT;
+            high = index;
+            continue;
         }
         memset(info, 0, sizeof(*info));
         info->struct_size = sizeof(*info);
@@ -152,6 +175,73 @@ int crazypod_miniapp_resource_read(
     }
     close(fd);
     return (int)amount;
+}
+
+static bool write_exact(int fd, const void *buffer, size_t size)
+{
+    const uint8_t *cursor = buffer;
+
+    while(size > 0) {
+        ssize_t count = write(fd, cursor, size);
+
+        if(count <= 0)
+            return false;
+        cursor += count;
+        size -= (size_t)count;
+    }
+    return true;
+}
+
+/*
+ * Stream a whole resource to an open file descriptor
+ * in one open: font materialization used to re-open
+ * and re-scan the container for every 1 KB chunk.
+ */
+int crazypod_miniapp_resource_copy(
+    const struct crazypod_miniapp_metadata *metadata,
+    const char *id, int destination_fd)
+{
+    static uint8_t buffer[8192];
+    struct cp_resource_info info;
+    uint32_t data_offset;
+    uint32_t remaining;
+    int fd;
+    int result;
+
+    if(destination_fd < 0)
+        return CRAZYPOD_MINIAPP_ERROR_STATE;
+    result = find_resource(
+        metadata, id, &info, &data_offset, &fd);
+    if(result != CRAZYPOD_MINIAPP_OK)
+        return result;
+    if(lseek(fd, (off_t)data_offset, SEEK_SET) < 0) {
+        close(fd);
+        return CRAZYPOD_MINIAPP_ERROR_IO;
+    }
+    remaining = info.size;
+    while(remaining > 0) {
+        uint32_t amount = remaining > sizeof(buffer)
+            ? (uint32_t)sizeof(buffer) : remaining;
+        uint32_t done = 0;
+
+        while(done < amount) {
+            ssize_t count =
+                read(fd, buffer + done, amount - done);
+
+            if(count <= 0) {
+                close(fd);
+                return CRAZYPOD_MINIAPP_ERROR_IO;
+            }
+            done += (uint32_t)count;
+        }
+        if(!write_exact(destination_fd, buffer, amount)) {
+            close(fd);
+            return CRAZYPOD_MINIAPP_ERROR_IO;
+        }
+        remaining -= amount;
+    }
+    close(fd);
+    return CRAZYPOD_MINIAPP_OK;
 }
 
 #endif

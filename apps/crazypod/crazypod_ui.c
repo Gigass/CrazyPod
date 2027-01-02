@@ -37,7 +37,6 @@
 #include "crazypod_apps.h"
 #include "crazypod_artwork.h"
 #include "crazypod_appearance.h"
-#include "crazypod_book_cover.h"
 #include "crazypod_books.h"
 #include "crazypod_coverflow.h"
 #include "crazypod_frameclock.h"
@@ -50,7 +49,6 @@
 #include "crazypod_lcd.h"
 #include "crazypod_music.h"
 #include "crazypod_miniapp_input.h"
-#include "crazypod_miniapp_font.h"
 #include "crazypod_notes.h"
 #include "crazypod_organizer.h"
 #include "crazypod_playlist.h"
@@ -62,6 +60,7 @@
 #include "ui/app/crazypod_miniapp_repro.h"
 #include "ui/app/crazypod_simulator_snapshot.h"
 #include "ui/app/crazypod_choice_coordinator.h"
+#include "ui/app/crazypod_cpu_boost_policy.h"
 #include "ui/app/crazypod_menu_preview.h"
 #include "ui/app/crazypod_menu_rows.h"
 #include "ui/app/crazypod_route_renderer.h"
@@ -82,7 +81,6 @@
 #include "ui/presentation/crazypod_artwork_widget.h"
 #include "ui/presentation/crazypod_alpha_jump_hud.h"
 #include "ui/features/books/crazypod_books_feature.h"
-#include "ui/features/notes/crazypod_notes_feature.h"
 #include "ui/features/photos/crazypod_photos_feature.h"
 #include "ui/shell/crazypod_app_catalog.h"
 #include "ui/shell/crazypod_desktop.h"
@@ -121,9 +119,18 @@
 #include "crazypod_workouts.h"
 
 #define CRAZYPOD_STATUS_BAR_HEIGHT 32
-#define CRAZYPOD_MENU_PANEL_Y CRAZYPOD_STATUS_BAR_HEIGHT
-#define CRAZYPOD_PREVIEW_SETTLE_TICKS \
-    ((HZ * 120 / 1000) > 0 ? (HZ * 120 / 1000) : 1)
+/* One boost request covers running work plus the deferred
+ * work it schedules (longest: the 120 ms preview settle).
+ * Still-active animations/workers/scan renew the
+ * deadline every iteration, so a longer request only
+ * lengthens the boosted idle tail after the work ends. */
+#define CRAZYPOD_CPU_BOOST_MAX_TICKS \
+    ((HZ / 5) > 0 ? (HZ / 5) : 1)
+/* Tail after the last iteration that saw active work: two
+ * frame intervals at the 50 fps target, enough for the
+ * completion callbacks and one-tick deferred renders. */
+#define CRAZYPOD_CPU_BOOST_TAIL_TICKS \
+    ((HZ / 20) > 0 ? (HZ / 20) : 1)
 #define CRAZYPOD_METADATA_FONT (crazypod_runtime_font_at_size(18))
 #define CRAZYPOD_HOME_TRACK_FONT (crazypod_runtime_font_at_size(15))
 static bool cpu_is_boosted;
@@ -175,13 +182,50 @@ static void set_cpu_boost(bool enabled)
     cpu_boost(enabled);
     cpu_is_boosted = enabled;
 }
+void crazypod_ui_adopt_boot_cpu_boost(void)
+{
+    /* The counted cpu_boost(true) was already taken by platform
+     * init; only the ownership flag moves, so the matching
+     * release stays paired with exactly one boost. */
+    cpu_is_boosted = true;
+}
 static void keep_cpu_boosted(int ticks)
 {
-    long deadline = current_tick + ticks;
+    long deadline = crazypod_cpu_boost_deadline(
+        current_tick, ticks, CRAZYPOD_CPU_BOOST_MAX_TICKS);
 
     set_cpu_boost(true);
     if(TIME_AFTER(deadline, boost_until))
         boost_until = deadline;
+}
+/* Work that must keep the CPU boosted while it runs. The
+ * renewals at the end of the main loop and the release
+ * test share this predicate so they cannot disagree: an
+ * animation advancing behind the lock screen, for example,
+ * used to renew the deadline every iteration while the
+ * release test ignored it, pinning the boost for as long
+ * as the lock screen was up. */
+static bool cpu_boost_work_active(bool locked)
+{
+    /* A transition stays boosted through its finishing
+     * present and reveal, after its animation stops
+     * reporting activity. */
+    if(crazypod_scene_transition_active())
+        return true;
+    if(locked ? crazypod_lock_screen_motion_active()
+              : (lv_anim_activity(NULL) ||
+                 crazypod_desktop_motion_active() ||
+                 crazypod_coverflow_motion_active()))
+        return true;
+    if(crazypod_music_is_scanning() && !locked)
+        return true;
+    /* Book opening slices run one per iteration while the
+     * user waits on the loading page; background extraction
+     * after the open is not included and stays unboosted. */
+    if(!locked && crazypod_books_feature_opening_pending())
+        return true;
+    return crazypod_artwork_busy() || crazypod_photos_busy() ||
+        crazypod_videos_busy();
 }
 static void refresh_lock_clock(void)
 {
@@ -216,7 +260,11 @@ static void update_status_bars(lv_timer_t *timer)
     (void)timer;
     if(!is_backlight_on(true))
         return;
-    crazypod_status_bars_update();
+    /* Time/battery setters under a transition overlay
+     * stale the captured destination; the next 1 Hz
+     * tick after the reveal applies them. */
+    if(!crazypod_scene_transition_active())
+        crazypod_status_bars_update();
     if(crazypod_lock_screen_is_locked())
         refresh_lock_clock();
 }
@@ -224,13 +272,26 @@ static void update_status_bars(lv_timer_t *timer)
 static int appearance_tile_size(void)
 {
     static const int sizes[] = { 88, 96, 104, 112, 120 };
-    return sizes[crazypod_appearance_get()->icon_scale];
+    int scale = crazypod_appearance_get()->icon_scale;
+
+    /* A legacy (v1/v2) appearance file is copied into the
+     * live appearance before it is validated, so an
+     * out-of-range icon_scale can reach here. Clamp it
+     * instead of reading past the table. */
+    if(scale < 0)
+        scale = 0;
+    else if(scale >= (int)(sizeof(sizes) / sizeof(sizes[0])))
+        scale = (int)(sizeof(sizes) / sizeof(sizes[0])) - 1;
+    return sizes[scale];
 }
 
 static long ui_now(void)
 {
     return current_tick;
 }
+
+static const char *route_item_detail(
+    const struct route_state *state, int index);
 
 static void configure_composition(void)
 {
@@ -239,6 +300,7 @@ static void configure_composition(void)
         .now = ui_now,
         .render = render_current_route,
         .item_count = route_item_count,
+        .item_detail = route_item_detail,
         .item_title = route_item_title,
         .item_is_current = route_item_is_current,
         .render_artwork = crazypod_artwork_widget_create,
@@ -253,22 +315,6 @@ static void configure_composition(void)
     crazypod_composition_configure(&host);
     crazypod_coverflow_configure(keep_cpu_boosted);
     crazypod_runtime_services_configure(render_current_route);
-}
-
-static lv_obj_t *create_boot_screen(void)
-{
-    lv_obj_t *screen = lv_obj_create(NULL);
-    lv_obj_t *logo;
-
-    crazypod_ui_widget_make_plain(screen);
-    lv_obj_set_style_bg_color(screen, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-
-    logo = lv_image_create(screen);
-    lv_image_set_src(logo, crazypod_lcd_boot_logo_image());
-    lv_obj_center(logo);
-    lv_obj_remove_flag(logo, LV_OBJ_FLAG_CLICKABLE);
-    return screen;
 }
 
 static bool lock_screen_begin_unlock_transition(void)
@@ -293,16 +339,37 @@ static void lock_screen_unlocked(bool transition_started)
     crazypod_playback_request_refresh_after_unlock(
         crazypod_present_sequence(), false);
     if(!product_active)
-        crazypod_desktop_native_invalidate(true);
-    lv_obj_invalidate(target);
+        /* Keep the captured backdrop: the icon band
+         * holds only wallpaper, and every path that
+         * changes the wallpaper or appearance already
+         * discards it. Discarding here forced a 66 KB
+         * recapture inside the unlock transition. The
+         * reveal redraw after the transition refreshes
+         * the backdrop from the framebuffer anyway. */
+        crazypod_desktop_native_invalidate(false);
+    if(target != NULL)
+        lv_obj_invalidate(target);
     if(!transition_started)
         return;
     lv_refr_now(NULL);
     if(!product_active)
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-    (void)crazypod_scene_transition_commit(
-        crazypod_desktop_screen());
+    /* The desktop was just refreshed and its icon band
+     * composited above; commit must not refresh again.
+     * For the desktop the reveal is static: its periodic
+     * updaters (status, capsule, wheel, playback) wait
+     * out the transition, so the final transition frame
+     * already is the desktop. A product page may update
+     * itself, so it keeps the reveal redraw. */
+    (void)crazypod_scene_transition_commit_prepared(
+        crazypod_desktop_screen(), !product_active);
+}
+
+static bool prewarm_desktop(void)
+{
+    return crazypod_desktop_prewarm_step(
+        appearance_tile_size());
 }
 
 static void create_lock_screen(void)
@@ -319,6 +386,10 @@ static void create_lock_screen(void)
         .unlocked = lock_screen_unlocked,
         .lock_inhibited =
             crazypod_music_library_preparing_artwork,
+        .auto_lock_inhibited =
+            crazypod_runtime_services_screen_exempt,
+        .prewarm_desktop = prewarm_desktop,
+        .lock_shown = crazypod_desktop_prewarm_reset,
     };
     lv_obj_t *root = crazypod_lock_screen_create(
         crazypod_desktop_screen(), &callbacks);
@@ -345,6 +416,12 @@ static int route_item_count(const struct route_state *state)
         state, crazypod_music_search_query());
 }
 
+static const char *route_item_detail(
+    const struct route_state *state, int index)
+{
+    return crazypod_route_query_item_detail(state, index);
+}
+
 static const char *route_item_title(const struct route_state *state, int index)
 {
     return crazypod_route_query_item_title(
@@ -366,6 +443,13 @@ static void render_current_route(bool transition)
     int depth = crazypod_ui_routes_depth();
     bool captured = false;
 
+    /* A render request can outlive its route (deferred
+     * scheduler work, a background service finishing
+     * after close_product cleared the stack). With no
+     * route there is nothing to render, and the route
+     * renderer dereferences the state unchecked. */
+    if(state == NULL)
+        return;
     crazypod_render_scheduler_reset();
     if(transition) {
         if(depth > rendered_route_depth)
@@ -395,13 +479,6 @@ static void render_current_route(bool transition)
 {
     crazypod_music_library_begin(current_tick);
 }
-
-#ifdef SIMULATOR
-static void begin_note_composer(uint32_t id, bool resume_draft)
-{
-    crazypod_route_actions_begin_note(id, resume_draft);
-}
-#endif
 
 static void close_product(void)
 {
@@ -437,8 +514,16 @@ static void close_product(void)
         lv_refr_now(NULL);
         crazypod_desktop_render_icon_snapshot(
             appearance_tile_size());
-        (void)crazypod_scene_transition_commit(
-            crazypod_desktop_screen());
+        /* The refresh above only staged the desktop in
+         * the framebuffer for the transition's target
+         * snapshot. A successful commit drops the full
+         * present that staging queued, so the panel keeps
+         * showing the outgoing page until the first
+         * transition frame; if the commit failed there is
+         * no transition and the queued present is what
+         * puts the desktop on the panel. */
+        (void)crazypod_scene_transition_commit_prepared(
+            crazypod_desktop_screen(), true);
     }
     else
         lv_refr_now(NULL);
@@ -466,6 +551,12 @@ static void move_selected(int direction)
 static void update_persistent_state(lv_timer_t *timer)
 {
     (void)timer;
+    /* A due checkpoint save (write + fsync on the HDD)
+     * must not land inside a transition frame; the
+     * next 1 Hz tick runs it. Reading progress has its
+     * own real-time checkpoint and is unaffected. */
+    if(crazypod_scene_transition_active())
+        return;
     crazypod_state_tick();
 }
 
@@ -510,60 +601,12 @@ static bool handle_confirmation(const struct route_state *state)
 {
     bool overlay =
         crazypod_choice_coordinator_owns_route_state(state);
-    struct crazypod_notes_confirmation_result notes =
-        crazypod_notes_feature_confirm(
-            state, crazypod_ui_routes_depth() +
-                (overlay ? 2 : 0));
     struct crazypod_books_confirmation_result books;
     struct crazypod_organizer_confirmation_result organizer;
 
     if(crazypod_route_actions_confirm_photos(
            state, current_tick))
         return true;
-    if(notes.handled) {
-        if(!notes.succeeded) {
-            if(overlay)
-                crazypod_choice_coordinator_show_receipt(
-                    CP_TR("Failed"), false,
-                    current_tick, false);
-            else
-                render_current_route(false);
-            if(!overlay)
-                crazypod_choice_coordinator_show_receipt(
-                    CP_TR("Failed"), false,
-                    current_tick, false);
-            return true;
-        }
-        if(notes.navigation ==
-           CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU) {
-            crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-        }
-        else if(notes.navigation ==
-                CRAZYPOD_NOTES_CONFIRMATION_RESET_MENU_SHOW_DELETED) {
-            crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-            crazypod_ui_routes_push(NOTES_ROUTE_DELETED, -1, 0);
-        }
-        else if(notes.navigation ==
-                CRAZYPOD_NOTES_CONFIRMATION_TRUNCATE)
-            crazypod_ui_routes_truncate(notes.depth);
-        if(overlay) {
-            bool deleted =
-                state->route != NOTES_ROUTE_DISCARD_CONFIRM;
-
-            crazypod_choice_coordinator_show_receipt(
-                deleted ? CP_TR("Deleted") : CP_TR("Done"),
-                true, current_tick, true);
-        }
-        else {
-            render_current_route(true);
-            crazypod_choice_coordinator_show_receipt(
-                state->route != NOTES_ROUTE_DISCARD_CONFIRM
-                    ? CP_TR("Deleted") : CP_TR("Done"),
-                true, current_tick, false);
-        }
-        return true;
-    }
-
     books = crazypod_books_feature_confirm(state);
     if(books.handled) {
         if(books.deleted) {
@@ -714,8 +757,23 @@ static void configure_app_input(void)
 static void handle_button(long button, intptr_t data)
 {
     if(crazypod_scene_transition_active() &&
-       (button & (SYS_EVENT | BUTTON_REL)) == 0)
+       (button & SYS_EVENT) == 0) {
+        /* Swallow releases too, not just presses: a quick
+         * press-and-release inside the transition had its
+         * press dropped here but its release delivered, and
+         * release-driven actions (PLAY in a photo detail
+         * sets the wallpaper) fired on a gesture the user
+         * made against the outgoing page. Pending gestures
+         * were already cancelled when the transition began,
+         * so no release is owed to the app input. The lock
+         * screen is the one exception: its post-unlock
+         * SELECT release guard must still see the release,
+         * or it would eat the first SELECT tap after the
+         * unlock. It takes no other action on a release. */
+        if((button & BUTTON_REL) != 0)
+            (void)handle_lock_button(button, data);
         return;
+    }
     crazypod_app_input_handle(button, data, current_tick);
 }
 static uint32_t rockbox_tick_ms(void)
@@ -751,6 +809,59 @@ static void process_deferred_route_render(void)
 {
     crazypod_render_scheduler_service(current_tick);
 }
+
+/*
+ * Cap the main-loop sleep for frame-driven work at the
+ * next frame deadline, taking the minimum with every
+ * other wait. A fixed frame interval slept after the
+ * work stretches 2-tick frames to 3 ticks whenever the
+ * work itself consumed a tick. An arrived deadline
+ * sleeps zero for exactly one round: the frame service
+ * later in that same iteration runs lv_timer_handler()
+ * and schedules the next deadline, so this cannot spin.
+ *
+ * Delayed or paused animations are not frame-driven.
+ * They only cap the sleep at their wake deadline (never
+ * before the frame that would run the animation timer),
+ * so the loop and the CPU boost are not pinned at frame
+ * rate while nothing can move.
+ */
+static int frame_deadline_wait_ticks(
+    lv_display_t *display, int wait_ticks)
+{
+    uint32_t anim_wake_ms;
+    bool anim_advancing = lv_anim_activity(&anim_wake_ms);
+    int frame_wait = crazypod_frameclock_wait_ticks(
+        &lvgl_clock, current_tick);
+    bool locked = crazypod_lock_screen_is_locked();
+    /* A finishing transition has no advancing animation
+     * left, but its final present and overlay teardown
+     * still wait on this loop; sleeping at idle cadence
+     * there left the destination covered and input
+     * dropped for up to a static wait after the motion
+     * had already ended. */
+    bool frame_driven = anim_advancing ||
+        crazypod_scene_transition_active() ||
+        crazypod_lock_screen_motion_active() ||
+        lv_display_refresh_pending(display) ||
+        (!locked &&
+         (crazypod_desktop_motion_active() ||
+          crazypod_coverflow_motion_active() ||
+          crazypod_miniapps_feature_motion_active()));
+
+    if(frame_driven)
+        return MIN(wait_ticks, frame_wait);
+    if(anim_wake_ms != LV_ANIM_NO_WAKE) {
+        uint64_t wake_ticks =
+            ((uint64_t)anim_wake_ms * HZ + 999) / 1000;
+
+        if(wake_ticks < (uint64_t)frame_wait)
+            wake_ticks = (uint64_t)frame_wait;
+        if(wake_ticks < (uint64_t)wait_ticks)
+            wait_ticks = (int)wake_ticks;
+    }
+    return wait_ticks;
+}
 #ifdef SIMULATOR
 static bool simulator_prepare_snapshot(void)
 {
@@ -764,7 +875,6 @@ static bool simulator_prepare_snapshot(void)
         .render = render_current_route,
         .activate_selected = activate_selected,
         .move_selection = move_selected,
-        .begin_note_composer = begin_note_composer,
         .show_calendar_day =
             crazypod_route_actions_show_calendar_day,
     };
@@ -773,10 +883,77 @@ static bool simulator_prepare_snapshot(void)
 }
 #endif
 
+/*
+ * Boot work deferred past the lock screen's first
+ * frame, one stage per main-loop iteration. Boot
+ * presents the lock screen, so nothing below is
+ * needed to draw it; each stage is disk work or a
+ * font load that used to sit between power-on and
+ * that frame:
+ *   queue restore  one file_exists() per queued track
+ *   home wallpaper 153,600-byte store read or decode
+ *   composition    18 px metadata font (+ JP fallback)
+ *   mini-app runtime  stage recovery + registry scan
+ *                  (three directory walks, ~6 opens
+ *                  per installed package)
+ *   runtime services  alarm store, now-playing theme,
+ *                  capsule frosted-glass render, and
+ *                  the stepped package-scan request
+ *   presets/notes/books/workouts  one state file each
+ *                  (books probes three candidates)
+ * Stages run in dependency order (the theme prepare
+ * inside runtime services reads the mini-app
+ * registry; the capsule glass reads the home
+ * wallpaper) and finish within a few iterations of
+ * the lock frame -- long before the 500 ms unlock
+ * hold can complete -- while input queued during a
+ * stage is drained on the same iteration. Entry
+ * points that could observe unfinished state sooner
+ * complete their piece synchronously (queue save /
+ * resume, mini-app prepare / rescan begin, catalog
+ * loads), matching the deferred catalog pattern.
+ * While mass storage owns the filesystem the loop
+ * never reaches the service, so stages simply wait
+ * for disconnect instead of touching the disk.
+ */
+#define CRAZYPOD_BOOT_DEFERRED_STAGES 9
+static int boot_deferred_stage;
+
+static bool boot_deferred_pending(void)
+{
+    return boot_deferred_stage <
+        CRAZYPOD_BOOT_DEFERRED_STAGES;
+}
+
+static void boot_deferred_service(void)
+{
+    if(!boot_deferred_pending())
+        return;
+    keep_cpu_boosted(HZ / 10);
+    if(boot_deferred_stage == 0)
+        crazypod_state_restore_queue();
+    else if(boot_deferred_stage == 1)
+        crazypod_desktop_ensure_wallpaper();
+    else if(boot_deferred_stage == 2)
+        configure_composition();
+    else if(boot_deferred_stage == 3)
+        crazypod_miniapps_feature_initialize_runtime();
+    else if(boot_deferred_stage == 4)
+        crazypod_runtime_services_start();
+    else if(boot_deferred_stage == 5)
+        crazypod_presets_load();
+    else if(boot_deferred_stage == 6)
+        crazypod_notes_init();
+    else if(boot_deferred_stage == 7)
+        crazypod_books_init();
+    else
+        crazypod_workouts_init();
+    ++boot_deferred_stage;
+}
+
 void crazypod_ui_run(void)
 {
     lv_display_t *display;
-    lv_obj_t *boot_screen;
 #ifdef SIMULATOR
     bool simulator_snapshot_pending;
     bool simulator_recording_pending = false;
@@ -787,6 +964,14 @@ void crazypod_ui_run(void)
     int simulator_snapshot_stage = 0;
 #endif
 
+    /* Icon/wallpaper loading, CRC work and LVGL page
+     * construction must not run at the normal clock. On
+     * hardware platform init hands its boot boost to this
+     * thread (crazypod_ui_adopt_boot_cpu_boost), making this
+     * a no-op; on the simulator it takes the boost here.
+     * Either way the counted cpu_boost() stays paired with
+     * one release. */
+    set_cpu_boost(true);
     lcd_set_viewport(NULL);
 #ifdef HAVE_SW_POWEROFF
     /* CrazyPod owns Play-hold poweroff instead of Rockbox's LCD path. */
@@ -805,7 +990,9 @@ void crazypod_ui_run(void)
     crazypod_videos_init();
     crazypod_screen_recording_init();
     crazypod_wallpaper_init();
-    crazypod_miniapps_feature_initialize_runtime();
+    /* Mini-app runtime init (stage recovery + registry
+     * scan) is a boot-deferred stage; the feature host
+     * wiring below is pure struct setup. */
     crazypod_miniapps_feature_initialize();
 
     {
@@ -828,7 +1015,6 @@ void crazypod_ui_run(void)
     font_unload_all();
     (void)crazypod_runtime_font_init();
 
-    boot_screen = create_boot_screen();
     {
         const struct crazypod_desktop_host desktop_host = {
             .create_corner_masks = crazypod_screen_corners_create,
@@ -838,22 +1024,43 @@ void crazypod_ui_run(void)
         (void)crazypod_desktop_create(
             current_tick, CRAZYPOD_HOME_TRACK_FONT, &desktop_host);
     }
-    configure_composition();
+    /* Composition config resolves the 18 px metadata
+     * font; it is a boot-deferred stage. Feature/app
+     * input wiring is struct setup the lock screen's
+     * first input needs, so it stays. The system
+     * prompts host must also be wired now, not in the
+     * deferred composition stage: the main loop ticks
+     * it from the first iteration, and its now()
+     * callback was still NULL then, crashing the UI
+     * thread under the lock screen. Composition
+     * re-configures the same host in its stage. */
     configure_feature_input();
     configure_app_input();
+    {
+        const struct crazypod_system_prompts_host prompts = {
+            .now = ui_now,
+            .close_product = close_product,
+            .present = crazypod_present_now,
+        };
+
+        crazypod_system_prompts_configure(&prompts);
+    }
     create_lock_screen();
     update_status_bars(NULL);
     lv_timer_create(update_status_bars, 1000, NULL);
     lv_timer_create(crazypod_playback_update_timer, 250, NULL);
     lv_timer_create(update_persistent_state, 1000, NULL);
 
-    lv_screen_load(boot_screen);
-    lv_refr_now(display);
-    crazypod_present_tick();
-    set_cpu_boost(true);
-    crazypod_runtime_services_start();
+    /*
+     * No desktop frame here: boot presents the lock
+     * screen, so rendering the desktop underneath it
+     * (a full 320x240 LVGL refresh whose present queue
+     * entry the lock frame then overwrote) only delayed
+     * the lock frame. The boot logo stays on the panel
+     * until the lock screen presents over it below;
+     * runtime services start in a boot-deferred stage.
+     */
     lv_screen_load(crazypod_desktop_screen());
-    lv_refr_now(display);
     crazypod_system_prompts_set_ui_ready();
     boost_until = current_tick + HZ / 2;
     crazypod_playback_initialize();
@@ -902,6 +1109,10 @@ void crazypod_ui_run(void)
          * The UI thread must not run timers, services, rendering or accept
          * local actions until USB broadcasts disconnect. */
         if(crazypod_system_prompts_storage_active()) {
+            /* The host owns the filesystem and the UI must
+             * not run; do not sleep boosted waiting for the
+             * disconnect broadcast. USB work boosts itself. */
+            set_cpu_boost(false);
             do {
                 intptr_t data;
 
@@ -921,9 +1132,15 @@ void crazypod_ui_run(void)
                 continue;
             }
         }
+        boot_deferred_service();
         process_lock_state();
         wait_ticks = crazypod_runtime_services_prepare_wait(
             current_tick, &screen_off);
+        /* Deferred boot stages advance one per iteration;
+         * do not sleep a static-screen second between
+         * them, locked or screen-off. */
+        if(boot_deferred_pending() && wait_ticks > 1)
+            wait_ticks = 1;
         if(!screen_off) {
             int input_wait = crazypod_app_input_wait_ticks(current_tick);
             int recording_wait =
@@ -937,19 +1154,8 @@ void crazypod_ui_run(void)
             if(crazypod_playback_refresh_after_unlock_pending() &&
                wait_ticks > 1)
                 wait_ticks = 1;
-            /* Sleep until the next frame deadline instead of a fixed
-             * frame interval after the work, which stretches 2-tick
-             * frames to 3 ticks and makes the unlock motion judder. */
-            if(crazypod_lock_screen_is_locked() &&
-               crazypod_lock_screen_motion_active()) {
-                long until_frame =
-                    lvgl_clock.next_tick - current_tick;
-
-                if(until_frame < 0)
-                    until_frame = 0;
-                if(until_frame < wait_ticks)
-                    wait_ticks = (int)until_frame;
-            }
+            wait_ticks = frame_deadline_wait_ticks(
+                display, wait_ticks);
 #ifdef SIMULATOR
             if(simulator_snapshot_pending) {
                 long snapshot_wait =
@@ -970,6 +1176,28 @@ void crazypod_ui_run(void)
                     wait_ticks = repro_wait;
             }
 #endif
+        }
+        if(cpu_is_boosted) {
+            /* Screen-off releases the boost unconditionally
+             * in the tick below, so busy workers must not
+             * block the deadline wake: with no alarm pending
+             * the wait would otherwise block boosted until
+             * the next button press. */
+            bool work_active = !screen_off &&
+                cpu_boost_work_active(
+                    crazypod_lock_screen_is_locked());
+
+            if(!work_active &&
+               crazypod_cpu_boost_deadline_reached(
+                   current_tick, boost_until))
+                set_cpu_boost(false);
+            else
+                /* Wake at the deadline to release instead
+                 * of sleeping boosted until the next
+                 * periodic wake. */
+                wait_ticks = crazypod_cpu_boost_wait_ticks(
+                    wait_ticks, current_tick, boost_until,
+                    cpu_is_boosted, work_active);
         }
         button = button_get_w_tmo(wait_ticks);
         process_lock_state();
@@ -1001,7 +1229,11 @@ void crazypod_ui_run(void)
             current_tick,
             crazypod_frameclock_due(&lvgl_clock, current_tick),
             locked);
-        if(!locked) {
+        /* Deferred renders and artwork/media polling wait
+         * out a transition: under the overlay they only
+         * stale the captured destination and compete with
+         * its frames. */
+        if(!locked && !crazypod_scene_transition_active()) {
             process_deferred_route_render();
             crazypod_playback_warm_album_flow(
                 current_tick, false);
@@ -1015,16 +1247,22 @@ void crazypod_ui_run(void)
             bool wheel_touch_active =
                 crazypod_desktop_wheel_touch_active();
 
+            /* Live strip: app name (y=150) and indicators
+             * (y=169) below the native icon band. */
             crazypod_present_set_home_interaction(
-                home_active && wheel_touch_active);
+                home_active && wheel_touch_active,
+                CRAZYPOD_DESKTOP_NATIVE_BOTTOM, 180);
             crazypod_now_capsule_tick(
-                current_tick, home_active, wheel_touch_active);
+                current_tick,
+                home_active &&
+                    !crazypod_scene_transition_active(),
+                wheel_touch_active);
         }
-        if(!locked) {
+        if(!locked && !crazypod_scene_transition_active()) {
             crazypod_playback_tick_wave(current_tick);
         }
         if(crazypod_frameclock_due(&lvgl_clock, current_tick)) {
-            if(!locked)
+            if(!locked && !crazypod_scene_transition_active())
                 crazypod_render_scheduler_refresh_rows();
             lv_timer_handler();
             crazypod_frameclock_schedule_next(&lvgl_clock, current_tick);
@@ -1033,13 +1271,14 @@ void crazypod_ui_run(void)
             int coverflow_feedback;
 
             if(crazypod_desktop_motion_active())
-                keep_cpu_boosted(HZ / 10 > 0 ? HZ / 10 : 1);
+                keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
             crazypod_desktop_render_icon(
                 appearance_tile_size(),
                 crazypod_shell_product_active() ||
                 modal_prompt_visible() ||
                 crazypod_scene_transition_owns_framebuffer());
-            crazypod_coverflow_tick();
+            if(!crazypod_scene_transition_active())
+                crazypod_coverflow_tick();
             coverflow_feedback =
                 crazypod_coverflow_take_wheel_feedback();
             if(coverflow_feedback != 0)
@@ -1109,23 +1348,22 @@ void crazypod_ui_run(void)
             }
         }
 #endif
-        if(lv_anim_count_running())
-            keep_cpu_boosted(HZ / 10 > 0 ? HZ / 10 : 1);
+        /* Delayed or paused animations neither hold the
+         * boost nor block its release. Lock-screen motion
+         * (hold-to-unlock, opening, desktop prewarm) renews
+         * explicitly; animations behind the lock screen do
+         * not, matching cpu_boost_work_active(). */
+        if(locked ? crazypod_lock_screen_motion_active()
+                  : lv_anim_activity(NULL))
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
         if(crazypod_artwork_busy() || crazypod_photos_busy() ||
            crazypod_videos_busy())
-            keep_cpu_boosted(HZ / 10);
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
         if(crazypod_music_is_scanning() && !locked)
-            keep_cpu_boosted(HZ / 10);
-        if(!(locked
-             ? crazypod_lock_screen_motion_active()
-             : (lv_anim_count_running() ||
-                crazypod_desktop_motion_active() ||
-                crazypod_coverflow_motion_active())) &&
-           (!crazypod_music_is_scanning() || locked) &&
-           !crazypod_artwork_busy() &&
-           !crazypod_photos_busy() &&
-           !crazypod_videos_busy() &&
-           !TIME_BEFORE(current_tick, boost_until))
+            keep_cpu_boosted(CRAZYPOD_CPU_BOOST_TAIL_TICKS);
+        if(!cpu_boost_work_active(locked) &&
+           crazypod_cpu_boost_deadline_reached(
+               current_tick, boost_until))
             set_cpu_boost(false);
     }
 }

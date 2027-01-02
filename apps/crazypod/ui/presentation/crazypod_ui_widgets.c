@@ -291,3 +291,62 @@ void crazypod_ui_widget_icon_set_color(lv_obj_t *obj, uint32_t color)
         lv_obj_set_style_text_color(child, lv_color_hex(color), 0);
     }
 }
+
+static bool light_mode;
+#define CRAZYPOD_LIGHT_LAYER_MAX 4
+static lv_obj_t *light_layer_objects[CRAZYPOD_LIGHT_LAYER_MAX];
+static int light_layer_count;
+
+void crazypod_ui_widget_light_layer_push(lv_obj_t *obj)
+{
+    int index;
+
+    if(obj == NULL || light_layer_count >= CRAZYPOD_LIGHT_LAYER_MAX)
+        return;
+    for(index = 0; index < light_layer_count; ++index) {
+        if(light_layer_objects[index] == obj)
+            return;
+    }
+    light_layer_objects[light_layer_count++] = obj;
+}
+
+/* Forget one object without deleting it. The receipt
+ * replaces the choice panel: the old panel is deleted
+ * by the overlay, so it must leave this stack first or
+ * dismiss would delete the freed panel a second time. */
+void crazypod_ui_widget_light_layer_remove(lv_obj_t *obj)
+{
+    int index;
+
+    for(index = 0; index < light_layer_count; ++index) {
+        if(light_layer_objects[index] != obj)
+            continue;
+        --light_layer_count;
+        light_layer_objects[index] =
+            light_layer_objects[light_layer_count];
+        light_layer_objects[light_layer_count] = NULL;
+        return;
+    }
+}
+
+void crazypod_ui_widget_light_layer_clear(void)
+{
+    int index;
+
+    for(index = 0; index < light_layer_count; ++index) {
+        if(light_layer_objects[index] != NULL)
+            lv_obj_delete(light_layer_objects[index]);
+        light_layer_objects[index] = NULL;
+    }
+    light_layer_count = 0;
+}
+
+void crazypod_ui_widget_set_light_mode(bool light)
+{
+    light_mode = light;
+}
+
+bool crazypod_ui_widget_light_mode(void)
+{
+    return light_mode;
+}

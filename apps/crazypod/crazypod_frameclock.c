@@ -23,6 +23,8 @@ extern struct frame_buffer_t lcd_framebuffer_default;
 static struct crazypod_frameclock present_clock;
 static bool present_initialized;
 static bool home_interaction_active;
+static int home_live_y1;
+static int home_live_y2;
 static bool present_pending;
 static int present_x1;
 static int present_y1;
@@ -57,6 +59,18 @@ bool crazypod_frameclock_due(const struct crazypod_frameclock *clock, long now)
     return !TIME_BEFORE(now, clock->next_tick);
 }
 
+int crazypod_frameclock_wait_ticks(
+    const struct crazypod_frameclock *clock, long now)
+{
+    int32_t remaining;
+
+    if(!TIME_BEFORE(now, clock->next_tick))
+        return 0;
+    remaining = (int32_t)(
+        (uint32_t)clock->next_tick - (uint32_t)now);
+    return remaining > 0 ? (int)remaining : 0;
+}
+
 void crazypod_frameclock_schedule_next(struct crazypod_frameclock *clock,
                                        long now)
 {
@@ -88,15 +102,27 @@ void crazypod_present_init(long now)
     crazypod_frameclock_reset(&present_clock, now);
     present_initialized = true;
     home_interaction_active = false;
+    home_live_y1 = 0;
+    home_live_y2 = 0;
     present_pending = false;
     present_sync = PRESENT_SYNC_NONE;
     deferred_present_pending = false;
     memset(&present_diagnostics, 0, sizeof(present_diagnostics));
 }
 
-void crazypod_present_set_home_interaction(bool active)
+void crazypod_present_set_home_interaction(
+    bool active, int live_y1, int live_y2)
 {
     home_interaction_active = active;
+    home_live_y1 = live_y1;
+    home_live_y2 = live_y2;
+}
+
+static bool rect_is_home_live(int y1, int y2)
+{
+    return home_interaction_active &&
+        home_live_y2 > home_live_y1 &&
+        y1 >= home_live_y1 && y2 < home_live_y2;
 }
 
 static void set_present_rect(
@@ -209,11 +235,16 @@ static void queue_present_rect(
        next panel frame; ordinary dirt waits in a separate slot. */
     if(sync == PRESENT_SYNC_NONE &&
        present_sync != PRESENT_SYNC_NONE) {
-        merge_deferred_present_rect(x, y, x2, y2);
-        return;
+        /* The app-name strip rides the icon band's frame so the
+         * name never lags the selected icon while scrolling. */
+        if(!rect_is_home_live(y, y2)) {
+            merge_deferred_present_rect(x, y, x2, y2);
+            return;
+        }
     }
     if(sync != PRESENT_SYNC_NONE &&
-       present_sync == PRESENT_SYNC_NONE) {
+       present_sync == PRESENT_SYNC_NONE &&
+       !rect_is_home_live(present_y1, present_y2)) {
         merge_deferred_present_rect(
             present_x1, present_y1, present_x2, present_y2);
         set_present_rect(x, y, x2, y2, sync);
@@ -274,7 +305,7 @@ static bool crazypod_present_is_full(void)
         present_y2 == LCD_HEIGHT - 1;
 }
 
-void crazypod_present_now(void)
+static void submit_pending_present(bool force)
 {
     uint32_t duration_us;
     uint32_t started_us;
@@ -304,6 +335,32 @@ void crazypod_present_now(void)
         lcd_update_rect(present_x1, present_y1,
                         present_x2 - present_x1 + 1,
                         present_y2 - present_y1 + 1);
+    if(!submitted && force) {
+        /*
+         * A caller that must get this frame on the panel
+         * (the book loading page before a synchronous
+         * slice) cannot leave it queued behind a failed
+         * TE-synchronized submit: the deferred full frame
+         * would never be promoted while the UI thread is
+         * busy, freezing the panel on whatever strip was
+         * last pushed. Push unsynchronized instead; a
+         * possible tear beats a frozen screen. Halves
+         * avoid the exact-full path, which is the one
+         * that waits for a frame edge and can refuse.
+         */
+        if(full) {
+            lcd_update_rect(0, 0, LCD_WIDTH, LCD_HEIGHT / 2);
+            lcd_update_rect(
+                0, LCD_HEIGHT / 2,
+                LCD_WIDTH, LCD_HEIGHT - LCD_HEIGHT / 2);
+        }
+        else
+            lcd_update_rect(
+                present_x1, present_y1,
+                present_x2 - present_x1 + 1,
+                present_y2 - present_y1 + 1);
+        submitted = true;
+    }
     duration_us = crazypod_monotonic_usec() - started_us;
     if(!submitted) {
         ++present_diagnostics.sync_submit_failures;
@@ -336,6 +393,29 @@ void crazypod_present_now(void)
     promote_deferred_present();
 }
 
+void crazypod_present_now(void)
+{
+    submit_pending_present(false);
+}
+
+void crazypod_present_flush(void)
+{
+    int guard;
+
+    /*
+     * Drain the pending frame and anything deferred
+     * behind it (a synchronized band can own the first
+     * submit while a full loading frame waits in the
+     * deferred slot). One present_now only pushes the
+     * band and promotes the full frame; without draining,
+     * a following synchronous slice froze the panel on
+     * the band strip. Bounded: each submit consumes one
+     * queued frame and promotion happens at most once.
+     */
+    for(guard = 0; guard < 4 && present_pending; ++guard)
+        submit_pending_present(true);
+}
+
 void crazypod_present_tick(void)
 {
     long now = current_tick;
@@ -347,15 +427,25 @@ void crazypod_present_tick(void)
     /* While a finger remains on the Home wheel, ordinary LVGL dirt can
        continue to arrive from playback progress, status timers, or a frame
        queued just before the touch began. Keep it in the framebuffer until
-       release; only the TE-synchronized Home band may reach the panel. */
+       release; only the TE-synchronized Home band may reach the panel.
+       The app-name strip below the band is exempt so the name tracks
+       the selected icon instead of showing the previous app. */
     if(home_interaction_active && present_sync == PRESENT_SYNC_NONE &&
-       !crazypod_present_is_full())
+       !crazypod_present_is_full() &&
+       !rect_is_home_live(present_y1, present_y2))
         return;
 
     /* Full-screen updates bypass the software frame clock. The LCD driver
-       still waits for TE/FMARK when hardware synchronization is available. */
+       still waits for TE/FMARK when hardware synchronization is available.
+       Force the drain: if frame sync is unavailable, the exact-full
+       submit can refuse every retry, leaving the present sequence
+       stuck and a scene-transition overlay covering the new page
+       forever (the reader first frame froze this way while
+       background work kept running). The forced path falls back
+       to two unsynchronized halves; a possible tear beats a
+       permanently frozen panel. */
     if(crazypod_present_is_full()) {
-        crazypod_present_now();
+        crazypod_present_flush();
         crazypod_frameclock_reset(&present_clock, now);
         return;
     }

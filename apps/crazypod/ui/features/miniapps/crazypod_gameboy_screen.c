@@ -87,14 +87,48 @@ static void draw_frame(void)
 {
     const uint16_t *pixels = crazypod_gameboy_core_pixels();
     fb_data *target = crazypod_platform_display_framebuffer();
-    int x, y;
+    static fb_data expanded[240];
+    int group;
+    int y;
 
-    /* 1.5x nearest-neighbour, preserving the 10:9 game aspect ratio. */
-    memset(target, 0, LCD_WIDTH * LCD_HEIGHT * sizeof(*target));
-    for(y = 0; y < 216; ++y)
-        for(x = 0; x < 240; ++x)
-            target[(y + 12) * LCD_WIDTH + x + 40] =
-                pixels[(y * 2 / 3) * 160 + x * 2 / 3];
+    /* 1.5x nearest-neighbour, preserving the 10:9 game
+     * aspect ratio: 160x144 at (40,12) on the 320x240
+     * panel. The mapping x*2/3 has period 3, turning
+     * each source pair (s0,s1) into (s0,s0,s1), and rows
+     * repeat the same way, so expand each source row
+     * once and memcpy it to its destination rows. Only
+     * the black borders are cleared; the image area is
+     * fully overwritten either way. */
+    memset(target, 0, 12 * LCD_WIDTH * sizeof(*target));
+    memset(target + (12 + 216) * LCD_WIDTH, 0,
+           12 * LCD_WIDTH * sizeof(*target));
+    for(group = 0; group < 72; ++group) {
+        int repeat;
+
+        for(repeat = 0; repeat < 2; ++repeat) {
+            const uint16_t *source =
+                pixels + (group * 2 + repeat) * 160;
+            int x;
+
+            for(x = 0; x < 80; ++x) {
+                expanded[x * 3] = source[x * 2];
+                expanded[x * 3 + 1] = source[x * 2];
+                expanded[x * 3 + 2] = source[x * 2 + 1];
+            }
+            y = 12 + group * 3 + repeat * 2;
+            memcpy(target + y * LCD_WIDTH + 40, expanded,
+                   sizeof(expanded));
+            if(repeat == 0)
+                memcpy(target + (y + 1) * LCD_WIDTH + 40,
+                       expanded, sizeof(expanded));
+        }
+    }
+    for(y = 12; y < 12 + 216; ++y) {
+        memset(target + y * LCD_WIDTH, 0,
+               40 * sizeof(*target));
+        memset(target + y * LCD_WIDTH + 280, 0,
+               40 * sizeof(*target));
+    }
     lcd_update();
 }
 
@@ -180,6 +214,10 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     int selected = 0;
     bool paused = true, wait_release = true, save_failed = false;
     bool saved = false;
+    /* cpu_boost is reference counted: track this session's
+     * hold so pause can release it and cleanup never
+     * releases a hold it does not own. */
+    bool cpu_boosted = false;
     int old_audio_state = audio_status();
     struct mp3entry *track = audio_current_track();
     unsigned long old_elapsed = track != NULL ? track->elapsed : 0;
@@ -194,6 +232,7 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     audio_hard_stop();
     crazypod_audio_reserve_release();
     cpu_boost(true);
+    cpu_boosted = true;
     result = crazypod_gameboy_open(index, audio_submit);
     if(result != CRAZYPOD_GAMEBOY_OK)
         goto cleanup;
@@ -202,9 +241,24 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     mixer_channel_set_amplitude(PCM_MIXER_CHAN_PLAYBACK, MIX_AMP_UNITY);
     deadline = pause_tick = current_tick;
     draw_menu(selected, false);
+    /* The session starts in the pause menu: drop the boost
+     * until play actually resumes. */
+    cpu_boost(false);
+    cpu_boosted = false;
 
     for(;;) {
-        long event = button_get(false);
+        /* Paused: block for a key instead of polling at
+         * 100 Hz. The one-second timeout wake still
+         * refreshes the backlight and poweroff timers below,
+         * so the menu stays lit exactly as before; only the
+         * wake rate and the CPU boost change. While waiting
+         * for Center to be released (launch tap, pause hold)
+         * poll briefly so the release is noticed promptly
+         * and a quick first tap is not swallowed; that state
+         * ends as soon as the button comes up. */
+        long event = paused
+            ? button_get_w_tmo(wait_release ? HZ / 20 : HZ)
+            : button_get(false);
         int physical = button_status();
         int base = event & ~(BUTTON_REL | BUTTON_REPEAT);
         bool center_released = base == BUTTON_SELECT &&
@@ -256,13 +310,14 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
                     pulse_frames = 4;
                     crazypod_gameboy_core_clock_advance(
                         (uint32_t)(current_tick - pause_tick) / HZ);
+                    cpu_boost(true);
+                    cpu_boosted = true;
                     paused = false;
                     hold_since = 0;
                     deadline = current_tick;
                     draw_frame();
                 }
             }
-            sleep(1);
             continue;
         }
         if(physical & BUTTON_SELECT) {
@@ -275,6 +330,8 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
                 selected = 0;
                 game_audio_stop();
                 draw_menu(selected, save_failed);
+                cpu_boost(false);
+                cpu_boosted = false;
                 continue;
             }
         }
@@ -308,21 +365,28 @@ enum crazypod_gameboy_result crazypod_gameboy_screen_run(int index)
     if(paused && !saved)
         crazypod_gameboy_core_clock_advance(
             (uint32_t)(current_tick - pause_tick) / HZ);
-    if(!saved && !crazypod_gameboy_save())
+    if(!saved && !crazypod_gameboy_save() &&
+       result == CRAZYPOD_GAMEBOY_OK)
         result = CRAZYPOD_GAMEBOY_IO_ERROR;
 
 cleanup:
     game_audio_stop();
     crazypod_gameboy_close();
     mixer_set_frequency(old_frequency);
-    if(!crazypod_audio_reserve_acquire())
-        panicf("audio reserve after gameboy");
+    if(!crazypod_audio_reserve_acquire()) {
+        int attempt;
+
+        for(attempt = 0; attempt < 10 &&
+             !crazypod_audio_reserve_acquire(); ++attempt)
+            sleep(1);
+    }
     if(!started && (old_audio_state & AUDIO_STATUS_PLAY)) {
         audio_play(old_elapsed, old_offset);
         if(old_audio_state & AUDIO_STATUS_PAUSE)
             audio_pause();
     }
-    cpu_boost(false);
+    if(cpu_boosted)
+        cpu_boost(false);
     crazypod_videos_resume();
     crazypod_photos_resume();
     crazypod_artwork_resume();

@@ -53,5 +53,6 @@ int playlist_insert_track(struct playlist_info *playlist,
                           bool queued, bool sync);
 void playlist_start(int start_index, unsigned long elapsed,
                     unsigned long offset);
+void playlist_skip_entry(struct playlist_info *playlist, int steps);
 
 #endif

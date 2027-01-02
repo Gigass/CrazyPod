@@ -25,6 +25,31 @@ void crazypod_render_scheduler_configure(
         scheduler.host = *host;
 }
 
+/* The host is wired by composition config, a
+ * boot-deferred stage, while schedule/service entry
+ * points are reachable from the first main-loop
+ * iteration. Never dereference it unchecked: an
+ * unwired host reads as "no route available" and the
+ * pending work is dropped instead of crashing the UI
+ * thread under the lock screen. */
+static bool scheduler_route_available(void)
+{
+    return scheduler.host.route_available != NULL &&
+        scheduler.host.route_available();
+}
+
+static struct route_state *scheduler_current_route(void)
+{
+    return scheduler.host.current_route != NULL
+        ? scheduler.host.current_route() : NULL;
+}
+
+static void scheduler_render_route(void)
+{
+    if(scheduler.host.render_route != NULL)
+        scheduler.host.render_route(false);
+}
+
 void crazypod_render_scheduler_reset(void)
 {
     scheduler.rows_pending = false;
@@ -42,11 +67,16 @@ void crazypod_render_scheduler_refresh_rows(void)
     if(!scheduler.rows_pending)
         return;
     scheduler.rows_pending = false;
-    if(scheduler.host.route_available()) {
-        struct route_state *state = scheduler.host.current_route();
+    if(scheduler_route_available()) {
+        struct route_state *state = scheduler_current_route();
 
-        if(crazypod_menu_list_matches(state->route))
-            scheduler.host.refresh_menu_rows(state);
+        if(state != NULL &&
+           crazypod_menu_list_matches(state->route) &&
+           (scheduler.host.refresh_menu_rows == NULL ||
+            !scheduler.host.refresh_menu_rows(state)))
+            /* Structural change (empty, grew, shrank):
+             * incremental rows cannot represent it. */
+            scheduler_render_route();
     }
 }
 
@@ -60,16 +90,6 @@ void crazypod_render_scheduler_schedule_preview(long due)
 {
     scheduler.preview_due = due;
     scheduler.preview_pending = true;
-}
-
-void crazypod_render_scheduler_cancel_preview(void)
-{
-    scheduler.preview_pending = false;
-}
-
-bool crazypod_render_scheduler_route_pending(void)
-{
-    return scheduler.route_pending;
 }
 
 bool crazypod_render_scheduler_preview_pending(void)
@@ -98,6 +118,14 @@ int crazypod_render_scheduler_wait_ticks(long now)
     int wait = HZ > 0 ? HZ : 1;
     int pending_wait;
 
+    if(scheduler.rows_pending) {
+        /* Row refresh runs on the frame clock; without
+         * this the last scroll step could wait for the
+         * one-second static timeout before repainting. */
+        pending_wait = HZ / 50 > 0 ? HZ / 50 : 1;
+        if(pending_wait < wait)
+            wait = pending_wait;
+    }
     if(scheduler.route_pending) {
         pending_wait = wait_until(scheduler.route_due, now);
         if(pending_wait < wait)
@@ -108,7 +136,12 @@ int crazypod_render_scheduler_wait_ticks(long now)
         if(pending_wait < wait)
             wait = pending_wait;
     }
-    if(crazypod_preview_motion_media_refresh_pending()) {
+    if(crazypod_preview_motion_media_refresh_pending() &&
+       !scheduler.preview_pending) {
+        /* When a preview settle blocks the media refresh,
+         * the preview deadline above already governs the
+         * wake-up; counting the overdue media deadline
+         * too would spin the loop at 100 Hz until then. */
         pending_wait = wait_until(
             crazypod_preview_motion_media_due(), now);
         if(pending_wait < wait)
@@ -123,16 +156,24 @@ void crazypod_render_scheduler_service(long now)
 
     if(scheduler.route_pending &&
        !TIME_BEFORE(now, scheduler.route_due)) {
-        if(scheduler.host.route_available())
-            scheduler.host.render_route(false);
-        else
-            scheduler.route_pending = false;
+        /* Consume the request before rendering: the
+         * wired render resets the scheduler itself, but
+         * an unwired render_route is a no-op here and
+         * leaving route_pending set would keep
+         * blocked() true and the wait at one tick,
+         * spinning the main loop on a static screen.
+         * Clearing first also preserves a route render
+         * scheduled re-entrantly by the render. */
+        scheduler.route_pending = false;
+        if(scheduler_route_available())
+            scheduler_render_route();
     }
     if(scheduler.preview_pending &&
        !TIME_BEFORE(now, scheduler.preview_due)) {
-        if(scheduler.host.route_available()) {
-            state = scheduler.host.current_route();
-            if(crazypod_menu_list_matches(state->route)) {
+        if(scheduler_route_available()) {
+            state = scheduler_current_route();
+            if(state != NULL &&
+               crazypod_menu_list_matches(state->route)) {
                 scheduler.preview_pending = false;
                 if(crazypod_menu_preview_motion_ready() &&
                    crazypod_preview_motion_has_content())
@@ -151,15 +192,17 @@ void crazypod_render_scheduler_service(long now)
        TIME_BEFORE(
            now, crazypod_preview_motion_media_due()))
         return;
-    if(scheduler.host.route_available()) {
-        state = scheduler.host.current_route();
-        if(crazypod_menu_list_matches(state->route) &&
+    if(scheduler_route_available()) {
+        state = scheduler_current_route();
+        if(state != NULL &&
+           crazypod_menu_list_matches(state->route) &&
            !scheduler.preview_pending &&
            !crazypod_preview_motion_active()) {
             crazypod_preview_motion_clear_media_refresh();
             crazypod_menu_preview_render(state, false);
         }
-        else if(!crazypod_menu_list_matches(state->route))
+        else if(state == NULL ||
+                !crazypod_menu_list_matches(state->route))
             crazypod_preview_motion_clear_media_refresh();
     }
     else

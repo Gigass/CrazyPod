@@ -27,7 +27,9 @@ struct crazypod_now_playing_overlay_host {
         int width, int height, void *context);
     void (*notify)(const char *message, bool success);
     void (*teardown_complete)(void *context);
-    void (*render)(void *context);
+    /* Returns true when the route render actually ran,
+     * so dismiss can skip its intermediate refresh. */
+    bool (*render)(void *context);
     void *context;
 };
 
@@ -82,8 +84,6 @@ void crazypod_now_playing_navigation_configure(
     const struct crazypod_now_playing_navigation_host *host);
 void crazypod_now_playing_navigation_initialize(void);
 void crazypod_now_playing_request_open(void);
-int crazypod_now_playing_artwork_slot(
-    const struct crazypod_track *track);
 void crazypod_now_playing_artwork_sync(void);
 void crazypod_now_playing_artwork_set_source_size(int source_size);
 const lv_image_dsc_t *crazypod_now_playing_artwork_committed(
@@ -100,6 +100,11 @@ void crazypod_now_playing_feature_update_playback(
     uint32_t elapsed_ms, uint32_t length_ms);
 
 void crazypod_now_playing_theme_prepare(void);
+/* Re-resolve the active theme after a deferred package
+ * scan completes: a theme installed by that scan becomes
+ * usable without a reboot, and one that is still absent
+ * is dropped definitively. */
+void crazypod_now_playing_theme_catalog_changed(void);
 int crazypod_now_playing_theme_choice_count(void);
 const char *crazypod_now_playing_theme_choice_title(int index);
 bool crazypod_now_playing_theme_choice_current(int index);

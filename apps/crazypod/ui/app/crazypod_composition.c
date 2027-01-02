@@ -32,6 +32,7 @@
 #include "crazypod_playback.h"
 #include "crazypod_route_actions.h"
 #include "crazypod_route_renderer.h"
+#include "crazypod_scene_transition.h"
 
 static struct crazypod_composition_host host;
 
@@ -104,12 +105,14 @@ static lv_obj_t *now_overlay_underlay(
     return crazypod_desktop_native_create_modal_underlay(parent);
 }
 
-static void now_overlay_render(void *context)
+static bool now_overlay_render(void *context)
 {
     (void)context;
-    if(route_available() &&
-       current_route()->route == MUSIC_ROUTE_NOW_PLAYING)
-        host.render(false);
+    if(!route_available() ||
+       current_route()->route != MUSIC_ROUTE_NOW_PLAYING)
+        return false;
+    host.render(false);
+    return true;
 }
 
 static void now_overlay_teardown_complete(void *context)
@@ -182,11 +185,13 @@ static void books_foreground(void)
     crazypod_status_bar_foreground(1);
 }
 
-static void books_push_reader(int index)
+static bool books_push_reader(int index)
 {
+    if(!crazypod_route_actions_push_selected(
+           BOOKS_ROUTE_READER, index, 0))
+        return false;
     crazypod_books_feature_enter_reader(host.now());
-    crazypod_route_actions_push_selected(
-        BOOKS_ROUTE_READER, index, 0);
+    return true;
 }
 
 void crazypod_composition_configure(
@@ -214,6 +219,7 @@ void crazypod_composition_configure(
         .metadata_font = new_host->metadata_font,
         .item_count = new_host->item_count,
         .item_title = new_host->item_title,
+        .item_detail = new_host->item_detail,
         .item_is_current = new_host->item_is_current,
         .render_artwork = new_host->render_artwork,
         .boost = new_host->boost,
@@ -278,9 +284,13 @@ void crazypod_composition_configure(
             crazypod_books_feature_ink_colors(),
         .set_status_palette = books_palette,
         .status_foreground = books_foreground,
-        .present = crazypod_present_now,
+        /* Loading/progress frames must drain onto the
+         * panel, not queue behind a synchronized band. */
+        .present = crazypod_present_flush,
+        .finish_transition = crazypod_scene_transition_finish,
         .render_route = new_host->render,
         .push_reader = books_push_reader,
+        .now = new_host->now,
     };
     const struct crazypod_music_library_host music = {
         .parent = crazypod_shell_product_content(),

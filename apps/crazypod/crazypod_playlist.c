@@ -19,8 +19,11 @@
 
 static int queue_storage_handle;
 static int queue_capacity;
-static char (*queue_paths)[MAX_PATH];
+/* Each path is stored once, in original (unshuffled) order. The play
+ * order is an index array into it, so shuffling swaps ints instead of
+ * copying MAX_PATH rows and queue_replace copies every path once. */
 static char (*original_paths)[MAX_PATH];
+static int *queue_order;
 static int queue_length;
 static int queue_index;
 static bool queue_started;
@@ -28,7 +31,38 @@ static bool queue_shuffle;
 static uint32_t shuffle_state = 0x43505f36;
 static unsigned queue_generation;
 static struct playlist_info queue_info;
+static crazypod_queue_audio_hook queue_audio_hook;
 static void queue_set_shuffle_locked(bool enabled);
+
+void crazypod_queue_set_audio_hook(crazypod_queue_audio_hook hook)
+{
+    queue_audio_hook = hook;
+}
+
+/* Runs the audio sends for a queue change, on the playback command
+ * thread when a hook is registered so the caller never waits on the
+ * audio thread. The queue contents are already updated either way. */
+static void queue_audio_action(
+    enum crazypod_queue_audio_action action,
+    unsigned long elapsed, unsigned long offset)
+{
+    if(queue_audio_hook != NULL) {
+        queue_audio_hook(action, elapsed, offset);
+        return;
+    }
+    if(action != CRAZYPOD_QUEUE_AUDIO_PLAY)
+        audio_stop();
+    if(action != CRAZYPOD_QUEUE_AUDIO_STOP) {
+        audio_play(elapsed, offset);
+        audio_resume();
+    }
+}
+
+/* Play-order path for a queue index. Caller holds the queue mutex. */
+static const char *queue_path_at(int index)
+{
+    return original_paths[queue_order[index]];
+}
 
 static void queue_lock(void)
 {
@@ -42,9 +76,10 @@ static void queue_unlock(void)
 
 static bool queue_storage_reserve(int required)
 {
-    char (*new_paths)[MAX_PATH];
     char (*new_original_paths)[MAX_PATH];
-    size_t row_bytes = sizeof(*queue_paths);
+    int *new_order;
+    size_t row_bytes = sizeof(*original_paths);
+    size_t order_bytes;
     size_t bytes;
     int new_capacity;
     int new_handle;
@@ -52,7 +87,8 @@ static bool queue_storage_reserve(int required)
     if(required <= queue_capacity)
         return true;
     if(required <= 0 ||
-       (size_t)required > SIZE_MAX / row_bytes / 2)
+       (size_t)required >
+           SIZE_MAX / (row_bytes + sizeof(int)))
         return false;
 
     new_capacity = queue_capacity > 0 ? queue_capacity : 64;
@@ -63,18 +99,23 @@ static bool queue_storage_reserve(int required)
         }
         new_capacity *= 2;
     }
-    bytes = (size_t)new_capacity * row_bytes * 2;
+    /* Order array first so it stays int-aligned ahead of the rows. */
+    order_bytes = (size_t)new_capacity * sizeof(int);
+    bytes = order_bytes + (size_t)new_capacity * row_bytes;
     new_handle = core_alloc(bytes);
     if(new_handle <= 0)
         return false;
     core_pin(new_handle);
-    new_paths = core_get_data(new_handle);
-    new_original_paths = new_paths + new_capacity;
+    new_order = core_get_data(new_handle);
+    new_original_paths = (char (*)[MAX_PATH])
+        ((char *)new_order + order_bytes);
     if(queue_length > 0) {
-        queue_paths = core_get_data(queue_storage_handle);
-        original_paths = queue_paths + queue_capacity;
-        memcpy(new_paths, queue_paths,
-               (size_t)queue_length * row_bytes);
+        queue_order = core_get_data(queue_storage_handle);
+        original_paths = (char (*)[MAX_PATH])
+            ((char *)queue_order +
+             (size_t)queue_capacity * sizeof(int));
+        memcpy(new_order, queue_order,
+               (size_t)queue_length * sizeof(int));
         memcpy(new_original_paths, original_paths,
                (size_t)queue_length * row_bytes);
     }
@@ -84,7 +125,7 @@ static bool queue_storage_reserve(int required)
     }
     queue_storage_handle = new_handle;
     queue_capacity = new_capacity;
-    queue_paths = new_paths;
+    queue_order = new_order;
     original_paths = new_original_paths;
     return true;
 }
@@ -115,9 +156,14 @@ static uint32_t next_random(void)
 
 static void copy_path(char *destination, const char *source)
 {
+    size_t length = 0;
+
     if(source == NULL)
         source = "";
-    snprintf(destination, MAX_PATH, "%s", source);
+    while(length + 1 < MAX_PATH && source[length] != '\0')
+        ++length;
+    memcpy(destination, source, length);
+    destination[length] = '\0';
 }
 
 static bool path_is_disabled_ipod_music(const char *path)
@@ -137,7 +183,7 @@ void playlist_init(void)
         queue_storage_handle = core_free(queue_storage_handle);
     }
     queue_capacity = 0;
-    queue_paths = NULL;
+    queue_order = NULL;
     original_paths = NULL;
     memset(&queue_info, 0, sizeof(queue_info));
     mutex_init(&queue_info.mutex);
@@ -161,7 +207,6 @@ int playlist_create(const char *dir, const char *file)
 {
     (void)dir;
     (void)file;
-    audio_stop();
     queue_lock();
     queue_length = 0;
     queue_index = 0;
@@ -172,6 +217,7 @@ int playlist_create(const char *dir, const char *file)
     ++queue_generation;
     queue_unlock();
     iap_on_tracks_count(0);
+    queue_audio_action(CRAZYPOD_QUEUE_AUDIO_STOP, 0, 0);
     return 0;
 }
 
@@ -201,13 +247,21 @@ int playlist_insert_track(struct playlist_info *playlist, const char *filename,
     else
         insert_at = queue_length;
 
-    for(i = queue_length; i > insert_at; --i) {
-        copy_path(queue_paths[i], queue_paths[i - 1]);
-        copy_path(original_paths[i], original_paths[i - 1]);
+    /* The new track joins the original order at the same position,
+     * matching the previous two-array layout. */
+    memmove(&original_paths[insert_at + 1],
+            &original_paths[insert_at],
+            (size_t)(queue_length - insert_at) *
+                sizeof(original_paths[0]));
+    memmove(&queue_order[insert_at + 1],
+            &queue_order[insert_at],
+            (size_t)(queue_length - insert_at) * sizeof(int));
+    for(i = 0; i <= queue_length; ++i) {
+        if(i != insert_at && queue_order[i] >= insert_at)
+            ++queue_order[i];
     }
-
-    copy_path(queue_paths[insert_at], filename);
     copy_path(original_paths[insert_at], filename);
+    queue_order[insert_at] = insert_at;
     ++queue_length;
     count = queue_length;
     queue_info.amount = queue_length;
@@ -229,9 +283,14 @@ const char *playlist_peek(int steps, char *buffer, size_t buffer_size)
         return NULL;
     }
 
-    path = queue_paths[index];
+    path = queue_path_at(index);
     if(buffer != NULL && buffer_size > 0) {
-        snprintf(buffer, buffer_size, "%s", path);
+        size_t length = strlen(path);
+
+        if(length >= buffer_size)
+            length = buffer_size - 1;
+        memcpy(buffer, path, length);
+        buffer[length] = '\0';
         queue_unlock();
         return buffer;
     }
@@ -294,9 +353,19 @@ void playlist_skip_entry(struct playlist_info *playlist, int steps)
         return;
     }
 
-    for(i = index; i + 1 < queue_length; ++i) {
-        copy_path(queue_paths[i], queue_paths[i + 1]);
-        copy_path(original_paths[i], original_paths[i + 1]);
+    {
+        int removed = queue_order[index];
+
+        memmove(&queue_order[index], &queue_order[index + 1],
+                (size_t)(queue_length - index - 1) * sizeof(int));
+        memmove(&original_paths[removed],
+                &original_paths[removed + 1],
+                (size_t)(queue_length - removed - 1) *
+                    sizeof(original_paths[0]));
+        for(i = 0; i + 1 < queue_length; ++i) {
+            if(queue_order[i] > removed)
+                --queue_order[i];
+        }
     }
 
     --queue_length;
@@ -324,8 +393,7 @@ int playlist_update_resume_info(const struct mp3entry *id3)
     return 0;
 }
 
-void playlist_start(int start_index, unsigned long elapsed,
-                    unsigned long offset)
+static bool queue_start_prepare(int start_index)
 {
     int index;
 
@@ -333,7 +401,7 @@ void playlist_start(int start_index, unsigned long elapsed,
     index = normalize_index(start_index, false);
     if(index < 0) {
         queue_unlock();
-        return;
+        return false;
     }
 
     queue_index = index;
@@ -341,8 +409,27 @@ void playlist_start(int start_index, unsigned long elapsed,
     queue_info.index = index;
     queue_info.started = true;
     queue_unlock();
-    audio_play(elapsed, offset);
-    audio_resume();
+    return true;
+}
+
+void playlist_start(int start_index, unsigned long elapsed,
+                    unsigned long offset)
+{
+    /* Index updates synchronously for optimistic UI; the audio sends
+     * run on the playback command thread via the hook. */
+    if(queue_start_prepare(start_index))
+        queue_audio_action(
+            CRAZYPOD_QUEUE_AUDIO_PLAY, elapsed, offset);
+}
+
+void crazypod_queue_start_now(int start_index,
+                              unsigned long elapsed,
+                              unsigned long offset)
+{
+    if(queue_start_prepare(start_index)) {
+        audio_play(elapsed, offset);
+        audio_resume();
+    }
 }
 
 int playlist_amount(void)
@@ -378,7 +465,7 @@ int playlist_get_track_info(
         return -1;
     }
     memset(info, 0, sizeof(*info));
-    copy_path(info->filename, queue_paths[index]);
+    copy_path(info->filename, queue_path_at(index));
     info->index = index;
     info->display_index = index + 1;
     queue_unlock();
@@ -427,7 +514,6 @@ static bool queue_replace(const char *const *paths, int count,
 
     if(count < 0 || (count > 0 && paths == NULL))
         return false;
-    audio_stop();
     queue_lock();
     previous_shuffle = queue_shuffle;
     previous_shuffle_state = shuffle_state;
@@ -451,8 +537,8 @@ static bool queue_replace(const char *const *paths, int count,
     queue_started = false;
 
     for(i = 0; i < count; ++i) {
-        copy_path(queue_paths[i], paths[i]);
         copy_path(original_paths[i], paths[i]);
+        queue_order[i] = i;
     }
 
     queue_length = count;
@@ -463,7 +549,7 @@ static bool queue_replace(const char *const *paths, int count,
     if(start_index < 0 || start_index >= queue_length)
         start_index = 0;
     if(queue_length > 0 && preserve_selected)
-        copy_path(selected, queue_paths[start_index]);
+        copy_path(selected, original_paths[start_index]);
     else
         selected[0] = '\0';
 
@@ -472,7 +558,7 @@ static bool queue_replace(const char *const *paths, int count,
 
     if(queue_shuffle && preserve_selected) {
         for(i = 0; i < queue_length; ++i) {
-            if(strcmp(queue_paths[i], selected) == 0) {
+            if(strcmp(queue_path_at(i), selected) == 0) {
                 start_index = i;
                 break;
             }
@@ -489,10 +575,10 @@ static bool queue_replace(const char *const *paths, int count,
     queue_unlock();
     iap_on_tracks_count(count);
     iap_on_shuffle_state(crazypod_queue_shuffle());
-    if(start_playback) {
-        audio_play(0, 0);
-        audio_resume();
-    }
+    queue_audio_action(
+        start_playback ? CRAZYPOD_QUEUE_AUDIO_STOP_AND_PLAY
+                       : CRAZYPOD_QUEUE_AUDIO_STOP,
+        0, 0);
     return true;
 }
 
@@ -533,8 +619,8 @@ bool crazypod_queue_restore_add(const char *path)
         queue_unlock();
         return false;
     }
-    copy_path(queue_paths[queue_length], path);
     copy_path(original_paths[queue_length], path);
+    queue_order[queue_length] = queue_length;
     ++queue_length;
     queue_info.amount = queue_length;
     added = true;
@@ -582,7 +668,13 @@ bool crazypod_queue_copy_path(int index, char *buffer,
     buffer[0] = '\0';
     queue_lock();
     if(index >= 0 && index < queue_length) {
-        snprintf(buffer, buffer_size, "%s", queue_paths[index]);
+        const char *path = queue_path_at(index);
+        size_t length = strlen(path);
+
+        if(length >= buffer_size)
+            length = buffer_size - 1;
+        memcpy(buffer, path, length);
+        buffer[length] = '\0';
         copied = true;
     }
     queue_unlock();
@@ -591,7 +683,7 @@ bool crazypod_queue_copy_path(int index, char *buffer,
 
 static void queue_set_shuffle_locked(bool enabled)
 {
-    char current[MAX_PATH];
+    int current;
     int i;
 
     if(queue_length <= 0) {
@@ -600,24 +692,26 @@ static void queue_set_shuffle_locked(bool enabled)
         return;
     }
 
-    copy_path(current, queue_paths[queue_index]);
+    /* Track the current entry by original index so duplicate paths
+     * keep pointing at the same queue entry across the reorder. */
+    current = queue_order[queue_index];
 
     if(enabled) {
         for(i = queue_length - 1; i > 0; --i) {
             int candidate = (int)(next_random() % (uint32_t)(i + 1));
-            char temporary[MAX_PATH];
-            copy_path(temporary, queue_paths[i]);
-            copy_path(queue_paths[i], queue_paths[candidate]);
-            copy_path(queue_paths[candidate], temporary);
+            int temporary = queue_order[i];
+
+            queue_order[i] = queue_order[candidate];
+            queue_order[candidate] = temporary;
         }
     }
     else {
         for(i = 0; i < queue_length; ++i)
-            copy_path(queue_paths[i], original_paths[i]);
+            queue_order[i] = i;
     }
 
     for(i = 0; i < queue_length; ++i) {
-        if(strcmp(queue_paths[i], current) == 0) {
+        if(queue_order[i] == current) {
             queue_index = i;
             break;
         }
@@ -653,7 +747,9 @@ void crazypod_queue_set_repeat(int repeat_mode)
         repeat_mode = REPEAT_OFF;
     queue_lock();
     global_settings.repeat_mode = repeat_mode;
-    ++queue_generation;
+    /* Repeat does not change queue contents: no generation bump, so
+     * state saving only rewrites the small state file. Callers mark
+     * the state dirty. */
     queue_unlock();
     iap_on_repeat_state(repeat_mode);
 }

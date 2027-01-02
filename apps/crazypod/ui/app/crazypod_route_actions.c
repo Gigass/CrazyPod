@@ -100,29 +100,30 @@ static bool push_route_state(
     return true;
 }
 
-void crazypod_route_actions_push_selected(
+bool crazypod_route_actions_push_selected(
     enum crazypod_route route, int group, int selected)
 {
     if(route == SETTINGS_ROUTE_MAIN_MENU_ACTIONS) {
         crazypod_choice_coordinator_show(
             CRAZYPOD_CHOICE_MAIN_MENU_ITEM_ACTIONS,
             group, selected);
-        return;
+        return true;
     }
     if(route == DIY_ROUTE_NOW_PLAYING_THEMES) {
         crazypod_choice_coordinator_show(
             CRAZYPOD_CHOICE_NOW_PLAYING_THEME,
             0, selected);
-        return;
+        return true;
     }
     if(crazypod_choice_coordinator_route_should_overlay(route)) {
         crazypod_choice_coordinator_show_route(
             route, group, selected);
-        return;
+        return true;
     }
     if(!push_route_state(route, group, selected))
-        return;
+        return false;
     transaction_render(true);
+    return true;
 }
 
 void crazypod_route_actions_push(
@@ -178,6 +179,24 @@ bool crazypod_route_actions_confirm_photos(
 
 void crazypod_route_actions_pop(void)
 {
+    if(crazypod_ui_routes_depth() > 0 &&
+       current_route()->route == BOOKS_ROUTE_READER)
+        crazypod_books_feature_flush_progress();
+    /* Leaving the books pages flushes the debounced
+     * catalog (and any progress) in one merged write;
+     * moving between books routes keeps coalescing. */
+    if(crazypod_ui_routes_depth() > 0 &&
+       current_route()->route >= BOOKS_ROUTE_MENU &&
+       current_route()->route <= BOOKS_ROUTE_INFO) {
+        struct route_state *parent =
+            crazypod_ui_routes_at(
+                crazypod_ui_routes_depth() - 2);
+
+        if(parent == NULL ||
+           parent->route < BOOKS_ROUTE_MENU ||
+           parent->route > BOOKS_ROUTE_INFO)
+            crazypod_books_feature_flush_progress();
+    }
     if(crazypod_ui_routes_depth() > 0 &&
        current_route()->route == MUSIC_ROUTE_NOW_PLAYING)
         crazypod_now_playing_theme_close();
@@ -246,45 +265,11 @@ static void play_selected_track(struct route_state *state)
     }
 }
 
-void crazypod_route_actions_begin_note(
-    uint32_t id, bool resume_draft)
-{
-    crazypod_notes_feature_begin_editor(id, resume_draft);
-    crazypod_route_actions_push_selected(
-        NOTES_ROUTE_COMPOSER, -1, 0);
-}
-
 static void open_note_reader(uint32_t id)
 {
     crazypod_notes_feature_load_reader(id);
     crazypod_route_actions_push_selected(
         NOTES_ROUTE_READER, (int)id, 0);
-}
-
-bool crazypod_route_actions_note_dirty(void)
-{
-    return crazypod_notes_feature_editor_dirty();
-}
-
-void crazypod_route_actions_service_notes(void)
-{
-    crazypod_notes_feature_service_editor();
-}
-
-static void commit_note_editor(void)
-{
-    bool transaction = overlay_dispatch;
-    uint32_t id = crazypod_notes_feature_commit_editor();
-
-    if(id == 0) {
-        transaction_failed();
-        return;
-    }
-    crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-    open_note_reader(id);
-    if(!transaction)
-        crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, current_tick, false);
 }
 
 static void begin_calendar_editor(uint32_t id, int date)
@@ -437,13 +422,6 @@ static void preset_deleted(void)
     transaction_render(false);
 }
 
-static void pop_note_composer(void)
-{
-    crazypod_route_actions_pop();
-    if(current_route()->route == NOTES_ROUTE_COMPOSER)
-        crazypod_route_actions_pop();
-}
-
 static void action_pop(void)
 {
     bool renamed = current_route() != NULL &&
@@ -457,22 +435,6 @@ static void action_pop(void)
     if(renamed)
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Saved"), true, current_tick, false);
-}
-
-static bool transition_needs_receipt(
-    const struct route_state *state)
-{
-    return state != NULL &&
-        ((state->route == NOTES_ROUTE_EXIT_ACTIONS &&
-          (state->selected == 0 || state->selected == 1)) ||
-         (state->route == NOTES_ROUTE_ACTIONS &&
-          state->selected == 2));
-}
-
-static void reset_open_note_reader(uint32_t id)
-{
-    crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
-    open_note_reader(id);
 }
 
 static bool activate_music(
@@ -544,15 +506,8 @@ static bool activate_domain(
     if(feature->id == CRAZYPOD_FEATURE_NOTES) {
         const struct crazypod_notes_activation_host actions = {
             .render = transaction_render,
-            .operation_failed = transaction_failed,
             .push = crazypod_route_actions_push,
-            .pop = action_pop,
-            .pop_composer = pop_note_composer,
-            .open_composer =
-                crazypod_route_actions_begin_note,
             .open_reader = open_note_reader,
-            .reset_open_reader = reset_open_note_reader,
-            .commit_editor = commit_note_editor,
         };
 
         return crazypod_notes_feature_activate(
@@ -653,6 +608,28 @@ static bool activate_customize(struct route_state *state)
         state, &actions);
 }
 
+/* Catalogs shrink under a preserved selection
+ * (unfavorite, delete, rescan): clamp at every entry
+ * point so activation never acts out of range and a
+ * row is always selected. */
+static void clamp_selected(struct route_state *state)
+{
+    int count;
+
+    if(state == NULL || host.item_count == NULL)
+        return;
+    count = host.item_count(state);
+    if(count <= 0) {
+        if(state->selected < 0)
+            state->selected = 0;
+        return;
+    }
+    if(state->selected < 0)
+        state->selected = 0;
+    if(state->selected >= count)
+        state->selected = count - 1;
+}
+
 void crazypod_route_actions_activate(long now)
 {
     struct route_state *state = current_route();
@@ -660,6 +637,7 @@ void crazypod_route_actions_activate(long now)
 
     if(state == NULL)
         return;
+    clamp_selected(state);
     if(state->route == SETTINGS_ROUTE_MAIN_MENU &&
        crazypod_settings_feature_main_menu_reordering()) {
         enum crazypod_app_id id =
@@ -713,6 +691,7 @@ void crazypod_route_actions_activate_overlay_state(
     if(source == NULL)
         return;
     state = *source;
+    clamp_selected(&state);
     overlay_dispatch = true;
     overlay_changed = false;
     overlay_transition = false;
@@ -729,39 +708,25 @@ void crazypod_route_actions_activate_overlay_state(
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Failed"), false, now, false);
     }
-    else if(overlay_transition &&
-            transition_needs_receipt(&state)) {
-        crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
-    }
     else if(overlay_transition) {
         crazypod_choice_coordinator_dismiss(false);
         host.render(true);
     }
     else if(overlay_changed) {
-        if(state.route == NOTES_ROUTE_DELETED_ACTIONS) {
-            struct route_state *parent = current_route();
-            int count = parent != NULL
-                ? host.item_count(parent) : 0;
-
-            if(parent != NULL &&
-               parent->route == NOTES_ROUTE_DELETED &&
-               parent->selected >= count)
-                parent->selected = count > 0 ? count - 1 : 0;
-        }
         crazypod_choice_coordinator_show_receipt(
             CP_TR("Saved"), true, now, true);
     }
 }
 
-void crazypod_route_actions_move(int direction, long now)
+bool crazypod_route_actions_move(int direction, long now)
 {
     struct route_state *state = current_route();
     int count;
     int next;
 
     if(state == NULL)
-        return;
+        return false;
+    clamp_selected(state);
     if(state->route == SETTINGS_ROUTE_MAIN_MENU &&
        crazypod_settings_feature_main_menu_reordering()) {
         int step = direction < 0 ? -1 : 1;
@@ -778,19 +743,17 @@ void crazypod_route_actions_move(int direction, long now)
             state->selected = crazypod_apps_order_index(id);
             host.render(false);
         }
-        return;
+        return changed;
     }
     count = host.item_count(state);
-    if(crazypod_choice_coordinator_visible()) {
-        crazypod_choice_coordinator_move(direction);
-        return;
-    }
+    if(crazypod_choice_coordinator_visible())
+        return crazypod_choice_coordinator_move(direction);
     if(state->route == MUSIC_ROUTE_NOW_PLAYING) {
         if(crazypod_now_playing_overlay_visible())
             crazypod_now_playing_overlay_move(direction);
         else
             crazypod_now_playing_adjust_volume(direction);
-        return;
+        return true;
     }
     if(state->route == PHOTOS_ROUTE_DETAIL) {
         if(crazypod_ui_routes_depth() > 1) {
@@ -812,20 +775,23 @@ void crazypod_route_actions_move(int direction, long now)
                             parent, parent->selected);
                     state->selected = 0;
                     crazypod_photos_feature_open_detail(100);
+                    host.render(false);
+                    return true;
                 }
             }
         }
         host.render(false);
-        return;
+        return false;
     }
     if(count <= 0)
-        return;
+        return false;
     host.boost(HZ / 3);
     if(state->route == MUSIC_ROUTE_ALBUM_FLOW) {
         next = crazypod_coverflow_step(direction);
-        if(next != state->selected)
-            state->selected = next;
-        return;
+        if(next == state->selected)
+            return false;
+        state->selected = next;
+        return true;
     }
     next = state->selected + direction;
     if(next < 0)
@@ -833,22 +799,26 @@ void crazypod_route_actions_move(int direction, long now)
     if(next >= count)
         next = count - 1;
     if(next == state->selected)
-        return;
+        return false;
     state->selected = next;
     if(crazypod_menu_preview_is_skeuomorphic_route(
            state->route))
         crazypod_preview_motion_set_direction(direction);
     if(state->route == MUSIC_ROUTE_SEARCH) {
         crazypod_render_scheduler_schedule_rows();
-        return;
+        return true;
     }
     if(crazypod_menu_list_matches(state->route)) {
         crazypod_render_scheduler_schedule_rows();
-        crazypod_render_scheduler_schedule_preview(
-            now + PREVIEW_SETTLE_TICKS);
+        if((int)state->route <=
+               (int)MUSIC_ROUTE_NOW_PLAYING ||
+           state->route == CALENDAR_ROUTE_TITLE_EDITOR)
+            crazypod_render_scheduler_schedule_preview(
+                now + PREVIEW_SETTLE_TICKS);
     }
     else
         crazypod_render_scheduler_schedule_route(now);
+    return true;
 }
 
 bool crazypod_route_actions_alpha_jump(
@@ -870,8 +840,11 @@ bool crazypod_route_actions_alpha_jump(
         crazypod_preview_motion_set_direction(direction);
     if(crazypod_menu_list_matches(state->route)) {
         crazypod_render_scheduler_schedule_rows();
-        crazypod_render_scheduler_schedule_preview(
-            now + PREVIEW_SETTLE_TICKS);
+        if((int)state->route <=
+               (int)MUSIC_ROUTE_NOW_PLAYING ||
+           state->route == CALENDAR_ROUTE_TITLE_EDITOR)
+            crazypod_render_scheduler_schedule_preview(
+                now + PREVIEW_SETTLE_TICKS);
     }
     else
         crazypod_render_scheduler_schedule_route(now);

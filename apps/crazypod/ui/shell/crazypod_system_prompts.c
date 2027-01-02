@@ -17,7 +17,12 @@
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
 #include "../../crazypod_music.h"
+#include "../../crazypod_icons.h"
+#include "../../crazypod_lyrics.h"
+#include "../../crazypod_wallpaper.h"
+#include "../presentation/crazypod_glass_slots.h"
 #include "../../crazypod_organizer.h"
+#include "../../miniapps/crazypod_miniapp_storage.h"
 #include "../../crazypod_photos.h"
 #include "../../crazypod_screen_recording.h"
 #include "../../crazypod_state.h"
@@ -50,6 +55,15 @@ static struct {
 } prompts;
 
 static void dismissed(void);
+
+/* The host is wired before the main loop starts, but
+ * never dereference it unchecked: a NULL now() here
+ * crashed the UI thread under the lock screen when
+ * composition config was boot-deferred. */
+static long prompts_now(void)
+{
+    return prompts.host.now != NULL ? prompts.host.now() : 0;
+}
 
 static void before_show(void)
 {
@@ -116,13 +130,15 @@ static void dismissed(void)
 
 static void execute(enum shutdown_type type)
 {
-    (void)crazypod_screen_recording_stop(prompts.host.now());
+    (void)crazypod_screen_recording_stop(prompts_now());
     if(crazypod_miniapps_feature_is_open()) {
         crazypod_miniapps_feature_reset_input();
         crazypod_miniapps_feature_close();
     }
     /* Save first so the resume position still reflects live playback. */
     crazypod_state_save(true);
+    /* Latest reading progress must survive reboot/power-off. */
+    (void)crazypod_books_flush_progress();
     /* shutdown_hw() skips audio_stop() on iPod 6G and then waits for the
      * disk to spin down. While the audio thread keeps buffering from the
      * disk that wait never ends, freezing the device. */
@@ -265,7 +281,7 @@ bool crazypod_system_prompts_handle_power_hold(long button)
 {
     configure_power();
     return crazypod_power_prompt_handle_play_hold(
-        button, prompts.host.now(), POWER_HOLD_TICKS);
+        button, prompts_now(), POWER_HOLD_TICKS);
 }
 
 void crazypod_system_prompts_begin_power_hold(long start_tick)
@@ -277,14 +293,9 @@ void crazypod_system_prompts_begin_power_hold(long start_tick)
 void crazypod_system_prompts_tick(void)
 {
     crazypod_power_prompt_tick(
-        prompts.host.now(), POWER_HOLD_TICKS);
+        prompts_now(), POWER_HOLD_TICKS);
     if(crazypod_power_prompt_hold_feedback_visible())
         crazypod_coverflow_set_compositing_suspended(true);
-}
-
-void crazypod_system_prompts_dismiss_power(void)
-{
-    crazypod_power_prompt_dismiss();
 }
 
 #ifdef SIMULATOR
@@ -365,14 +376,15 @@ void crazypod_system_prompts_usb_extracted(unsigned request)
 void crazypod_system_prompts_usb_connected(intptr_t data)
 {
     crazypod_headphone_popup_dismiss(false);
-    (void)crazypod_screen_recording_stop(prompts.host.now());
+    (void)crazypod_screen_recording_stop(prompts_now());
     /*
      * The host may replace any storage-backed catalog while it owns mass
      * storage. Drop every product route now so stale numeric selections
      * cannot target a different book, contact or calendar event afterward.
      * close_product() is a no-op when Home is already visible.
      */
-    prompts.host.close_product();
+    if(prompts.host.close_product != NULL)
+        prompts.host.close_product();
     if(crazypod_miniapps_feature_is_open()) {
         crazypod_miniapps_feature_reset_input();
         crazypod_miniapps_feature_close();
@@ -384,7 +396,7 @@ void crazypod_system_prompts_usb_connected(intptr_t data)
     crazypod_lock_screen_update_media(NULL);
     prompts.storage_active = true;
     crazypod_music_library_schedule_rescan(
-        prompts.host.now() + HZ / 2);
+        prompts_now() + HZ / 2);
     crazypod_artwork_suspend();
     crazypod_photos_suspend();
     crazypod_videos_suspend();
@@ -420,13 +432,20 @@ void crazypod_system_prompts_usb_disconnected(void)
     if(prompts.host.present != NULL)
         prompts.host.present();
     crazypod_books_invalidate_scan();
+    /* Host may have replaced icon/wallpaper files behind
+     * the same paths; drop negative/path caches. */
+    crazypod_icons_invalidate();
+    crazypod_wallpaper_invalidate_cache();
     crazypod_organizer_invalidate();
+    crazypod_miniapp_storage_invalidate();
+    crazypod_lyrics_invalidate();
+    crazypod_glass_slots_invalidate();
     crazypod_artwork_resume();
     crazypod_photos_resume();
     crazypod_videos_resume();
     crazypod_miniapps_feature_request_rescan();
     crazypod_music_library_schedule_rescan(
-        prompts.host.now() + HZ / 2);
+        prompts_now() + HZ / 2);
 }
 
 void crazypod_system_prompts_power_off(void)

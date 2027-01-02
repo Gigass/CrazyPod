@@ -38,7 +38,6 @@
 #define CRAZYPOD_DIRECTORY "/.crazypod"
 #define CRAZYPOD_CACHE_DIRECTORY CRAZYPOD_DIRECTORY "/cache"
 #define CRAZYPOD_COVER_CACHE_DIRECTORY CRAZYPOD_CACHE_DIRECTORY "/CV10"
-#define CRAZYPOD_COVER_CACHE_SHARDS 16
 #define CRAZYPOD_ARTWORK_READY_PATH CRAZYPOD_CACHE_DIRECTORY "/artwork.ready"
 #define CRAZYPOD_ARTWORK_READY_TMP CRAZYPOD_CACHE_DIRECTORY "/artwork.rtmp"
 #define CRAZYPOD_ARTWORK_VALIDATE_PATH \
@@ -164,6 +163,14 @@ struct artwork_progress_disk {
 
 struct artwork_candidate {
     char path[MAX_PATH];
+    /* Basename location inside path, computed once when the
+     * candidate is added. Directory matching used to strrchr()
+     * every candidate path again for every image in the
+     * directory (48 images x ~19 same-scope candidates).
+     * name_offset is 0xffff when the path has no '/', which
+     * never matched a directory entry. */
+    uint16_t name_offset;
+    uint16_t name_length;
     uint8_t scope;
     bool sized;
 };
@@ -233,6 +240,11 @@ static struct artwork_directory_cache artwork_track_directory;
 static struct artwork_directory_cache artwork_parent_directory;
 static volatile unsigned artwork_cache_generation;
 static bool artwork_validation_required;
+static bool artwork_directories_ready;
+static uint32_t artwork_library_key_cache;
+static unsigned artwork_library_key_generation;
+static int artwork_library_key_album_count;
+static bool artwork_library_key_valid;
 
 static int begin_background_work(void)
 {
@@ -264,14 +276,29 @@ static const char *file_extension(const char *path)
 static bool is_jpeg(const char *path)
 {
     const char *extension = file_extension(path);
-    return strcasecmp(extension, "jpg") == 0 ||
-           strcasecmp(extension, "jpeg") == 0;
+    size_t length = strlen(extension);
+
+    return (length == 3 && strcasecmp(extension, "jpg") == 0) ||
+           (length == 4 && strcasecmp(extension, "jpeg") == 0);
 }
 
 static bool is_supported_artwork(const char *path)
 {
-    return is_jpeg(path) ||
-        strcasecmp(file_extension(path), "bmp") == 0;
+    /* One extension extraction for every directory entry;
+     * this used to extract it twice (is_jpeg, then bmp). */
+    const char *extension = file_extension(path);
+    size_t length = strlen(extension);
+    char first = extension[0];
+
+    if(first >= 'A' && first <= 'Z')
+        first = (char)(first - 'A' + 'a');
+    if(first == 'j')
+        return (length == 3 &&
+                strcasecmp(extension, "jpg") == 0) ||
+               (length == 4 &&
+                strcasecmp(extension, "jpeg") == 0);
+    return first == 'b' && length == 3 &&
+        strcasecmp(extension, "bmp") == 0;
 }
 
 static uint32_t hash_bytes(uint32_t hash, const void *data, size_t size)
@@ -307,6 +334,27 @@ static void artwork_cache_keys(const struct artwork_decode_request *request,
     *key_b = b;
 }
 
+/*
+ * Cache directories are created on first write, not at
+ * boot: init used to issue nineteen mkdir calls (three
+ * parents plus sixteen shards), each a FAT directory
+ * walk, before the first frame, although the desktop
+ * needs no artwork cache directory at all. Shard
+ * directories were already created by
+ * artwork_cache_path() on store; this only defers the
+ * parents to the same moment. Reset on USB resume,
+ * when the host may have removed them.
+ */
+static void ensure_artwork_directories(void)
+{
+    if(artwork_directories_ready)
+        return;
+    mkdir(CRAZYPOD_DIRECTORY);
+    mkdir(CRAZYPOD_CACHE_DIRECTORY);
+    mkdir(CRAZYPOD_COVER_CACHE_DIRECTORY);
+    artwork_directories_ready = true;
+}
+
 static void artwork_cache_path(const struct artwork_decode_request *request,
                                char *path, size_t path_size,
                                uint32_t *key_a, uint32_t *key_b,
@@ -319,8 +367,10 @@ static void artwork_cache_path(const struct artwork_decode_request *request,
     shard = (*key_a >> 28) & 0x0f;
     snprintf(directory, sizeof(directory), "%s/%X",
              CRAZYPOD_COVER_CACHE_DIRECTORY, shard);
-    if(create_directory)
+    if(create_directory) {
+        ensure_artwork_directories();
         mkdir(directory);
+    }
     /* Keep FAT directory entries in 8.3 form while retaining 44 key bits. */
     snprintf(path, path_size, "%s/%X/%08lX.%03lX",
              CRAZYPOD_COVER_CACHE_DIRECTORY, shard,
@@ -377,24 +427,34 @@ static void artwork_candidate_add(const char *base, bool extensions,
 {
     static const char * const suffixes[] = { "jpeg", "jpg", "bmp" };
     int suffix;
+    int suffix_count = extensions ? 3 : 1;
 
-    if(!extensions) {
-        if(*count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT)
-            snprintf(artwork_candidates[*count].path,
-                     MAX_PATH, "%s", base);
-        if(*count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT) {
-            artwork_candidates[*count].scope = scope;
-            artwork_candidates[(*count)++].sized = sized;
-        }
-        return;
-    }
-    for(suffix = 0; suffix < 3 &&
+    for(suffix = 0; suffix < suffix_count &&
                     *count < CRAZYPOD_ARTWORK_CANDIDATE_COUNT;
         ++suffix) {
-        snprintf(artwork_candidates[*count].path, MAX_PATH,
-                 "%s%s", base, suffixes[suffix]);
-        artwork_candidates[*count].scope = scope;
-        artwork_candidates[(*count)++].sized = sized;
+        struct artwork_candidate *candidate =
+            &artwork_candidates[*count];
+        const char *slash;
+
+        if(extensions)
+            snprintf(candidate->path, MAX_PATH,
+                     "%s%s", base, suffixes[suffix]);
+        else
+            snprintf(candidate->path, MAX_PATH, "%s", base);
+        slash = strrchr(candidate->path, '/');
+        if(slash != NULL) {
+            candidate->name_offset =
+                (uint16_t)(slash + 1 - candidate->path);
+            candidate->name_length =
+                (uint16_t)strlen(slash + 1);
+        }
+        else {
+            candidate->name_offset = 0xffff;
+            candidate->name_length = 0;
+        }
+        candidate->scope = scope;
+        candidate->sized = sized;
+        ++*count;
     }
 }
 
@@ -501,23 +561,26 @@ static void artwork_albumart_pass(
 
 static void artwork_consider_directory_entry(
     const char *name, uint32_t size, uint32_t mtime,
-    uint8_t scope, int candidate_count,
+    const int *candidate_indices, int candidate_count,
     int *best_sized, uint32_t *sized_size, uint32_t *sized_mtime,
     int *best_generic, uint32_t *generic_size, uint32_t *generic_mtime)
 {
-    int candidate_index;
+    size_t name_length = strlen(name);
+    int index;
 
-    for(candidate_index = 0;
-        candidate_index < candidate_count; ++candidate_index) {
+    /* candidate_indices holds only this scope's candidates, in
+     * priority order, grouped once per resolve. The length
+     * check rejects nearly every candidate, so strcasecmp()
+     * runs only for same-length names. */
+    for(index = 0; index < candidate_count; ++index) {
+        int candidate_index = candidate_indices[index];
         const struct artwork_candidate *candidate =
             &artwork_candidates[candidate_index];
-        const char *candidate_name;
 
-        if(candidate->scope != scope)
-            continue;
-        candidate_name = strrchr(candidate->path, '/');
-        if(candidate_name == NULL ||
-           strcasecmp(candidate_name + 1, name) != 0)
+        if(candidate->name_offset == 0xffff ||
+           candidate->name_length != name_length ||
+           strcasecmp(candidate->path + candidate->name_offset,
+                      name) != 0)
             continue;
         if(candidate->sized) {
             if(candidate_index < *best_sized) {
@@ -536,7 +599,8 @@ static void artwork_consider_directory_entry(
 }
 
 static void artwork_scan_scope(
-    const char *directory_path, uint8_t scope, int candidate_count,
+    const char *directory_path, uint8_t scope,
+    const int *candidate_indices, int candidate_count,
     int *best_sized, uint32_t *sized_size, uint32_t *sized_mtime,
     int *best_generic, uint32_t *generic_size, uint32_t *generic_mtime)
 {
@@ -558,7 +622,7 @@ static void artwork_scan_scope(
 
             artwork_consider_directory_entry(
                 cached->name, cached->size, cached->mtime,
-                scope, candidate_count,
+                candidate_indices, candidate_count,
                 best_sized, sized_size, sized_mtime,
                 best_generic, generic_size, generic_mtime);
         }
@@ -588,7 +652,7 @@ static void artwork_scan_scope(
             ? clamp_u32((uint64_t)info.mtime) : 0;
         artwork_consider_directory_entry(
             entry->d_name, entry_size, entry_mtime,
-            scope, candidate_count,
+            candidate_indices, candidate_count,
             best_sized, sized_size, sized_mtime,
             best_generic, generic_size, generic_mtime);
         name_length = strlen(entry->d_name);
@@ -634,6 +698,10 @@ static bool resolve_external_artwork(
     uint32_t parent_generic_mtime = 0;
     int lookup_size;
     int candidate_index;
+    int track_indices[CRAZYPOD_ARTWORK_CANDIDATE_COUNT];
+    int parent_indices[CRAZYPOD_ARTWORK_CANDIDATE_COUNT];
+    int track_index_count = 0;
+    int parent_index_count = 0;
 
     if(slash == NULL)
         return false;
@@ -669,9 +737,22 @@ static bool resolve_external_artwork(
     artwork_albumart_pass(request, track_directory,
                           parent_directory, "", &candidate_count);
 
+    /* Group candidates by directory scope once, so matching
+     * each image walks only its own scope's candidates
+     * instead of filtering all of them per image. */
+    for(candidate_index = 0;
+        candidate_index < candidate_count; ++candidate_index) {
+        uint8_t scope = artwork_candidates[candidate_index].scope;
+
+        if(scope == CRAZYPOD_ARTWORK_SCOPE_TRACK)
+            track_indices[track_index_count++] = candidate_index;
+        else if(scope == CRAZYPOD_ARTWORK_SCOPE_PARENT)
+            parent_indices[parent_index_count++] = candidate_index;
+    }
+
     artwork_scan_scope(
         track_directory, CRAZYPOD_ARTWORK_SCOPE_TRACK,
-        candidate_count, &track_sized,
+        track_indices, track_index_count, &track_sized,
         &track_sized_size, &track_sized_mtime,
         &track_generic, &track_generic_size,
         &track_generic_mtime);
@@ -698,7 +779,7 @@ static bool resolve_external_artwork(
     if(parent_directory[0] != '\0') {
         artwork_scan_scope(
             parent_directory, CRAZYPOD_ARTWORK_SCOPE_PARENT,
-            candidate_count, &parent_sized,
+            parent_indices, parent_index_count, &parent_sized,
             &parent_sized_size, &parent_sized_mtime,
             &parent_generic, &parent_generic_size,
             &parent_generic_mtime);
@@ -799,7 +880,7 @@ static void resolve_artwork_source(
 static enum artwork_cache_result artwork_cache_load(
     const struct artwork_decode_request *request,
     const struct artwork_source *source, bool validate_source,
-    fb_data *pixels, lv_image_dsc_t *descriptor)
+    fb_data *pixels, lv_image_dsc_t *descriptor, bool header_only)
 {
     struct artwork_cache_header header;
     char path[MAX_PATH];
@@ -847,6 +928,19 @@ static enum artwork_cache_result artwork_cache_load(
            (uint32_t)header.width * header.height * sizeof(fb_data)) {
         close(fd);
         return ARTWORK_CACHE_MISS;
+    }
+    if(header_only) {
+        /* Priming only needs to know the entry exists and
+         * is not truncated; reading the 32 KB pixels for
+         * every album would defeat the cache. A short
+         * file is a miss, exactly as a short pixel read
+         * was. Trailing bytes stay ignored. */
+        bool complete = filesize(fd) >=
+            (off_t)(sizeof(header) + header.data_size);
+
+        close(fd);
+        return complete
+            ? ARTWORK_CACHE_IMAGE : ARTWORK_CACHE_MISS;
     }
     source_pixels =
         request->target_size == CRAZYPOD_ARTWORK_CACHE_SIZE
@@ -1184,7 +1278,23 @@ static uint32_t artwork_library_key(void)
 {
     uint32_t hash = 2166136261u;
     int count = crazypod_music_album_count();
+    unsigned generation = crazypod_music_scan_generation();
     int album_index;
+
+    /* The key walks every album; progress/ready checks
+     * ask for it repeatedly within one scan. The scan
+     * generation changes whenever a catalog is
+     * published or dropped, and the album count guards
+     * the pre-first-scan cached catalog. */
+    mutex_lock(&artwork_mutex);
+    if(artwork_library_key_valid &&
+       artwork_library_key_generation == generation &&
+       artwork_library_key_album_count == count) {
+        hash = artwork_library_key_cache;
+        mutex_unlock(&artwork_mutex);
+        return hash;
+    }
+    mutex_unlock(&artwork_mutex);
 
     hash = hash_bytes(hash, &count, sizeof(count));
     for(album_index = 0; album_index < count; ++album_index) {
@@ -1213,6 +1323,12 @@ static uint32_t artwork_library_key(void)
         hash = hash_bytes(hash, &track.artwork_embedded,
                           sizeof(track.artwork_embedded));
     }
+    mutex_lock(&artwork_mutex);
+    artwork_library_key_cache = hash;
+    artwork_library_key_generation = generation;
+    artwork_library_key_album_count = count;
+    artwork_library_key_valid = true;
+    mutex_unlock(&artwork_mutex);
     return hash;
 }
 
@@ -1276,6 +1392,7 @@ static bool artwork_progress_save(int next_index, int total)
     disk.library_key = artwork_library_key();
     disk.next_index = (uint32_t)next_index;
     disk.checksum = artwork_progress_checksum(&disk);
+    ensure_artwork_directories();
     remove(CRAZYPOD_ARTWORK_PROGRESS_TMP);
     fd = open(CRAZYPOD_ARTWORK_PROGRESS_TMP,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -1310,6 +1427,7 @@ static bool artwork_ready_save(void)
     disk.album_count = (uint32_t)crazypod_music_album_count();
     disk.library_key = artwork_library_key();
     disk.checksum = artwork_ready_checksum(&disk);
+    ensure_artwork_directories();
     remove(CRAZYPOD_ARTWORK_READY_TMP);
     fd = open(CRAZYPOD_ARTWORK_READY_TMP,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
@@ -1372,6 +1490,7 @@ static void artwork_require_validation(void)
     remove(CRAZYPOD_ARTWORK_PROGRESS_TMP);
     remove(CRAZYPOD_ARTWORK_PROGRESS_PATH);
     artwork_prime_persisted = 0;
+    ensure_artwork_directories();
     fd = open(CRAZYPOD_ARTWORK_VALIDATE_PATH,
               O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd >= 0) {
@@ -1462,8 +1581,19 @@ static void artwork_thread(void)
 
             if(find_pending_request(&slot_index, &serial, &bank,
                                     &request)) {
+                /* A newer request for this slot supersedes
+                 * this one; skip resolve/load entirely and
+                 * take the next pending request. Recheck
+                 * after begin_disk_work for the race where
+                 * the slot changes in between. */
+                if(!request_is_current(slot_index, serial))
+                    continue;
                 if(!begin_disk_work())
                     break;
+                if(!request_is_current(slot_index, serial)) {
+                    end_disk_work();
+                    continue;
+                }
                 memset(&decoded_descriptor, 0,
                        sizeof(decoded_descriptor));
                 memset(&published_descriptor, 0,
@@ -1476,7 +1606,7 @@ static void artwork_thread(void)
                     &request, source_resolved ? &source : NULL,
                     source_resolved,
                     artwork_slots[slot_index].pixels[bank],
-                    &published_descriptor);
+                    &published_descriptor, false);
                 valid = cache_result == ARTWORK_CACHE_IMAGE;
                 failed = cache_result == ARTWORK_CACHE_ERROR;
 
@@ -1572,7 +1702,8 @@ static void artwork_thread(void)
                         &request,
                         source_resolved ? &source : NULL,
                         source_resolved,
-                        canonical_scratch, &decoded_descriptor);
+                        canonical_scratch, &decoded_descriptor,
+                        true);
                     if(cache_result == ARTWORK_CACHE_MISS) {
                         if(!source_resolved)
                             resolve_artwork_source(
@@ -1611,7 +1742,6 @@ static void artwork_thread(void)
 void crazypod_artwork_init(void)
 {
     int i;
-    char shard_directory[MAX_PATH];
 
     memset(artwork_slots, 0, sizeof(artwork_slots));
     for(i = 0; i < CRAZYPOD_ARTWORK_SLOTS; ++i) {
@@ -1658,22 +1788,16 @@ void crazypod_artwork_init(void)
         capsule_pixels[1];
     artwork_slots[CRAZYPOD_CAPSULE_ARTWORK_SLOT].capacity_size =
         CRAZYPOD_CAPSULE_ARTWORK_SIZE;
-    mkdir(CRAZYPOD_DIRECTORY);
-    mkdir(CRAZYPOD_CACHE_DIRECTORY);
-    mkdir(CRAZYPOD_COVER_CACHE_DIRECTORY);
-    for(i = 0; i < CRAZYPOD_COVER_CACHE_SHARDS; ++i) {
-        snprintf(shard_directory, sizeof(shard_directory), "%s/%X",
-                 CRAZYPOD_COVER_CACHE_DIRECTORY, i);
-        mkdir(shard_directory);
-    }
+    artwork_directories_ready = false;
     artwork_validation_required =
         file_exists(CRAZYPOD_ARTWORK_VALIDATE_PATH) ||
         !file_exists(CRAZYPOD_ARTWORK_READY_PATH);
     if(artwork_media_cache_invalid()) {
         artwork_require_validation();
-        /* Complete an interrupted USB invalidation before the photo/video
-         * catalogs are loaded later in startup. Music has already refused
-         * its cache because the marker was present. */
+        /* Complete an interrupted USB invalidation before
+         * the deferred music/photo/video catalog loads run
+         * after the desktop frame or on first entry, so
+         * none of them can resurrect a pre-USB catalog. */
         remove(CRAZYPOD_MUSIC_CATALOG_TMP);
         remove(CRAZYPOD_MUSIC_CATALOG_PATH);
         remove(CRAZYPOD_PHOTO_CATALOG_TMP);
@@ -1846,7 +1970,7 @@ void crazypod_artwork_cancel_library_prime(void)
         processing = artwork_prime_processing;
         mutex_unlock(&artwork_mutex);
         if(processing)
-            yield();
+            sleep(1);
     } while(processing);
     mutex_lock(&artwork_mutex);
     next_index = artwork_prime_next;
@@ -1882,7 +2006,7 @@ void crazypod_artwork_cancel_product_requests(void)
             artwork_prime_processing;
         mutex_unlock(&artwork_mutex);
         if(busy)
-            yield();
+            sleep(1);
     } while(busy);
 
     mutex_lock(&artwork_mutex);
@@ -1995,7 +2119,7 @@ static void artwork_apply_suspension(void)
                 artwork_prime_processing;
             mutex_unlock(&artwork_mutex);
             if(busy)
-                yield();
+                sleep(1);
         } while(busy);
         return;
     }
@@ -2023,6 +2147,7 @@ void crazypod_artwork_suspend(void)
 
 void crazypod_artwork_resume(void)
 {
+    artwork_directories_ready = false;
     mutex_lock(&artwork_mutex);
     artwork_storage_suspended = false;
     mutex_unlock(&artwork_mutex);
@@ -2065,10 +2190,17 @@ static const lv_image_dsc_t *artwork_load_priority(
        slot->decoded_size == target_size &&
        strcmp(slot->decoded_path, track->path) == 0 &&
        slot->decoded_direct_source == direct_source &&
-       (!slot->decoded_cache_only || cache_only) &&
-       (!cache_only ||
-        slot->decoded_cache_generation ==
-            artwork_cache_generation)) {
+       /* A slot that already holds pixels stays valid
+        * across cache generations and cache-only mode
+        * changes; the generation only governs retrying
+        * slots that missed. Without this, every cover
+        * that moves from far (cache-only) to near in
+        * CoverFlow re-read its 32 KB cache file. */
+       (slot->valid ||
+        ((!slot->decoded_cache_only || cache_only) &&
+         (!cache_only ||
+          slot->decoded_cache_generation ==
+              artwork_cache_generation)))) {
         if(slot->valid)
             result = &slot->descriptor[slot->active_bank];
     }
@@ -2109,7 +2241,11 @@ static const lv_image_dsc_t *artwork_load_priority(
         }
     }
     else if(slot->request_serial != slot->decoded_serial &&
-            priority < slot->requested_priority) {
+            priority != slot->requested_priority) {
+        /* Pending priority follows the latest caller in
+         * both directions: scrolling away demotes the
+         * request instead of leaving it at the priority
+         * it had when it was nearest. */
         slot->requested_priority = priority;
     }
     mutex_unlock(&artwork_mutex);

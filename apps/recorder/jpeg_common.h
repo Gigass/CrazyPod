@@ -31,7 +31,14 @@
 #include "bmp.h"
 
 #define HUFF_LOOKAHEAD 8 /* # of bits of lookahead */
-#define JPEG_READ_BUF_SIZE 16
+/* The decoder refills this buffer with one read() per
+ * fill; at 16 bytes a 150 KB cover took ~10k reads on the
+ * mechanical disk. 2048 cuts that 128x. The buffer lives
+ * inside struct jpeg, which callers allocate from their
+ * decode workspace (JPEG_DECODE_OVERHEAD includes
+ * sizeof(struct jpeg)); every CrazyPod caller reserves
+ * pixels + 64 KiB, so the extra ~2 KiB fits. */
+#define JPEG_READ_BUF_SIZE 2048
 struct derived_tbl
 {
     /* Basic tables: (element [0] of each array is unused) */

@@ -36,7 +36,10 @@ static struct {
     bool prepared;
     bool active;
     bool finishing;
+    bool reveal_static;
     uint32_t finish_sequence;
+    bool layout_applied;
+    struct crazypod_scene_motion_layout last_layout;
 } transition;
 
 
@@ -58,7 +61,9 @@ static void destroy_overlay(void)
     transition.active = false;
     transition.prepared = false;
     transition.finishing = false;
+    transition.reveal_static = false;
     transition.finish_sequence = 0;
+    transition.layout_applied = false;
     if(overlay != NULL && lv_obj_is_valid(overlay)) {
         lv_anim_delete(overlay, NULL);
         lv_obj_delete(overlay);
@@ -104,13 +109,39 @@ static void apply_layout(int progress)
         return;
     crazypod_scene_motion_layout(
         transition.kind, progress, LCD_HEIGHT, &layout);
-    lv_obj_set_pos(
-        transition.from_page, layout.from_x, layout.from_y);
-    lv_obj_set_pos(transition.to_page, layout.to_x, layout.to_y);
-    shadow_page = transition.kind == CRAZYPOD_SCENE_MOTION_POP
-        ? transition.from_page : transition.to_page;
-    lv_obj_set_style_shadow_opa(
-        shadow_page, layout.edge_shadow_opacity, 0);
+    /* The ease-out tail quantizes to the same pixel
+     * layout for the last animation tick (and the
+     * early-apply tick repeats the commit layout).
+     * lv_obj_set_pos already no-ops on an unchanged
+     * position, but lv_obj_set_style_shadow_opa does
+     * not: it invalidates the whole page even for the
+     * same opacity, so the duplicate final tick used
+     * to redraw and re-flush an identical full frame
+     * (two image blits plus a 153.6 KB flush copy)
+     * before the completion present. Skip setters
+     * whose value is already applied. */
+    if(!transition.layout_applied ||
+       layout.from_x != transition.last_layout.from_x ||
+       layout.from_y != transition.last_layout.from_y)
+        lv_obj_set_pos(
+            transition.from_page,
+            layout.from_x, layout.from_y);
+    if(!transition.layout_applied ||
+       layout.to_x != transition.last_layout.to_x ||
+       layout.to_y != transition.last_layout.to_y)
+        lv_obj_set_pos(
+            transition.to_page, layout.to_x, layout.to_y);
+    if(!transition.layout_applied ||
+       layout.edge_shadow_opacity !=
+           transition.last_layout.edge_shadow_opacity) {
+        shadow_page =
+            transition.kind == CRAZYPOD_SCENE_MOTION_POP
+            ? transition.from_page : transition.to_page;
+        lv_obj_set_style_shadow_opa(
+            shadow_page, layout.edge_shadow_opacity, 0);
+    }
+    transition.last_layout = layout;
+    transition.layout_applied = true;
 }
 
 static void transition_anim(void *context, int32_t value)
@@ -146,7 +177,8 @@ bool crazypod_scene_transition_begin(
     return true;
 }
 
-bool crazypod_scene_transition_commit(lv_obj_t *parent)
+static bool transition_commit(
+    lv_obj_t *parent, bool refresh, bool reveal_static)
 {
     const fb_data *framebuffer =
         crazypod_platform_display_framebuffer();
@@ -158,7 +190,8 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
        !lv_obj_is_valid(parent) || framebuffer == NULL)
         return false;
 
-    lv_refr_now(NULL);
+    if(refresh)
+        lv_refr_now(NULL);
     memcpy(to_pixels, framebuffer, sizeof(to_pixels));
     drop_snapshot_cache();
     if(!crazypod_image_configure_rgb565(
@@ -200,10 +233,21 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
 
     transition.active = true;
     transition.prepared = false;
+    transition.layout_applied = false;
+    transition.reveal_static = reveal_static;
     lv_obj_move_foreground(transition.overlay);
     apply_layout(0);
-    lv_refr_now(NULL);
-    crazypod_present_queue_full();
+    /* At progress 0 the from page covers the panel
+     * exactly as the frame already presented, for every
+     * motion kind. Refreshing and presenting that
+     * identical frame here cost a full-screen overlay
+     * redraw (two images plus the edge shadow), a
+     * full flush and a TE wait inside the caller's
+     * synchronous section -- on unlock that was the
+     * visible hitch between the lock animation ending
+     * and the desktop starting to move. The first
+     * animation frame renders and presents through the
+     * normal timer path instead. */
 
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, transition.overlay);
@@ -217,7 +261,35 @@ bool crazypod_scene_transition_commit(lv_obj_t *parent)
     lv_anim_set_completed_cb(&animation, transition_completed);
     lv_anim_set_early_apply(&animation, true);
     lv_anim_start(&animation);
+    /* Staging the destination queued a present of it:
+     * the refresh above (or the caller's, on the
+     * prepared path) flushed the destination into the
+     * framebuffer and the flush queued a full present.
+     * That present must not reach the panel: the main
+     * loop drains full presents immediately, ahead of
+     * the first animation frame whenever the frame
+     * clock is not due in the same iteration, flashing
+     * the destination for one frame before the outgoing
+     * page covers it again. The destination pixels are
+     * already captured in to_pixels, so dropping the
+     * queued present loses nothing; the first
+     * transition frame presents through the normal
+     * timer path. A failed commit returns earlier and
+     * keeps the queued present, which is then what
+     * puts the destination on the panel. */
+    crazypod_present_take_fullscreen_ownership();
     return true;
+}
+
+bool crazypod_scene_transition_commit(lv_obj_t *parent)
+{
+    return transition_commit(parent, true, false);
+}
+
+bool crazypod_scene_transition_commit_prepared(
+    lv_obj_t *parent, bool reveal_static)
+{
+    return transition_commit(parent, false, reveal_static);
 }
 
 bool crazypod_scene_transition_active(void)
@@ -232,11 +304,65 @@ bool crazypod_scene_transition_owns_framebuffer(void)
 
 void crazypod_scene_transition_service(void)
 {
-    if(!transition.finishing ||
-       (int32_t)(crazypod_present_sequence() -
+    if(!transition.finishing)
+        return;
+    /* The overlay must not outlive its final frame. If the
+     * queued full present was refused by frame sync, the
+     * present sequence never reaches finish_sequence and
+     * the snapshot overlay would cover the new page
+     * forever; drain it (with the unsynchronized fallback)
+     * before checking the sequence. */
+    crazypod_present_flush();
+    if((int32_t)(crazypod_present_sequence() -
                  transition.finish_sequence) < 0)
         return;
-    destroy_overlay();
+    /* The panel already shows the final transition
+     * frame, which is the destination page. Destroying
+     * the overlay and invalidating the page lets the
+     * next main-loop turn redraw the real page and
+     * merge it with the native icon band into one
+     * present. Refreshing and presenting here instead
+     * pushed a full frame of the page without its
+     * native icons, then the icon band a turn later:
+     * an extra full present and a visible icon-less
+     * flash at the end of every transition. */
+    if(transition.reveal_static) {
+        /* The destination did not change under the
+         * overlay (its periodic updaters wait out the
+         * transition), so the final frame on the panel
+         * already is the destination page, native icon
+         * band included. Deleting the overlay would
+         * invalidate its full-screen area and force a
+         * duplicate full redraw of that page, a backdrop
+         * recapture and an icon-band redraw, presented
+         * as a band frame plus a deferred identical full
+         * frame. Suppress only the deletion's
+         * invalidation; any area invalidated by work
+         * that did run (a notification expiring, a
+         * system prompt) stays pending and redraws
+         * normally. */
+        lv_display_t *display = transition.overlay != NULL &&
+                lv_obj_is_valid(transition.overlay)
+            ? lv_obj_get_display(transition.overlay)
+            : NULL;
+
+        if(display != NULL)
+            lv_display_enable_invalidation(display, false);
+        destroy_overlay();
+        if(display != NULL)
+            lv_display_enable_invalidation(display, true);
+    }
+    else {
+        if(transition.overlay != NULL &&
+           lv_obj_is_valid(transition.overlay)) {
+            lv_obj_t *parent = lv_obj_get_parent(
+                transition.overlay);
+
+            if(parent != NULL)
+                lv_obj_invalidate(parent);
+        }
+        destroy_overlay();
+    }
 }
 
 void crazypod_scene_transition_finish(void)
@@ -249,6 +375,7 @@ void crazypod_scene_transition_finish(void)
     if(redraw) {
         lv_refr_now(NULL);
         crazypod_present_queue_full();
+        crazypod_present_flush();
     }
 }
 

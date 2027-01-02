@@ -32,8 +32,24 @@
 #define QUEUE_PATH STATE_DIRECTORY "/queue.m3u8"
 #define QUEUE_TEMP_PATH STATE_DIRECTORY "/queue.tmp"
 #define STATE_MAGIC 0x43505354u
-#define STATE_VERSION 17u
+#define STATE_VERSION 18u
 #define STATE_SAVE_INTERVAL (30 * HZ)
+/* Settings/queue changes coalesce for this long before the tick
+ * writes them, so confirming a setting never fsyncs on the UI
+ * thread. Continuous changes still flush at the max delay, and
+ * forced saves (shutdown, USB) always write immediately. Crash
+ * window: at most STATE_SAVE_MAX_DELAY of changes, typically the
+ * debounce interval after the last change. */
+#define STATE_SAVE_DEBOUNCE (2 * HZ)
+#define STATE_SAVE_MAX_DELAY (10 * HZ)
+/* A due save whose disk is asleep waits for the next natural
+ * wake (audio refill, browsing, the reader's prefetch batch)
+ * instead of spinning the HDD up for one small file, up to
+ * this cap from the first pending change. Forced saves
+ * (shutdown, USB, screen-off entry) always write at once,
+ * and SSD mode never defers: waking flash is cheap. */
+#define STATE_SAVE_PIGGYBACK_MAX_DELAY (5 * 60 * HZ)
+#define STATE_SAVE_PIGGYBACK_RECHECK (2 * HZ)
 #define STATE_SAVE_RETRY_INTERVAL (30 * HZ)
 #define STATE_SAVE_MAX_RETRY_SHIFT 3
 #define CRAZYPOD_EQ_GAIN_MIN (-240)
@@ -574,13 +590,48 @@ static unsigned long resume_elapsed;
 static unsigned long last_saved_elapsed;
 static long last_save_tick;
 static long last_save_attempt_tick;
+/* When a checkpoint is skipped because the disk has spun
+ * down, the next checkpoint check is deferred to this tick
+ * instead of leaving the deadline in the past (which pinned
+ * the screen-off wait at one tick). last_save_tick is not
+ * advanced, so the checkpoint still lands once the disk is
+ * active again or a save is forced. */
+static long checkpoint_defer_until_tick;
+static bool checkpoint_deferred;
+static long pending_defer_until_tick;
+static bool pending_deferred;
 static unsigned saved_queue_generation;
 static uint32_t saved_queue_hash;
 static uint32_t saved_queue_count;
+static int saved_queue_index;
 static bool saved_queue_snapshot_valid;
 static unsigned state_save_failures;
 static bool state_dirty;
+static unsigned state_dirty_generation;
+static long state_dirty_first_tick;
+static long state_dirty_last_tick;
+static bool queue_pending_seen;
+static long queue_pending_first_tick;
 static bool reduce_motion;
+/* Queue restore deferred past the lock screen's first
+ * frame: reading queue.m3u8 costs one file_exists()
+ * FAT lookup per track, which scales with queue size
+ * and is the largest unbounded disk cost on the boot
+ * path, while the lock screen's first frame does not
+ * read the queue (media is inactive until playback
+ * starts). crazypod_state_load() records what the
+ * restore must reproduce; the UI completes it in its
+ * first idle slice after the lock frame, and every
+ * entry point that could observe or overwrite the
+ * queue (save, resume take/forget) completes it
+ * synchronously first. */
+static bool queue_restore_pending;
+static uint32_t queue_restore_count;
+static uint32_t queue_restore_hash;
+static int queue_restore_index;
+static bool queue_restore_shuffled;
+static unsigned long queue_restore_elapsed;
+static bool queue_restore_migrated;
 static bool lyrics_mode = true;
 static bool read_ipod_music = true;
 static enum crazypod_headphone_popup_style headphone_popup_style;
@@ -769,13 +820,40 @@ static bool write_exact(int fd, const void *buffer, size_t size)
     return true;
 }
 
+static char state_read_buffer[4096];
+static size_t state_read_pos;
+static size_t state_read_len;
+static int state_read_fd = -1;
+
 static int read_line(int fd, char *line, size_t size)
 {
     size_t length = 0;
-    char character;
-    int result;
+    bool any = false;
 
-    while((result = read(fd, &character, 1)) == 1) {
+    if(fd != state_read_fd) {
+        state_read_fd = fd;
+        state_read_pos = 0;
+        state_read_len = 0;
+    }
+    for(;;) {
+        char character;
+
+        if(state_read_pos >= state_read_len) {
+            ssize_t count = read(
+                fd, state_read_buffer,
+                sizeof(state_read_buffer));
+
+            if(count <= 0) {
+                state_read_fd = -1;
+                state_read_pos = 0;
+                state_read_len = 0;
+                break;
+            }
+            state_read_pos = 0;
+            state_read_len = (size_t)count;
+        }
+        character = state_read_buffer[state_read_pos++];
+        any = true;
         if(character == '\n')
             break;
         if(character == '\r')
@@ -784,7 +862,7 @@ static int read_line(int fd, char *line, size_t size)
             line[length++] = character;
     }
     line[length] = '\0';
-    return result == 1 || length > 0 ? (int)length : -1;
+    return any || length > 0 ? (int)length : -1;
 }
 
 static void copy_current_eq_settings(struct crazypod_state_disk *state)
@@ -822,6 +900,20 @@ static bool load_header(
        header[2] == sizeof(*state)) {
         valid = read_exact(fd, state, sizeof(*state)) &&
                 state->checksum == state_checksum(state);
+    }
+    /* v18 keeps the v17 layout; it only records that the
+     * one-time auto-screen-off migration below has run, so
+     * a later explicit always-on choice persists. */
+    else if(header[0] == STATE_MAGIC &&
+            header[1] == 17u &&
+            header[2] == sizeof(*state)) {
+        valid = read_exact(fd, state, sizeof(*state)) &&
+                state->checksum == state_checksum(state);
+        if(valid) {
+            state->magic = STATE_MAGIC;
+            state->version = STATE_VERSION;
+            state->size = sizeof(*state);
+        }
     }
     /* A development build briefly wrote the expanded layout as v16. Accept
      * it so upgrading from that build does not discard the user's settings. */
@@ -1192,6 +1284,19 @@ static bool load_header(
             state->lyrics_mode = 1;
         if(header[1] < 16u)
             state->read_ipod_music = 0;
+        if(header[1] < 18u) {
+            /* Auto screen-off is the expected behaviour
+             * everywhere except the book reader, which is
+             * exempt at runtime. A stored always-on (or
+             * legacy always-off) timeout would silently
+             * defeat it, so migrate it once to the
+             * defaults; choosing always-on again in
+             * settings afterwards is kept. */
+            if(state->backlight_timeout <= 0)
+                state->backlight_timeout = 30;
+            if(state->backlight_timeout_plugged <= 0)
+                state->backlight_timeout_plugged = 60;
+        }
         *migrated = true;
     }
     close(fd);
@@ -1328,25 +1433,73 @@ static void clamp_and_apply_settings(const struct crazypod_state_disk *state)
     apply_runtime_settings();
 }
 
-void crazypod_state_load(void)
+void crazypod_state_restore_queue(void)
 {
-    struct crazypod_state_disk state;
     uint32_t queue_hash = 2166136261u;
     unsigned queue_count = 0;
     char line[MAX_PATH];
     int fd;
+
+    if(!queue_restore_pending)
+        return;
+    queue_restore_pending = false;
+    crazypod_queue_restore_begin();
+    fd = open(QUEUE_PATH, O_RDONLY);
+    if(fd >= 0) {
+        while(read_line(fd, line, sizeof(line)) >= 0) {
+            size_t length = strlen(line);
+            if(length == 0 || line[0] != '/' || !file_exists(line))
+                continue;
+            if(crazypod_queue_restore_add(line)) {
+                queue_hash = hash_bytes(queue_hash, line, length);
+                queue_hash = hash_bytes(queue_hash, "\n", 1);
+                ++queue_count;
+            }
+        }
+        close(fd);
+    }
+
+    if(queue_count == queue_restore_count &&
+       queue_hash == queue_restore_hash) {
+        crazypod_queue_restore_finish(queue_restore_index,
+                                      queue_restore_shuffled);
+        resume_elapsed = queue_restore_elapsed;
+        last_saved_elapsed = queue_restore_elapsed;
+    }
+    else {
+        crazypod_queue_restore_finish(0, false);
+    }
+    saved_queue_generation = crazypod_queue_generation();
+    saved_queue_hash = queue_hash;
+    saved_queue_count = queue_count;
+    saved_queue_index = crazypod_queue_index();
+    saved_queue_snapshot_valid = true;
+    if(queue_restore_migrated)
+        crazypod_state_save(true);
+}
+
+void crazypod_state_load(void)
+{
+    struct crazypod_state_disk state;
     bool migrated;
 
     resume_elapsed = 0;
     last_saved_elapsed = 0;
     last_save_tick = current_tick;
     last_save_attempt_tick = current_tick;
+    checkpoint_deferred = false;
     saved_queue_generation = crazypod_queue_generation();
-    saved_queue_hash = queue_hash;
+    saved_queue_hash = 2166136261u;
     saved_queue_count = 0;
     saved_queue_snapshot_valid = true;
+    queue_restore_pending = false;
     state_save_failures = 0;
     state_dirty = false;
+    state_dirty_generation = 0;
+    state_dirty_first_tick = current_tick;
+    state_dirty_last_tick = current_tick;
+    queue_pending_seen = false;
+    queue_pending_first_tick = current_tick;
     reduce_motion = false;
     lyrics_mode = true;
     read_ipod_music = true;
@@ -1386,42 +1539,71 @@ void crazypod_state_load(void)
        state.menu_count <= CRAZYPOD_APP_STORAGE_COUNT)
         crazypod_apps_restore(state.menu_order, state.menu_count,
                               state.menu_enabled_mask);
-    crazypod_queue_restore_begin();
-    fd = open(QUEUE_PATH, O_RDONLY);
-    if(fd >= 0) {
-        while(read_line(fd, line, sizeof(line)) >= 0) {
-            size_t length = strlen(line);
-            if(length == 0 || line[0] != '/' || !file_exists(line))
-                continue;
-            if(crazypod_queue_restore_add(line)) {
-                queue_hash = hash_bytes(queue_hash, line, length);
-                queue_hash = hash_bytes(queue_hash, "\n", 1);
-                ++queue_count;
-            }
-        }
-        close(fd);
-    }
-
-    if(queue_count == state.queue_count && queue_hash == state.queue_hash) {
-        crazypod_queue_restore_finish(state.queue_index,
-                                      state.shuffled != 0);
-        resume_elapsed = state.elapsed;
-        last_saved_elapsed = state.elapsed;
-    }
-    else {
-        crazypod_queue_restore_finish(0, false);
-    }
-    saved_queue_generation = crazypod_queue_generation();
-    saved_queue_hash = queue_hash;
-    saved_queue_count = queue_count;
-    saved_queue_snapshot_valid = true;
-    if(migrated)
-        crazypod_state_save(true);
+    /* Defer the queue file walk (see queue_restore_pending);
+     * settings above are everything the lock screen needs. */
+    queue_restore_count = state.queue_count;
+    queue_restore_hash = state.queue_hash;
+    queue_restore_index = state.queue_index;
+    queue_restore_shuffled = state.shuffled != 0;
+    queue_restore_elapsed = state.elapsed;
+    queue_restore_migrated = migrated;
+    queue_restore_pending = true;
 }
 
 void crazypod_state_mark_dirty(void)
 {
+    if(!state_dirty)
+        state_dirty_first_tick = current_tick;
+    state_dirty_last_tick = current_tick;
     state_dirty = true;
+    ++state_dirty_generation;
+}
+
+/* Earliest tick at which pending changes should be written. */
+static long state_save_due_tick(void)
+{
+    long due = last_save_tick + STATE_SAVE_INTERVAL;
+
+    if(checkpoint_deferred &&
+       TIME_AFTER(checkpoint_defer_until_tick, due))
+        due = checkpoint_defer_until_tick;
+    if(state_dirty) {
+        long debounce_due =
+            state_dirty_last_tick + STATE_SAVE_DEBOUNCE;
+        long max_due =
+            state_dirty_first_tick + STATE_SAVE_MAX_DELAY;
+
+        if(TIME_BEFORE(max_due, debounce_due))
+            debounce_due = max_due;
+        if(TIME_BEFORE(debounce_due, due))
+            due = debounce_due;
+    }
+    if(queue_pending_seen) {
+        long queue_due =
+            queue_pending_first_tick + STATE_SAVE_DEBOUNCE;
+
+        if(TIME_BEFORE(queue_due, due))
+            due = queue_due;
+    }
+    if(pending_deferred &&
+       (state_dirty || queue_pending_seen) &&
+       TIME_AFTER(pending_defer_until_tick, due))
+        due = pending_defer_until_tick;
+    return due;
+}
+
+static bool state_save_pending(void)
+{
+    bool queue_pending =
+        crazypod_queue_generation() != saved_queue_generation;
+
+    if(queue_pending && !queue_pending_seen) {
+        queue_pending_seen = true;
+        queue_pending_first_tick = current_tick;
+    }
+    else if(!queue_pending)
+        queue_pending_seen = false;
+    return state_dirty || queue_pending;
 }
 
 bool crazypod_state_reduce_motion(void)
@@ -1434,7 +1616,7 @@ void crazypod_state_set_reduce_motion(bool enabled)
     if(reduce_motion == enabled)
         return;
     reduce_motion = enabled;
-    state_dirty = true;
+    crazypod_state_mark_dirty();
 }
 
 bool crazypod_state_lyrics_mode(void)
@@ -1447,7 +1629,7 @@ void crazypod_state_set_lyrics_mode(bool enabled)
     if(lyrics_mode == enabled)
         return;
     lyrics_mode = enabled;
-    state_dirty = true;
+    crazypod_state_mark_dirty();
 }
 
 bool crazypod_state_read_ipod_music(void)
@@ -1460,7 +1642,7 @@ void crazypod_state_set_read_ipod_music(bool enabled)
     if(read_ipod_music == enabled)
         return;
     read_ipod_music = enabled;
-    state_dirty = true;
+    crazypod_state_mark_dirty();
 }
 
 enum crazypod_headphone_popup_style
@@ -1477,19 +1659,25 @@ void crazypod_state_set_headphone_popup_style(
        headphone_popup_style == style)
         return;
     headphone_popup_style = style;
-    state_dirty = true;
+    crazypod_state_mark_dirty();
 }
 
 void crazypod_state_forget_resume(void)
 {
+    /* Restore first, or it would resurrect the resume
+     * point this call is forgetting. */
+    crazypod_state_restore_queue();
     resume_elapsed = 0;
     last_saved_elapsed = 0;
-    state_dirty = true;
+    crazypod_state_mark_dirty();
 }
 
 unsigned long crazypod_state_take_resume_elapsed(void)
 {
-    unsigned long elapsed = resume_elapsed;
+    unsigned long elapsed;
+
+    crazypod_state_restore_queue();
+    elapsed = resume_elapsed;
     resume_elapsed = 0;
     return elapsed;
 }
@@ -1500,29 +1688,42 @@ static bool save_queue(uint32_t *hash_out, uint32_t *count_out)
     uint32_t count = 0;
     int fd;
     int i;
+    int total;
     bool success = true;
     char path[MAX_PATH];
+    /* Static: saves run on one thread at a time and the UI stack
+     * should not carry a 4 KiB write buffer. */
+    static char buffer[4096];
+    size_t used = 0;
 
     mkdir(STATE_DIRECTORY);
     fd = open(QUEUE_TEMP_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if(fd < 0)
         return false;
 
-    for(i = 0; i < crazypod_queue_count(); ++i) {
+    total = crazypod_queue_count();
+    for(i = 0; i < total; ++i) {
         size_t length;
         if(!crazypod_queue_copy_path(i, path, sizeof(path)) ||
            path[0] != '/')
             continue;
         length = strlen(path);
-        if(!write_exact(fd, path, length) ||
-           !write_exact(fd, "\n", 1)) {
-            success = false;
-            break;
-        }
         hash = hash_bytes(hash, path, length);
         hash = hash_bytes(hash, "\n", 1);
         ++count;
+        if(used + length + 1 > sizeof(buffer)) {
+            if(!write_exact(fd, buffer, used)) {
+                success = false;
+                break;
+            }
+            used = 0;
+        }
+        memcpy(buffer + used, path, length);
+        buffer[used + length] = '\n';
+        used += length + 1;
     }
+    if(success && used > 0)
+        success = write_exact(fd, buffer, used);
     if(fsync(fd) < 0)
         success = false;
     close(fd);
@@ -1541,22 +1742,36 @@ void crazypod_state_save(bool force)
     uint32_t queue_hash;
     uint32_t queue_count;
     unsigned long elapsed;
+    unsigned queue_generation;
+    unsigned dirty_generation;
     int fd;
     int i;
     bool success;
 
+    /* A save before the deferred restore would rewrite
+     * queue.m3u8 from the still-empty queue. */
+    crazypod_state_restore_queue();
     id3 = audio_current_track();
     elapsed = id3 != NULL ? id3->elapsed : resume_elapsed;
-    if(!force && !state_dirty &&
-       crazypod_queue_generation() == saved_queue_generation &&
-       elapsed / 30000 == last_saved_elapsed / 30000) {
+    queue_generation = crazypod_queue_generation();
+    dirty_generation = state_dirty_generation;
+    if(!state_dirty &&
+       queue_generation == saved_queue_generation &&
+       crazypod_queue_index() == saved_queue_index &&
+       (force ? elapsed == last_saved_elapsed
+              : elapsed / 30000 == last_saved_elapsed / 30000)) {
+        /* Nothing to persist. This keeps the USB-acknowledge and
+         * shutdown paths from rewriting files that are already
+         * current; any real change still flushes below. */
         last_save_tick = current_tick;
+        checkpoint_deferred = false;
+        pending_deferred = false;
         return;
     }
 
     last_save_attempt_tick = current_tick;
     if(saved_queue_snapshot_valid &&
-       crazypod_queue_generation() == saved_queue_generation) {
+       queue_generation == saved_queue_generation) {
         queue_hash = saved_queue_hash;
         queue_count = saved_queue_count;
     }
@@ -1567,8 +1782,12 @@ void crazypod_state_save(bool force)
         }
         saved_queue_hash = queue_hash;
         saved_queue_count = queue_count;
-        saved_queue_generation = crazypod_queue_generation();
+        /* Snapshot generation: if the queue changed again while
+         * writing, it stays pending for the next save. */
+        saved_queue_generation = queue_generation;
         saved_queue_snapshot_valid = true;
+        if(crazypod_queue_generation() == queue_generation)
+            queue_pending_seen = false;
     }
 
     memset(&state, 0, sizeof(state));
@@ -1645,31 +1864,73 @@ void crazypod_state_save(bool force)
     }
 
     state_save_failures = 0;
-    state_dirty = false;
+    if(state_dirty_generation == dirty_generation)
+        state_dirty = false;
     last_saved_elapsed = elapsed;
     last_save_tick = current_tick;
-    saved_queue_generation = crazypod_queue_generation();
+    checkpoint_deferred = false;
+    pending_deferred = false;
+    saved_queue_generation = queue_generation;
     saved_queue_hash = queue_hash;
     saved_queue_count = queue_count;
+    saved_queue_index = state.queue_index;
     saved_queue_snapshot_valid = true;
 }
 
 void crazypod_state_tick(void)
 {
-    if(TIME_AFTER(current_tick, last_save_tick + STATE_SAVE_INTERVAL) &&
-       TIME_AFTER(current_tick,
-                  last_save_attempt_tick +
-                      state_save_retry_interval())) {
+    bool pending = state_save_pending();
+
+    if(state_save_failures > 0 &&
+       !TIME_AFTER(current_tick,
+                   last_save_attempt_tick +
+                       state_save_retry_interval()))
+        return;
+    if(pending) {
+        if(TIME_AFTER(current_tick, state_save_due_tick())) {
+            long first_pending = current_tick;
+
+            if(state_dirty &&
+               TIME_BEFORE(state_dirty_first_tick,
+                           first_pending))
+                first_pending = state_dirty_first_tick;
+            if(queue_pending_seen &&
+               TIME_BEFORE(queue_pending_first_tick,
+                           first_pending))
+                first_pending = queue_pending_first_tick;
+            if(!storage_disk_is_active() &&
+               !storage_get_ssd_mode() &&
+               current_tick - first_pending <
+                   STATE_SAVE_PIGGYBACK_MAX_DELAY) {
+                pending_defer_until_tick =
+                    current_tick +
+                    STATE_SAVE_PIGGYBACK_RECHECK;
+                pending_deferred = true;
+                return;
+            }
+            crazypod_state_save(false);
+        }
+        return;
+    }
+    if(TIME_AFTER(current_tick,
+                  last_save_tick + STATE_SAVE_INTERVAL) &&
+       (!checkpoint_deferred ||
+        TIME_AFTER(current_tick,
+                   checkpoint_defer_until_tick))) {
         /*
-         * Do not wake a sleeping disk solely to advance the elapsed-time
-         * crash-recovery checkpoint. Dirty settings and queue changes still
-         * save immediately; a later audio refill or forced shutdown save
-         * persists the newest elapsed value.
+         * Do not wake a sleeping disk solely to advance the
+         * elapsed-time crash-recovery checkpoint; a later audio
+         * refill or forced shutdown save persists the newest
+         * elapsed value. Defer the next check by one save
+         * interval so the wait deadline moves with it;
+         * advancing last_save_tick instead would lose the
+         * checkpoint entirely.
          */
-        if(!state_dirty &&
-           crazypod_queue_generation() == saved_queue_generation &&
-           !storage_disk_is_active()) {
+        if(!storage_disk_is_active()) {
             last_save_attempt_tick = current_tick;
+            checkpoint_defer_until_tick =
+                current_tick + STATE_SAVE_INTERVAL;
+            checkpoint_deferred = true;
             return;
         }
         crazypod_state_save(false);
@@ -1685,17 +1946,18 @@ int crazypod_state_wait_ticks(void)
     bool playback_running =
         (status & AUDIO_STATUS_PLAY) != 0 &&
         (status & AUDIO_STATUS_PAUSE) == 0;
-    bool save_pending = state_dirty ||
-        crazypod_queue_generation() != saved_queue_generation;
+    bool save_pending = state_save_pending();
 
     if(!playback_running && !save_pending)
         return TIMEOUT_BLOCK;
 
-    deadline = last_save_tick + STATE_SAVE_INTERVAL;
-    retry_deadline = last_save_attempt_tick +
-        state_save_retry_interval();
-    if(TIME_AFTER(retry_deadline, deadline))
-        deadline = retry_deadline;
+    deadline = state_save_due_tick();
+    if(state_save_failures > 0) {
+        retry_deadline = last_save_attempt_tick +
+            state_save_retry_interval();
+        if(TIME_AFTER(retry_deadline, deadline))
+            deadline = retry_deadline;
+    }
     if(TIME_AFTER(current_tick, deadline))
         return 1;
     remaining = deadline - current_tick + 1;

@@ -16,7 +16,6 @@
 
 #include "../installer/crazypod_cpk_reader.h"
 #include "../installer/crazypod_miniapp_install_record.h"
-#include "../installer/crazypod_miniapp_resource_validator.h"
 #include "crazypod_miniapp_installed_verifier.h"
 
 #define IO_BUFFER_SIZE (16u * 1024u)
@@ -104,18 +103,12 @@ int crazypod_miniapp_installed_verify(
         if(result != CRAZYPOD_MINIAPP_OK)
             return result;
     }
-    {
-        int fd = open(metadata->assets_path, O_RDONLY);
-        bool valid;
-
-        if(fd < 0)
-            return CRAZYPOD_MINIAPP_ERROR_IO;
-        valid = crazypod_miniapp_resource_container_valid(
-            fd, 0, metadata->assets_size);
-        close(fd);
-        if(!valid)
-            return CRAZYPOD_MINIAPP_ERROR_FORMAT;
-    }
+    /* The loop above already CRC-verified assets.bin
+     * against the install record, which was written
+     * only after the container passed structural
+     * validation at install time. Re-running the
+     * container validator here re-read and re-CRCed
+     * every asset payload a second time. */
     return CRAZYPOD_MINIAPP_OK;
 }
 

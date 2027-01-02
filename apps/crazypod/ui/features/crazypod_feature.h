@@ -35,6 +35,7 @@ struct crazypod_feature_input_context {
     void (*activate)(void);
     void (*push)(enum crazypod_route route, int group);
     void (*pop)(void);
+    void (*notify)(const char *message, bool success);
 };
 
 enum crazypod_feature_media_update {
@@ -43,7 +44,5 @@ enum crazypod_feature_media_update {
     CRAZYPOD_FEATURE_MEDIA_PREVIEW,
 };
 
-const struct crazypod_feature *crazypod_feature_get(
-    enum crazypod_feature_id id);
 
 #endif

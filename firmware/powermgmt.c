@@ -33,6 +33,8 @@
 #include "audio.h"
 #include "usb.h"
 #include "powermgmt.h"
+#include "battery-level-filter.h"
+#include "power-idle-policy.h"
 #include "backlight.h"
 #include "lcd.h"
 #include "rtc.h"
@@ -125,6 +127,27 @@ static int shutdown_timeout = 0;
 void handle_auto_poweroff(void);
 static int poweroff_timeout = 0;
 static long last_event_tick = 0;
+/* Set by the UI: lock screen up / locked with backlight off.
+ * Plain flags read by the power thread; a torn or one-step
+ * stale read only shifts a sampling step or the idle
+ * countdown by one step. */
+static volatile bool idle_poweroff_inhibited = false;
+static volatile bool deep_idle = false;
+
+void powermgmt_set_idle_poweroff_inhibited(bool inhibited)
+{
+    idle_poweroff_inhibited = inhibited;
+}
+
+void powermgmt_set_deep_idle(bool idle)
+{
+    deep_idle = idle;
+}
+
+bool powermgmt_deep_idle(void)
+{
+    return deep_idle;
+}
 
 #if BATTERY_CAPACITY_INC > 0
 static int battery_capacity = BATTERY_CAPACITY_DEFAULT;
@@ -155,6 +178,14 @@ static const char power_thread_name[] = "power";
 int _battery_level(void) { return -1; }
 #endif
 static int percent_now; /* Cached to avoid polling too often */
+/* Display filter: the raw voltage-table percentage jumps when the
+ * charger is plugged/unplugged (charge and discharge tables differ
+ * by tens of points at the same voltage) and sags under load.
+ * percent_now is the filtered value.  Safety checks do not use it:
+ * they use voltage_now, the EMA-filtered voltage (not a raw ADC
+ * sample), which the power thread refreshes on every step. */
+static struct battery_level_filter percent_filter =
+    { .milli = -1, .charging = -1 };
 
 #if !(CONFIG_BATTERY_MEASURE & TIME_MEASURE)
 int _battery_time(void) { return -1; }
@@ -261,7 +292,7 @@ int battery_current(void)
     /* While charging we must report the charging current. */
     if (charging_state()) {
         current = CURRENT_MAX_CHG - current;
-        current = MIN(current, 1);
+        current = MAX(current, 1);
     }
 #endif
 
@@ -278,19 +309,33 @@ int battery_current(void)
 static void average_init(void)
 {
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
-    voltage_now = _battery_voltage() + 15;
-
-    /* The battery voltage is usually a little lower directly after
-       turning on, because the disk was used heavily. Raise it by 5% */
-#ifdef HAVE_DISK_STORAGE
-#if CONFIG_CHARGING
-    if(!charger_inserted())
-#endif
+    /* Seed from the median of a few samples, clamped to a sane
+     * range: a single ADC glitch used to seed the EMA and the
+     * displayed percentage with it.  No voltage compensation is
+     * added: even +10 mV reads several points high in the flat
+     * part of the discharge curve, and a rested battery already
+     * over-reads against its loaded voltage.  The display
+     * filter's provisional period after seeding corrects the
+     * seed quickly in either direction instead. */
     {
-        voltage_now += (percent_to_volt_discharge[6] -
-                        percent_to_volt_discharge[5]) / 2;
+        int samples[8];
+        int i, j;
+
+        for (i = 0; i < 8; i++)
+            samples[i] = _battery_voltage();
+        for (i = 1; i < 8; i++) {
+            int value = samples[i];
+
+            for (j = i - 1; j >= 0 && samples[j] > value; j--)
+                samples[j + 1] = samples[j];
+            samples[j + 1] = value;
+        }
+        voltage_now = (samples[3] + samples[4]) / 2;
+        if (voltage_now < 3000)
+            voltage_now = 3000;
+        else if (voltage_now > 4300)
+            voltage_now = 4300;
     }
-#endif /* HAVE_DISK_STORAGE */
 
     voltage_avg = voltage_now * BATT_AVE_SAMPLES;
 #endif /* CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE */
@@ -329,19 +374,11 @@ static void average_step(bool low_battery)
  * be called separately. */
 static void send_battery_level_event(int percent)
 {
-    static const int levels[] = { 5, 15, 30, 50, 0 };
-    const int *level = levels;
+    int level = battery_level_event_update(percent,
+                                           &last_sent_battery_level);
 
-    while (*level)
-    {
-        if (percent <= *level && last_sent_battery_level > *level) {
-            last_sent_battery_level = *level;
-            queue_broadcast(SYS_BATTERY_UPDATE, last_sent_battery_level);
-            break;
-        }
-
-        level++;
-    }
+    if (level)
+        queue_broadcast(SYS_BATTERY_UPDATE, level);
 }
 
 #if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
@@ -421,6 +458,32 @@ static void battery_status_update(void)
     /* This should be a compile time error? */
     int level = -1;
 #endif
+
+    /* Smooth table-switch jumps and load sag out of the reported
+     * percentage: the filter anchors the table offset on plug/
+     * unplug and tracks a converging target at an error-
+     * proportional rate, with hard low-battery bounds while
+     * discharging (see battery-level-filter.h). */
+    {
+#if CONFIG_CHARGING >= CHARGING_MONITOR
+        bool charging = charge_state > DISCHARGING;
+#elif CONFIG_CHARGING
+        bool charging = charging_state();
+#else
+        bool charging = false;
+#endif
+#if CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE
+        /* The EMA voltage also feeds the filter's relaxation /
+         * rest-window calibration (quiet discharging voltage is
+         * OCV-like and calibrates the anchored offset away). */
+        level = battery_level_filter_step_voltage(&percent_filter,
+                                                  level, charging,
+                                                  voltage_now);
+#else
+        level = battery_level_filter_step(&percent_filter, level,
+                                          charging);
+#endif
+    }
 
 #if CONFIG_BATTERY_MEASURE & TIME_MEASURE
     time_now = _battery_time();
@@ -617,22 +680,39 @@ static inline void powermgmt_init_target(void)
  * before the battery is treated as full. Rides out the CHRG pin settling
  * after plug-in and around charge restarts. */
 #define CHARGE_COMPLETE_STEPS 10
+/* Fallback: about 30 minutes at 2 Hz with the terminal voltage at
+ * or above the charge table's 90% point.  A running load can hold
+ * the CHRG pin asserted indefinitely near full, which used to
+ * leave the display at 99 with the bolt on forever; a battery
+ * pinned at that voltage for half an hour is full for display
+ * purposes.  Dropping below the voltage resets the timer, so a
+ * charger that stops early cannot latch this. */
+#define CHARGE_FULL_VOLTAGE_STEPS (30 * 60 * 2)
+static int charge_full_voltage_steps;
+static int charge_idle_steps;
 
 /* Charging finished: the charger IC stopped charging while the battery
  * sits near the charge voltage. The voltage check keeps a suspended or
  * faulted charger (empty battery, CHRG pin idle) from reading as full. */
 static bool charge_complete_step(void)
 {
-    static int idle_steps;
-
-    if (charging_state() || voltage_now < percent_to_volt_charge[8]) {
-        idle_steps = 0;
-        return false;
+    if (voltage_now >= percent_to_volt_charge[9]) {
+        if (charge_full_voltage_steps < CHARGE_FULL_VOLTAGE_STEPS)
+            charge_full_voltage_steps++;
+    } else {
+        charge_full_voltage_steps = 0;
     }
 
-    if (idle_steps < CHARGE_COMPLETE_STEPS)
-        idle_steps++;
-    return idle_steps >= CHARGE_COMPLETE_STEPS;
+    if (charging_state() || voltage_now < percent_to_volt_charge[8]) {
+        charge_idle_steps = 0;
+        return charge_full_voltage_steps >=
+               CHARGE_FULL_VOLTAGE_STEPS;
+    }
+
+    if (charge_idle_steps < CHARGE_COMPLETE_STEPS)
+        charge_idle_steps++;
+    return charge_idle_steps >= CHARGE_COMPLETE_STEPS ||
+           charge_full_voltage_steps >= CHARGE_FULL_VOLTAGE_STEPS;
 }
 #endif /* HAVE_CHARGE_COMPLETE_DETECT */
 
@@ -652,6 +732,12 @@ static inline void charging_algorithm_step(void)
         charge_state = DISCHARGING;
 #ifdef HAVE_CHARGE_COMPLETE_DETECT
         charge_done = false;
+        /* Both completion counters need one continuous plugged
+         * stretch, not a sum across plug cycles: leftover idle
+         * steps would let the CHRG pin settling after re-plug
+         * read as charge complete. */
+        charge_idle_steps = 0;
+        charge_full_voltage_steps = 0;
 #endif
         break;
     }
@@ -768,12 +854,42 @@ static void collect_power_history(void)
  * Monitor the presence of a charger and perform critical frequent steps
  * such as running the battery voltage filter.
  */
-static inline void power_thread_step(void)
+/* How long the power thread sleeps before its next step.
+ * Deep idle stretches the step (see power-idle-policy.h);
+ * the caller passes the slept ticks back to
+ * power_thread_step() so the shutdown deadline still counts
+ * real time, not steps. */
+static int power_thread_step_ticks(void)
+{
+    int audio_stat = audio_status();
+    bool charging = false;
+    /* Without a voltage reading these stay 0, which the
+     * policy treats as low battery: never stretch. */
+    int voltage_mv = 0;
+    int disksafe_mv = 0;
+
+#if CONFIG_CHARGING
+    charging = charger_input_state != NO_CHARGER;
+#endif
+#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE) && \
+    (BATTERY_CAPACITY_DEFAULT > 0)
+    voltage_mv = voltage_now;
+    disksafe_mv = battery_level_disksafe;
+#endif
+    return power_idle_step_ticks(
+        deep_idle, charging,
+        (audio_stat & (AUDIO_STATUS_PLAY |
+                       AUDIO_STATUS_RECORD)) != 0,
+        shutdown_timeout != 0, percent_now,
+        voltage_mv, disksafe_mv, HZ);
+}
+
+static inline void power_thread_step(int slept_ticks)
 {
     /* If the power off timeout expires, the main thread has failed
        to shut down the system, and we need to force a power off */
     if (shutdown_timeout) {
-        shutdown_timeout -= POWER_THREAD_STEP_TICKS;
+        shutdown_timeout -= slept_ticks;
 
         if (shutdown_timeout <= 0)
             power_off();
@@ -784,36 +900,69 @@ static inline void power_thread_step(void)
 #endif
 
     /*
-     * Do a digital exponential filter.  We don't sample the battery if
-     * the disk is spinning unless we are in USB mode (the disk will most
-     * likely always be spinning in USB mode) or charging.
+     * Sample the battery on every step, disk activity or not.
+     * This used to skip sampling while the disk was spinning
+     * unless percent_now was already below 8, which froze
+     * voltage_now and percent_now together: the frozen percent
+     * kept the low-battery exception from ever engaging while
+     * the real voltage collapsed, and query_force_shutdown()
+     * judged the frozen voltage, so the device could die from a
+     * displayed two-digit percentage.  A 2 Hz ADC read costs
+     * negligible power next to a spinning disk or a boosted CPU,
+     * and the shutdown decision (EMA voltage below the shutoff
+     * level, no added delay) is only as good as its last sample.
+     * Near empty the fast EMA path tracks the voltage closely.
+     * Deep idle (locked, backlight off, not playing, not
+     * charging, battery not low) stretches the step to 2 s:
+     * the sample is never skipped or frozen, it just arrives
+     * less often while the voltage is effectively static, and
+     * the low-battery threshold above restores 2 Hz before
+     * the shutoff level is anywhere near.
      */
-    if (!storage_disk_is_active() || usb_inserted()
-#if CONFIG_CHARGING >= CHARGING_MONITOR
-            || charger_input_state == CHARGER
+#if (CONFIG_BATTERY_MEASURE & VOLTAGE_MEASURE) && \
+    (BATTERY_CAPACITY_DEFAULT > 0)
+    average_step(percent_now < 15 ||
+                 voltage_now <= battery_level_disksafe + 150);
+#else
+    average_step(percent_now < 15);
 #endif
-    ) {
-        average_step(false);
-        battery_status_update();
-    }
-    else if (percent_now < 8) {
-        average_step(true);
-        battery_status_update();
+    {
+        /* The display filter and the time estimate count
+         * nominal HZ/2 steps: every rate and window in
+         * battery-level-filter.h (movement, offset decay,
+         * flip debounce, seed period, rest-window quiet
+         * time) is expressed in 2 Hz steps.  A deep-idle
+         * step sleeps four nominal steps, so feeding the
+         * filter once per wake stretched all of them 4x in
+         * wall time: ten locked minutes at a quiet rested
+         * voltage left an anchored +10 point offset almost
+         * untouched (display 79.9 against a rested raw 70),
+         * and the correction then ran visibly after unlock.
+         * Replay the held sample for the nominal steps that
+         * elapsed instead; the wake frequency and the ADC
+         * sampling stay stretched, only the cheap filter
+         * arithmetic catches up. */
+        int nominal_steps = HZ > 0 ?
+            (slept_ticks * 2) / HZ : 1;
+        int step;
 
-        /*
-         * If battery is low, observe voltage during disk activity.
-         * Shut down if voltage drops below shutoff level and we are not
-         * using NiMH or Alkaline batteries.
-         */
-        if (!shutdown_timeout && query_force_shutdown()) {
-            sys_poweroff();
-        }
+        if (nominal_steps < 1)
+            nominal_steps = 1;
+        for (step = 0; step < nominal_steps; step++)
+            battery_status_update();
+    }
+
+    if (!shutdown_timeout && query_force_shutdown()) {
+        sys_poweroff();
     }
 } /* power_thread_step */
 
 static void power_thread(void)
 {
     long next_power_hist;
+#if CONFIG_CHARGING
+    int charger_transitions = 0;
+#endif
 
     /* Delay reading the first battery level */
 #ifdef MROBE_100
@@ -840,6 +989,14 @@ static void power_thread(void)
 
     /* call target specific init now */
     powermgmt_init_target();
+#if CONFIG_CHARGING >= CHARGING_MONITOR
+    /* Preset the charge state from the plug presence so the
+     * first battery_status_update() already uses the charge
+     * table when booting plugged in.  charger_input_state is
+     * left alone, so the plug-in broadcast still fires. */
+    if (charger_inserted())
+        charge_state = CHARGING;
+#endif
     /* initialize voltage averaging (if available) */
     average_init();
     /* get initial battery level value (in %) */
@@ -861,15 +1018,34 @@ static void power_thread(void)
 #endif
         power_thread_inputs = pwr;
 
-        if (!detect_charger(pwr))
+        if (!detect_charger(pwr)) {
+            charger_transitions = 0;
 #endif /* CONFIG_CHARGING */
-        {
             /* Steady state */
-            sleep(POWER_THREAD_STEP_TICKS);
+            int step_ticks = power_thread_step_ticks();
+
+            sleep(step_ticks);
 
             /* Do common power tasks */
-            power_thread_step();
+            power_thread_step(step_ticks);
+#if CONFIG_CHARGING
+        } else if (++charger_transitions > 2) {
+            /* A clean plug/unplug settles in two transitional
+             * passes.  More than that means the input is
+             * bouncing (flaky cable, VBUS toggling): the loop
+             * used to spin here without sleeping for as long
+             * as the bounce lasted, at system priority, with
+             * battery sampling and the shutdown deadline
+             * frozen because power_thread_step() never ran.
+             * Pace the retries at the normal step and keep
+             * sampling; the state machine still advances on
+             * the next read and broadcasts once it settles. */
+            int step_ticks = HZ / 2 > 0 ? HZ / 2 : 1;
+
+            sleep(step_ticks);
+            power_thread_step(step_ticks);
         }
+#endif /* CONFIG_CHARGING */
 
         /* Perform target tasks */
         charging_algorithm_step();
@@ -1268,47 +1444,53 @@ static void handle_sleep_timer(void)
  * 2) The charger is connected
  * 3) We are recording, or recording with pause
  * 4) The radio is playing
+ * 5) The lock screen is up: putting the device away locked
+ *    must not power it off for being unused.  The countdown
+ *    is held at zero, so the full timeout applies after
+ *    unlocking.  Case 3 above (low battery) and an
+ *    explicitly set sleep timer still shut off while locked.
  */
 void handle_auto_poweroff(void)
 {
 #ifndef BOOTLOADER
-    long timeout = poweroff_timeout*60*HZ;
     int audio_stat = audio_status();
-    long tick = current_tick;
-
-    /*
-     * Inhibit shutdown as long as the charger is plugged in.  If it is
-     * unplugged, wait for a timeout period and then shut down.
-     */
-    if (audio_stat == AUDIO_STATUS_PLAY
+    bool playing_or_charging =
+        audio_stat == AUDIO_STATUS_PLAY
 #if CONFIG_CHARGING
         || charger_input_state == CHARGER
 #endif
-    ) {
-        last_event_tick = current_tick;
-    }
+        ;
+    bool audio_idle =
+        (audio_stat == 0 ||
+         audio_stat == (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE))
+#if CONFIG_TUNER
+        && !(get_radio_status() & FMRADIO_PLAYING)
+#endif
+        ;
+    long last_disk_activity_tick =
+#if (CONFIG_PLATFORM & PLATFORM_HOSTED)
+        last_event_tick;
+#else
+        storage_last_disk_activity();
+#endif
+    enum power_idle_auto_poweroff decision =
+        power_idle_auto_poweroff_decide(
+            idle_poweroff_inhibited, playing_or_charging,
+            poweroff_timeout, usb_inserted(), audio_idle,
+            current_tick, last_event_tick,
+            last_disk_activity_tick, HZ);
 
+    if (decision == POWER_IDLE_POWEROFF_RESET_TIMER)
+        last_event_tick = current_tick;
+
+    /* Low battery protection is never inhibited. */
     if (!shutdown_timeout && query_force_shutdown()) {
         backlight_on();
         sys_poweroff();
     }
 
-    if (timeout &&
-#if CONFIG_TUNER
-        !(get_radio_status() & FMRADIO_PLAYING) &&
-#endif
-        !usb_inserted() &&
-        (audio_stat == 0 ||
-         audio_stat == (AUDIO_STATUS_PLAY | AUDIO_STATUS_PAUSE)))
-    {
-        if (TIME_AFTER(tick, last_event_tick + timeout)
-#if !(CONFIG_PLATFORM & PLATFORM_HOSTED)
-            && TIME_AFTER(tick, storage_last_disk_activity() + timeout)
-#endif
-        ) {
-            sys_poweroff();
-        }
-    }
+    if (decision == POWER_IDLE_POWEROFF_NOW)
+        sys_poweroff();
 
     if (sleeptimer_active)
         handle_sleep_timer();

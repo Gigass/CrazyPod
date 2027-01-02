@@ -16,7 +16,11 @@ struct crazypod_photo_catalog_entry {
     bool favorite;
 };
 
-bool crazypod_photo_catalog_init(void);
+/* Init only prepares the empty table (and the folders);
+ * the persisted catalog file is read by the explicit
+ * load on first entry, off the boot path. */
+void crazypod_photo_catalog_init(void);
+bool crazypod_photo_catalog_load(void);
 void crazypod_photo_catalog_refresh(void);
 void crazypod_photo_catalog_invalidate(void);
 int crazypod_photo_catalog_count(void);

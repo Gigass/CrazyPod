@@ -3,6 +3,7 @@
 #ifdef IPOD_6G
 
 #include <limits.h>
+#include <stdio.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
@@ -65,9 +66,28 @@ static lv_image_dsc_t custom_home_descriptor;
 static lv_image_dsc_t custom_menu_descriptor;
 static lv_image_dsc_t custom_lock_descriptor;
 static bool wallpaper_valid;
+static bool wallpaper_default_tried;
 static bool custom_home_valid;
 static bool custom_menu_valid;
 static bool custom_lock_valid;
+/*
+ * Per-target cache of the path whose pixels are already
+ * in the target buffer (or whose load already failed).
+ * Preset apply used to reload all three wallpapers
+ * (about 460KB of disk reads) even when no wallpaper
+ * path changed. select/apply_crop/clear keep the cache
+ * in step because they change pixels under a path;
+ * USB disconnect invalidates it because the host may
+ * have replaced the file behind the same path.
+ */
+static char loaded_paths[3][CRAZYPOD_WALLPAPER_PATH_SIZE];
+static bool loaded_path_valid[3];
+static bool loaded_result[3];
+/* A v3 appearance migration makes the lock wallpaper
+ * inherit the home one. The migration is remembered
+ * here until the lock target is first needed (at boot
+ * that is crazypod_wallpaper_init itself). */
+static bool lock_inheritance_pending;
 
 struct frosted_region_cache {
     lv_image_dsc_t descriptor;
@@ -272,28 +292,117 @@ static bool load_custom_wallpaper(
     return true;
 }
 
-void crazypod_wallpaper_reload_custom(void)
+static bool target_valid(
+    enum crazypod_wallpaper_target target)
 {
-    const struct crazypod_appearance *appearance =
-        crazypod_appearance_get();
-    bool inherited_lock =
-        crazypod_appearance_take_lock_inheritance_migration();
-    bool clone_home_to_lock;
+    if(target == CRAZYPOD_WALLPAPER_MENU)
+        return custom_menu_valid;
+    if(target == CRAZYPOD_WALLPAPER_LOCK)
+        return custom_lock_valid;
+    return custom_home_valid;
+}
 
-    custom_home_valid = appearance->home_wallpaper[0] != '\0' &&
+static void remember_loaded_path(
+    enum crazypod_wallpaper_target target,
+    const char *path, bool result)
+{
+    snprintf(loaded_paths[target],
+             sizeof(loaded_paths[target]), "%s",
+             path != NULL ? path : "");
+    loaded_path_valid[target] = true;
+    loaded_result[target] = result;
+}
+
+/* Load one target unless its buffer already holds this
+ * path. Returns true when pixels changed (frosted
+ * regions then need release). */
+static bool reload_target(
+    enum crazypod_wallpaper_target target,
+    const char *path)
+{
+    bool result;
+
+    if(path == NULL)
+        path = "";
+    if(loaded_path_valid[target] &&
+       strcmp(loaded_paths[target], path) == 0 &&
+       target_valid(target) == loaded_result[target])
+        return false;
+    if(path[0] != '\0') {
+        int other;
+
+        /* Another target already holds this exact path:
+         * clone its pixels instead of decoding (or
+         * store-loading) the same image again. The
+         * clone is still saved to this target's store
+         * so the fallback survives a reboot. Targets
+         * with a matching store entry keep their own
+         * stored pixels above, preserving per-target
+         * crops. */
+        for(other = 0; other < 3; ++other) {
+            if(other == (int)target ||
+               !loaded_path_valid[other] ||
+               !loaded_result[other] ||
+               strcmp(loaded_paths[other], path) != 0 ||
+               !target_valid(
+                   (enum crazypod_wallpaper_target)other) ||
+               crazypod_wallpaper_store_matches(target, path))
+                continue;
+            memcpy(pixels_for_target(target),
+                   pixels_for_target(
+                       (enum crazypod_wallpaper_target)other),
+                   WALLPAPER_PIXEL_BYTES);
+            result = crazypod_image_configure_rgb565(
+                descriptor_for_target(target),
+                pixels_for_target(target),
+                WALLPAPER_WIDTH, WALLPAPER_HEIGHT);
+            if(result)
+                (void)crazypod_wallpaper_store_save(
+                    target, path,
+                    pixels_for_target(target), NULL);
+            set_target_valid(target, result);
+            remember_loaded_path(target, path, result);
+            return true;
+        }
+    }
+    result = path[0] != '\0' &&
         load_custom_wallpaper(
-            CRAZYPOD_WALLPAPER_HOME, appearance->home_wallpaper,
-            custom_home_pixels, &custom_home_descriptor);
-    custom_menu_valid = appearance->menu_wallpaper[0] != '\0' &&
-        load_custom_wallpaper(
-            CRAZYPOD_WALLPAPER_MENU, appearance->menu_wallpaper,
-            custom_menu_pixels, &custom_menu_descriptor);
-    clone_home_to_lock =
+            target, path, pixels_for_target(target),
+            descriptor_for_target(target));
+    set_target_valid(target, result);
+    remember_loaded_path(target, path, result);
+    return true;
+}
+
+void crazypod_wallpaper_invalidate_cache(void)
+{
+    loaded_path_valid[CRAZYPOD_WALLPAPER_HOME] = false;
+    loaded_path_valid[CRAZYPOD_WALLPAPER_MENU] = false;
+    loaded_path_valid[CRAZYPOD_WALLPAPER_LOCK] = false;
+    /* The host may also have replaced the default
+     * wallpaper file; reload it lazily on next use
+     * and drop frosted regions rendered from it. */
+    wallpaper_valid = false;
+    wallpaper_default_tried = false;
+    release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
+    release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
+}
+
+static bool reload_lock_target(
+    const struct crazypod_appearance *appearance,
+    bool inherited_lock)
+{
+    bool clone_home_to_lock =
         inherited_lock &&
         custom_home_valid &&
         appearance->lock_wallpaper[0] != '\0' &&
         strcmp(appearance->home_wallpaper,
-               appearance->lock_wallpaper) == 0;
+               appearance->lock_wallpaper) == 0 &&
+        !(loaded_path_valid[CRAZYPOD_WALLPAPER_LOCK] &&
+          strcmp(loaded_paths[CRAZYPOD_WALLPAPER_LOCK],
+                 appearance->lock_wallpaper) == 0 &&
+          custom_lock_valid);
+
     if(clone_home_to_lock) {
         memcpy(custom_lock_pixels, custom_home_pixels,
                WALLPAPER_PIXEL_BYTES);
@@ -306,18 +415,95 @@ void crazypod_wallpaper_reload_custom(void)
                 appearance->lock_wallpaper,
                 custom_lock_pixels, NULL);
         }
+        remember_loaded_path(
+            CRAZYPOD_WALLPAPER_LOCK,
+            appearance->lock_wallpaper, custom_lock_valid);
+        return true;
     }
-    else {
-        custom_lock_valid = appearance->lock_wallpaper[0] != '\0' &&
-            load_custom_wallpaper(
-                CRAZYPOD_WALLPAPER_LOCK, appearance->lock_wallpaper,
-                custom_lock_pixels, &custom_lock_descriptor);
-    }
-    release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
-    release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
+    return reload_target(
+        CRAZYPOD_WALLPAPER_LOCK, appearance->lock_wallpaper);
 }
 
-void crazypod_wallpaper_init(void)
+/*
+ * Load one custom target if its buffer does not already
+ * hold the appearance's current path. reload_target()
+ * itself is the cache check, so calling this on every
+ * use costs a strcmp in the steady state and picks up
+ * appearance changes and post-USB invalidation without
+ * a separate reload pass.
+ */
+static void ensure_custom_target(
+    enum crazypod_wallpaper_target target)
+{
+    const struct crazypod_appearance *appearance =
+        crazypod_appearance_get();
+    bool changed;
+
+    if(target == CRAZYPOD_WALLPAPER_LOCK) {
+        /* The lock wallpaper is the first surface at
+         * boot; do not read the home wallpaper (another
+         * 153,600-byte store read, or a decode) ahead of
+         * it just because the lock target was ensured.
+         * Home is only needed first when the lock pixels
+         * must be cloned from it: a pending inheritance
+         * migration, or the same source path with a home
+         * store entry but no lock store entry (cloning
+         * then beats decoding the source again). */
+        if(lock_inheritance_pending ||
+           (appearance->lock_wallpaper[0] != '\0' &&
+            strcmp(appearance->home_wallpaper,
+                   appearance->lock_wallpaper) == 0 &&
+            !crazypod_wallpaper_store_matches(
+                CRAZYPOD_WALLPAPER_LOCK,
+                appearance->lock_wallpaper) &&
+            crazypod_wallpaper_store_matches(
+                CRAZYPOD_WALLPAPER_HOME,
+                appearance->home_wallpaper)))
+            ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
+        changed = reload_lock_target(
+            appearance, lock_inheritance_pending);
+        lock_inheritance_pending = false;
+        if(changed)
+            release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
+        return;
+    }
+    changed = reload_target(
+        target, target == CRAZYPOD_WALLPAPER_MENU
+            ? appearance->menu_wallpaper
+            : appearance->home_wallpaper);
+    if(changed && target == CRAZYPOD_WALLPAPER_HOME)
+        release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
+}
+
+void crazypod_wallpaper_reload_custom(void)
+{
+    const struct crazypod_appearance *appearance =
+        crazypod_appearance_get();
+    bool inherited_lock = lock_inheritance_pending ||
+        crazypod_appearance_take_lock_inheritance_migration();
+    bool home_changed;
+    bool lock_changed;
+
+    lock_inheritance_pending = false;
+    home_changed = reload_target(
+        CRAZYPOD_WALLPAPER_HOME, appearance->home_wallpaper);
+    (void)reload_target(
+        CRAZYPOD_WALLPAPER_MENU, appearance->menu_wallpaper);
+    lock_changed = reload_lock_target(appearance, inherited_lock);
+    if(home_changed)
+        release_frosted_target(CRAZYPOD_WALLPAPER_HOME);
+    if(lock_changed)
+        release_frosted_target(CRAZYPOD_WALLPAPER_LOCK);
+}
+
+/*
+ * The default wallpaper BMP is about 300 KB of disk
+ * reads at boot even when a custom wallpaper covers
+ * every surface. Load it on first use instead; the
+ * tried flag keeps a missing or invalid file from
+ * being re-probed on every frame.
+ */
+static void ensure_default_wallpaper(void)
 {
     uint8_t header[54];
     uint8_t row[WALLPAPER_SOURCE_ROW_BYTES];
@@ -328,12 +514,9 @@ void crazypod_wallpaper_init(void)
     int source_row;
     int fd;
 
-    wallpaper_valid = false;
-    custom_home_valid = false;
-    custom_menu_valid = false;
-    custom_lock_valid = false;
-    crazypod_wallpaper_reload_custom();
-
+    if(wallpaper_default_tried)
+        return;
+    wallpaper_default_tried = true;
     fd = open(WALLPAPER_PATH, O_RDONLY);
     if(fd < 0)
         return;
@@ -352,7 +535,8 @@ void crazypod_wallpaper_init(void)
        read_le16(header + 26) != 1 ||
        read_le16(header + 28) != 32 ||
        read_le32(header + 30) != 0 ||
-       lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0) {
+       (pixel_offset != sizeof(header) &&
+        lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0)) {
         close(fd);
         return;
     }
@@ -381,6 +565,27 @@ void crazypod_wallpaper_init(void)
     wallpaper_valid = true;
 }
 
+void crazypod_wallpaper_init(void)
+{
+    wallpaper_valid = false;
+    wallpaper_default_tried = false;
+    custom_home_valid = false;
+    custom_menu_valid = false;
+    custom_lock_valid = false;
+    crazypod_wallpaper_invalidate_cache();
+    /* Only the lock wallpaper is on the first screen:
+     * boot ends on the lock screen, and the desktop is
+     * built underneath it without being presented.
+     * Home and menu wallpapers (about 150 KB of store
+     * reads each, or a full decode on a store miss) load
+     * on first use through ensure_custom_target(); the
+     * UI ensures the home wallpaper in an idle slice
+     * after the lock frame, before any unlock reveal. */
+    lock_inheritance_pending =
+        crazypod_appearance_take_lock_inheritance_migration();
+    ensure_custom_target(CRAZYPOD_WALLPAPER_LOCK);
+}
+
 bool crazypod_wallpaper_select(
     enum crazypod_wallpaper_target target, const char *path)
 {
@@ -395,9 +600,13 @@ bool crazypod_wallpaper_select(
     loaded = decode_custom_wallpaper(path, pixels, descriptor);
     if(!loaded ||
        !crazypod_wallpaper_store_save(
-           target, path, pixels, NULL))
+           target, path, pixels, NULL)) {
+        if(loaded)
+            loaded_path_valid[target] = false;
         return false;
+    }
     set_target_valid(target, true);
+    remember_loaded_path(target, path, true);
     release_frosted_target(target);
     return crazypod_appearance_set_wallpaper(
         appearance_field_for_target(target), path);
@@ -445,21 +654,30 @@ enum crazypod_wallpaper_apply_result crazypod_wallpaper_apply_crop(
         path, source_descriptor,
         crop_x, crop_y, crop_width, crop_height,
         destination, progress_cb, progress_user_data);
-    if(result != CRAZYPOD_WALLPAPER_APPLY_OK)
+    if(result != CRAZYPOD_WALLPAPER_APPLY_OK) {
+        loaded_path_valid[target] = false;
         return result;
+    }
     if(!crazypod_wallpaper_store_save(
-           target, path, destination, &result))
+           target, path, destination, &result)) {
+        loaded_path_valid[target] = false;
         return result;
+    }
     if(progress_cb != NULL)
         progress_cb(96, progress_user_data);
     if(!crazypod_appearance_set_wallpaper(
-           appearance_field_for_target(target), path))
+           appearance_field_for_target(target), path)) {
+        loaded_path_valid[target] = false;
         return CRAZYPOD_WALLPAPER_APPLY_SETTINGS_FAILED;
+    }
     if(!crazypod_image_configure_rgb565(
            descriptor, destination,
-           WALLPAPER_WIDTH, WALLPAPER_HEIGHT))
+           WALLPAPER_WIDTH, WALLPAPER_HEIGHT)) {
+        loaded_path_valid[target] = false;
         return CRAZYPOD_WALLPAPER_APPLY_ACTIVATE_FAILED;
+    }
     set_target_valid(target, true);
+    remember_loaded_path(target, path, true);
     release_frosted_target(target);
     if(progress_cb != NULL)
         progress_cb(100, progress_user_data);
@@ -471,6 +689,7 @@ void crazypod_wallpaper_clear(enum crazypod_wallpaper_target target)
     if(!valid_target(target))
         return;
     set_target_valid(target, false);
+    remember_loaded_path(target, "", false);
     crazypod_wallpaper_store_remove(target);
     release_frosted_target(target);
     crazypod_appearance_set_wallpaper(
@@ -508,7 +727,7 @@ static void select_frosted_region_source(
         source->key = 1;
     }
     else if(custom_path[0] == '\0' && background == 0 &&
-            wallpaper_valid) {
+            (ensure_default_wallpaper(), wallpaper_valid)) {
         source->pixels = wallpaper_pixels;
         source->width = WALLPAPER_WIDTH;
         source->height = WALLPAPER_HEIGHT;
@@ -599,6 +818,7 @@ static bool prepare_frosted_region(
 bool crazypod_wallpaper_prepare_frosted_capsule(
     uint32_t tint, unsigned tint_opa)
 {
+    ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
     return prepare_frosted_region(
         &frosted_capsule_cache, CRAZYPOD_WALLPAPER_HOME,
         FROSTED_CAPSULE_X, FROSTED_CAPSULE_Y,
@@ -609,6 +829,7 @@ bool crazypod_wallpaper_prepare_frosted_capsule(
 bool crazypod_wallpaper_prepare_frosted_lock_media(
     uint32_t tint, unsigned tint_opa)
 {
+    ensure_custom_target(CRAZYPOD_WALLPAPER_LOCK);
     return prepare_frosted_region(
         &frosted_lock_media_cache, CRAZYPOD_WALLPAPER_LOCK,
         FROSTED_LOCK_MEDIA_X, FROSTED_LOCK_MEDIA_Y,
@@ -618,21 +839,25 @@ bool crazypod_wallpaper_prepare_frosted_lock_media(
 
 const lv_image_dsc_t *crazypod_default_wallpaper(void)
 {
+    ensure_default_wallpaper();
     return wallpaper_valid ? &wallpaper_descriptor : NULL;
 }
 
 const lv_image_dsc_t *crazypod_custom_home_wallpaper(void)
 {
+    ensure_custom_target(CRAZYPOD_WALLPAPER_HOME);
     return custom_home_valid ? &custom_home_descriptor : NULL;
 }
 
 const lv_image_dsc_t *crazypod_custom_menu_wallpaper(void)
 {
+    ensure_custom_target(CRAZYPOD_WALLPAPER_MENU);
     return custom_menu_valid ? &custom_menu_descriptor : NULL;
 }
 
 const lv_image_dsc_t *crazypod_custom_lock_wallpaper(void)
 {
+    ensure_custom_target(CRAZYPOD_WALLPAPER_LOCK);
     return custom_lock_valid ? &custom_lock_descriptor : NULL;
 }
 

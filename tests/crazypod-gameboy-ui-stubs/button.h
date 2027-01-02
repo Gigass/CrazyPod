@@ -13,6 +13,7 @@
 #define BUTTON_REL 0x02000000
 #define BUTTON_REPEAT 0x04000000
 long button_get(bool block);
+long button_get_w_tmo(int ticks);
 int button_status(void);
 intptr_t button_get_data(void);
 void button_queue_post(long event, intptr_t data);

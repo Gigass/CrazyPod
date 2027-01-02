@@ -93,6 +93,13 @@ static unsigned char auth_max_section;
 static uint32_t accessory_lingoes;
 static volatile bool dock_connected;
 static volatile bool dock_connected_pending;
+/* Legacy Identify asks for BeginTransmission after a
+ * 333ms pause. That pause used to sleep() on the UI
+ * thread; now a timeout posts the packet event back to
+ * the UI thread, which sends when the deadline passes. */
+static struct timeout identify_timeout;
+static bool identify_pending;
+static long identify_deadline;
 #ifdef CRAZYPOD_IAP_DIAGNOSTICS
 static bool raw_capture_initialized;
 static unsigned int raw_capture_records;
@@ -268,6 +275,27 @@ static void handle_auth_signature(void)
     mark_authenticated();
 }
 
+static int identify_timeout_callback(struct timeout *tmo)
+{
+    (void)tmo;
+    button_queue_post(CRAZYPOD_IAP_PACKET_EVENT, 0);
+    return 0;
+}
+
+static void service_deferred_identify(void)
+{
+    static const unsigned char begin_transmission[] = {
+        0x05, 0x02
+    };
+
+    if(!identify_pending ||
+       TIME_BEFORE(current_tick, identify_deadline))
+        return;
+    identify_pending = false;
+    send_packet(begin_transmission,
+                sizeof(begin_transmission));
+}
+
 static void handle_general(const unsigned char *payload, uint16_t length)
 {
     unsigned char command;
@@ -278,13 +306,11 @@ static void handle_general(const unsigned char *payload, uint16_t length)
     switch(command) {
         case 0x01: /* Identify (legacy) */
             if(length >= 3 && payload[2] == 0x05) {
-                static const unsigned char begin_transmission[] = {
-                    0x05, 0x02
-                };
-
-                sleep(HZ / 3);
-                send_packet(begin_transmission,
-                            sizeof(begin_transmission));
+                identify_pending = true;
+                identify_deadline = current_tick + HZ / 3;
+                timeout_register(
+                    &identify_timeout,
+                    identify_timeout_callback, HZ / 3, 0);
             }
             break;
 
@@ -793,6 +819,7 @@ void iap_setup(int rate_setting)
         accessory_lingoes = 0;
         dock_connected = false;
         dock_connected_pending = false;
+        identify_pending = false;
         iap_started = true;
     }
     iap_bitrate_set(rate_setting);
@@ -836,6 +863,8 @@ void iap_reset_state(IF_IAP_MP_NONVOID(int port))
     accessory_lingoes = 0;
     dock_connected = false;
     dock_connected_pending = false;
+    identify_pending = false;
+    timeout_cancel(&identify_timeout);
     restore_irq(irq_level);
     iap_bitrate_set(iap_rate_setting);
 }
@@ -897,6 +926,8 @@ void iap_report_rx_error(unsigned char error)
 static void service_received_frames(void)
 {
     struct crazypod_iap_slot slot;
+
+    service_deferred_identify();
 
     while(true) {
         int irq_level = disable_irq_save();

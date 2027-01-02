@@ -80,64 +80,94 @@ static void apply_band(void)
     crazypod_state_mark_dirty();
 }
 
-void crazypod_eq_studio_adjust(int direction)
+bool crazypod_eq_studio_adjust(int direction)
 {
     struct eq_band_setting *band;
     int next;
+    int clamped;
 
     if(direction == 0)
-        return;
-    if(!editing) {
-        crazypod_eq_studio_select_band(direction);
-        return;
-    }
+        return false;
+    if(!editing)
+        return crazypod_eq_studio_select_band(direction);
     band = &global_settings.eq_band_settings[selected_band];
     switch(selected_mode) {
     case CRAZYPOD_EQ_STUDIO_CUTOFF:
         next = band->cutoff + direction * CUTOFF_STEP;
-        band->cutoff = clamp(next, CUTOFF_MIN, CUTOFF_MAX);
+        clamped = clamp(next, CUTOFF_MIN, CUTOFF_MAX);
+        if(clamped == band->cutoff)
+            return false;
+        band->cutoff = clamped;
         apply_band();
         break;
     case CRAZYPOD_EQ_STUDIO_Q:
         next = band->q + direction * Q_STEP;
-        band->q = clamp(next, Q_MIN, Q_MAX);
+        clamped = clamp(next, Q_MIN, Q_MAX);
+        if(clamped == band->q)
+            return false;
+        band->q = clamped;
         apply_band();
         break;
     case CRAZYPOD_EQ_STUDIO_PRECUT:
         next = global_settings.eq_precut + direction * PRECUT_STEP;
-        global_settings.eq_precut =
-            clamp(next, PRECUT_MIN, PRECUT_MAX);
+        clamped = clamp(next, PRECUT_MIN, PRECUT_MAX);
+        if(clamped == global_settings.eq_precut)
+            return false;
+        global_settings.eq_precut = clamped;
         dsp_set_eq_precut(global_settings.eq_precut);
         crazypod_state_mark_dirty();
         break;
     case CRAZYPOD_EQ_STUDIO_GAIN:
     default:
         next = band->gain + direction * GAIN_STEP;
-        band->gain = clamp(next, GAIN_MIN, GAIN_MAX);
+        clamped = clamp(next, GAIN_MIN, GAIN_MAX);
+        if(clamped == band->gain)
+            return false;
+        band->gain = clamped;
         apply_band();
         break;
     }
+    return true;
 }
 
-void crazypod_eq_studio_select_band(int direction)
+bool crazypod_eq_studio_select_band(int direction)
 {
-    if(direction != 0)
-        selected_band = clamp(
-            selected_band + direction, 0, EQ_NUM_BANDS - 1);
+    int next;
+
+    if(direction == 0)
+        return false;
+    next = clamp(
+        selected_band + direction, 0, EQ_NUM_BANDS - 1);
+    if(next == selected_band)
+        return false;
+    selected_band = next;
+    return true;
 }
 
 struct crazypod_eq_studio_model crazypod_eq_studio_model(void)
 {
     struct crazypod_eq_studio_model model = {
-        .band = selected_band,
+        .band = clamp(selected_band, 0, EQ_NUM_BANDS - 1),
         .mode = selected_mode,
         .editing = editing,
         .enabled = global_settings.eq_enabled,
-        .precut = global_settings.eq_precut,
+        .precut = clamp(global_settings.eq_precut,
+                        PRECUT_MIN, PRECUT_MAX),
     };
+    int index;
 
     memcpy(model.bands, global_settings.eq_band_settings,
            sizeof(model.bands));
+    /* Stored values can arrive from older/corrupt state;
+     * clamp for display so bars cannot leave the plot. */
+    for(index = 0; index < EQ_NUM_BANDS; ++index) {
+        model.bands[index].gain = clamp(
+            model.bands[index].gain, GAIN_MIN, GAIN_MAX);
+        model.bands[index].cutoff = clamp(
+            model.bands[index].cutoff, CUTOFF_MIN, CUTOFF_MAX);
+        model.bands[index].q = clamp(
+            model.bands[index].q, Q_MIN, Q_MAX);
+    }
     return model;
 }
 
@@ -168,8 +198,12 @@ const char *crazypod_eq_studio_band_role(int band)
 void crazypod_eq_studio_format_db(
     char *buffer, size_t size, int value)
 {
-    int absolute = value < 0 ? -value : value;
+    int absolute;
 
+    if(buffer == NULL || size == 0)
+        return;
+    value = clamp(value, GAIN_MIN, GAIN_MAX);
+    absolute = value < 0 ? -value : value;
     snprintf(buffer, size, CP_FMT("%c%d.%d dB"),
              value < 0 ? '-' : '+',
              absolute / 10, absolute % 10);
@@ -178,6 +212,9 @@ void crazypod_eq_studio_format_db(
 void crazypod_eq_studio_format_precut(
     char *buffer, size_t size, int value)
 {
+    if(buffer == NULL || size == 0)
+        return;
+    value = clamp(value, PRECUT_MIN, PRECUT_MAX);
     snprintf(buffer, size, value == 0 ? CP_FMT("0.0 dB") : CP_FMT("-%d.%d dB"),
              value / 10, value % 10);
 }
@@ -185,6 +222,9 @@ void crazypod_eq_studio_format_precut(
 void crazypod_eq_studio_format_frequency(
     char *buffer, size_t size, int value)
 {
+    if(buffer == NULL || size == 0)
+        return;
+    value = clamp(value, CUTOFF_MIN, CUTOFF_MAX);
     if(value >= 1000 && value % 1000 == 0)
         snprintf(buffer, size, CP_FMT("%dkHz"), value / 1000);
     else if(value >= 1000)
@@ -197,6 +237,9 @@ void crazypod_eq_studio_format_frequency(
 void crazypod_eq_studio_format_q(
     char *buffer, size_t size, int value)
 {
+    if(buffer == NULL || size == 0)
+        return;
+    value = clamp(value, Q_MIN, Q_MAX);
     snprintf(buffer, size, CP_FMT("%d.%d Q"), value / 10, value % 10);
 }
 

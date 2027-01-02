@@ -15,6 +15,7 @@
 static int item_total(
     const struct cp_media_library_page_request *request)
 {
+    (void)crazypod_music_ensure_catalog_loaded();
     switch(request->kind) {
     case CP_MEDIA_LIBRARY_TRACKS:
         return crazypod_music_track_count();

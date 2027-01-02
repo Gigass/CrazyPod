@@ -13,6 +13,8 @@ static struct {
 } loaded[MAXFONTS];
 static int font_limit = MAXFONTS;
 static int open_files;
+static int coverage_opens;
+static int lazy_loads;
 static off_t cursor;
 static const char *fail_path;
 static enum crazypod_language language = CRAZYPOD_LANGUAGE_CHINESE_SIMPLIFIED;
@@ -31,6 +33,7 @@ int test_font_open(const char *path, int flags)
         return -1;
     assert(open_files == 0);
     ++open_files;
+    ++coverage_opens;
     cursor = 0;
     return 0;
 }
@@ -75,6 +78,11 @@ int font_load_ex(const char *path, size_t buffer_size, int glyphs)
     loaded[available].font.ascent = 12;
     return available;
 }
+int font_load_ex_lazy(const char *path, size_t buffer_size, int glyphs)
+{
+    ++lazy_loads;
+    return font_load_ex(path, buffer_size, glyphs);
+}
 void font_unload(int id)
 { assert(id >= 0 && id < MAXFONTS && loaded[id].refs > 0); --loaded[id].refs; }
 void font_lock(int id, bool lock)
@@ -103,7 +111,26 @@ static void shell_fonts(void)
     assert(crazypod_runtime_font_at_size(12));
     assert(crazypod_runtime_font_at_size(10));
     assert(crazypod_runtime_font_at_size_weight(8, 700));
-    assert(loaded_count() == 11);
+    assert(loaded_count() == 9);
+    /* Nine files, three faces: sc-system-400, sc-system-700 and the
+     * jp-system-400 fallback. The 18 px metadata face is not in
+     * the boot set; it resolves after the lock frame.
+     * Coverage is scanned once per face and shared
+     * across sizes; every load goes through the lazy path so
+     * no glyph set is preloaded before the first frame. */
+    {
+        unsigned entries = 0;
+        unsigned i;
+
+        for(i = 0; i < CRAZYPOD_COVERAGE_CACHE_MAX; ++i)
+            entries += coverage_cache[i].valid;
+        assert(entries == 3);
+    }
+    assert(lazy_loads == 9);
+    /* One coverage open per file (full scan for the three
+     * faces, 36-byte header probe for the six siblings);
+     * repeat resolves of a loaded size open nothing. */
+    assert(coverage_opens == 9);
 }
 
 static void now_playing_fonts(void)
@@ -124,20 +151,20 @@ int main(void)
     assert(DC_NUM_ENTRIES > MAX_OPEN_FILES + MAX_OPEN_DIRS + AUX_FILEOBJS);
     shell_fonts();
     now_playing_fonts();
-    assert(loaded_count() == 13);
+    assert(loaded_count() == 11);
     for(int i = 0; i < 100; ++i) {
         crazypod_runtime_asset_fonts_reset();
-        assert(loaded_count() == 11);
+        assert(loaded_count() == 9);
         now_playing_fonts();
-        assert(loaded_count() == 13);
+        assert(loaded_count() == 11);
     }
     crazypod_runtime_asset_fonts_reset();
 
     /* Reproduce the old limit; a failed fallback must release its primary. */
-    font_limit = 12;
+    font_limit = 10;
     assert(!crazypod_runtime_font_resolve(CRAZYPOD_FONT_FAMILY_SYSTEM,
         16, 700, CRAZYPOD_FONT_STYLE_NORMAL, 20));
-    assert(loaded_count() == 11);
+    assert(loaded_count() == 9);
     assert(strstr(crazypod_runtime_font_last_error(), "fallback load failed"));
     font_limit = MAXFONTS;
     crazypod_runtime_font_error_clear();
@@ -145,12 +172,12 @@ int main(void)
     fail_path = FONT_DIR "/crazypod-aot/jp-system-400-16.fnt";
     assert(!crazypod_runtime_font_resolve(CRAZYPOD_FONT_FAMILY_SYSTEM,
         16, 700, CRAZYPOD_FONT_STYLE_NORMAL, 20));
-    assert(loaded_count() == 11);
+    assert(loaded_count() == 9);
     assert(open_files == 0);
     fail_path = NULL;
     crazypod_runtime_font_error_clear();
     now_playing_fonts();
-    assert(loaded_count() == 13);
+    assert(loaded_count() == 11);
     assert(!crazypod_runtime_font_last_error()[0]);
 
     /* Fill the advertised semantic/private pools with Rockbox fonts present. */
@@ -178,7 +205,7 @@ int main(void)
     }
     assert(loaded_count() <= MAXFONTS);
     crazypod_runtime_asset_fonts_reset();
-    assert(loaded_count() == 11 + 12);
+    assert(loaded_count() == 9 + 12);
     puts("CrazyPod runtime font capacity/lifecycle tests passed");
     return 0;
 }

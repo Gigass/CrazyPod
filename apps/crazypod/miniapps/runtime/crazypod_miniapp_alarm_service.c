@@ -44,6 +44,8 @@ struct alarm_store {
 static struct alarm_store alarms;
 static uint32_t last_tick_epoch;
 static bool store_dirty;
+static uint32_t next_save_epoch;
+static unsigned save_failures;
 
 static uint32_t alarm_checksum(const struct alarm_store *store)
 {
@@ -121,6 +123,8 @@ void crazypod_miniapp_alarm_initialize(void)
     }
     last_tick_epoch = 0;
     store_dirty = false;
+    next_save_epoch = 0;
+    save_failures = 0;
 }
 
 void crazypod_miniapp_alarm_tick(uint32_t epoch_seconds)
@@ -145,8 +149,22 @@ void crazypod_miniapp_alarm_tick(uint32_t epoch_seconds)
     }
     if(changed)
         store_dirty = true;
-    if(store_dirty && save_alarms())
-        store_dirty = false;
+    /* Back off after a failed save instead of retrying
+     * mkdir+write+fsync on every tick. */
+    if(store_dirty && epoch_seconds >= next_save_epoch) {
+        if(save_alarms()) {
+            store_dirty = false;
+            save_failures = 0;
+            next_save_epoch = 0;
+        }
+        else {
+            unsigned shift = save_failures < 5
+                ? save_failures : 5;
+
+            ++save_failures;
+            next_save_epoch = epoch_seconds + (30u << shift);
+        }
+    }
 }
 
 uint32_t crazypod_miniapp_alarm_next_epoch(void)
@@ -168,6 +186,11 @@ uint32_t crazypod_miniapp_alarm_next_epoch(void)
 bool crazypod_miniapp_alarm_save_pending(void)
 {
     return store_dirty;
+}
+
+uint32_t crazypod_miniapp_alarm_next_save_epoch(void)
+{
+    return store_dirty ? next_save_epoch : 0;
 }
 
 static int schedule_alarm(

@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #include <string.h>
 
 #include "kernel.h"
@@ -23,6 +24,7 @@
 #include "../navigation/crazypod_route_query.h"
 #include "../presentation/crazypod_choice_overlay.h"
 #include "../presentation/crazypod_overlay_glass.h"
+#include "../presentation/crazypod_ui_widgets.h"
 #include "../presentation/crazypod_popup_motion.h"
 #include "../shell/crazypod_app_catalog.h"
 #include "../shell/crazypod_desktop_native.h"
@@ -68,10 +70,6 @@ static bool route_is_confirmation(enum crazypod_route route)
     switch(route) {
     case PHOTOS_ROUTE_DELETE_PHOTO_CONFIRM:
     case PHOTOS_ROUTE_DELETE_VIDEO_CONFIRM:
-    case NOTES_ROUTE_DISCARD_CONFIRM:
-    case NOTES_ROUTE_DELETE_CONFIRM:
-    case NOTES_ROUTE_PERMANENT_CONFIRM:
-    case NOTES_ROUTE_EMPTY_TRASH_CONFIRM:
     case BOOKS_ROUTE_DELETE_CONFIRM:
     case CLOCK_ROUTE_SLEEP_TIMER:
     case WORKOUT_ROUTE_FINISH_CONFIRM:
@@ -364,18 +362,10 @@ static bool item_color(
         if(state == NULL)
             return false;
         if(route_is_confirmation(state->route) ||
-           (state->route == NOTES_ROUTE_EXIT_ACTIONS && index == 2) ||
-           (state->route == NOTES_ROUTE_ACTIONS && index == 3) ||
-           (state->route == NOTES_ROUTE_DELETED_ACTIONS && index == 1) ||
            (state->route == BOOKS_ROUTE_ACTIONS && index == 5) ||
            (state->route == CALENDAR_ROUTE_ACTIONS && index == 1) ||
            (state->route == DIY_ROUTE_PRESET_EDIT && index == 2)) {
             *color = 0xFF4D59;
-            return true;
-        }
-        if((state->route == NOTES_ROUTE_EXIT_ACTIONS && index == 0) ||
-           (state->route == NOTES_ROUTE_DELETED_ACTIONS && index == 0)) {
-            *color = 0x47E69A;
             return true;
         }
     }
@@ -400,6 +390,18 @@ static lv_obj_t *create_panel(
     int width, int height, void *context)
 {
     (void)context;
+    if(crazypod_ui_widget_light_mode()) {
+        lv_obj_t *layer = lv_layer_top();
+        lv_obj_t *panel = crazypod_ui_widget_box(
+            layer, x, y, width, height,
+            x == 0 && width >= LCD_WIDTH ? 0 : 14,
+            0xFFFFFF, 255);
+
+        lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_pos(panel, x, y);
+        crazypod_ui_widget_light_layer_push(panel);
+        return panel;
+    }
     return crazypod_overlay_glass_panel(
         parent, x, y, width, height);
 }
@@ -408,6 +410,21 @@ static lv_obj_t *create_underlay(
     lv_obj_t *parent, void *context)
 {
     (void)context;
+    if(crazypod_ui_widget_light_mode()) {
+        lv_obj_t *layer = lv_layer_top();
+
+        lv_obj_t *underlay;
+
+        lv_obj_remove_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+        crazypod_desktop_native_discard_modal_underlay();
+        /* Start below the status bar so the time and
+         * battery stay visible, like other light pages. */
+        underlay = crazypod_ui_widget_box(
+            layer, 0, 32, LCD_WIDTH, LCD_HEIGHT - 32, 0,
+            0xFFFFFF, 255);
+        crazypod_ui_widget_light_layer_push(underlay);
+        return underlay;
+    }
     return crazypod_desktop_native_create_modal_underlay(parent);
 }
 
@@ -606,10 +623,15 @@ bool crazypod_choice_coordinator_back(void)
     return true;
 }
 
-void crazypod_choice_coordinator_move(int direction)
+bool crazypod_choice_coordinator_move(int direction)
 {
     cancel_hold(true);
-    crazypod_choice_overlay_move(direction);
+    return crazypod_choice_overlay_move(direction);
+}
+
+bool crazypod_choice_coordinator_receipt_visible(void)
+{
+    return crazypod_choice_overlay_receipt_visible();
 }
 
 void crazypod_choice_coordinator_activate(long now)
@@ -664,6 +686,24 @@ void crazypod_choice_coordinator_activate(long now)
         }
         return;
     }
+    if((kind == CRAZYPOD_CHOICE_NOW_PLAYING_THEME ||
+        kind == CRAZYPOD_CHOICE_ICON_THEME ||
+        kind == CRAZYPOD_CHOICE_APPEARANCE ||
+        kind == CRAZYPOD_CHOICE_SETTING ||
+        kind == CRAZYPOD_CHOICE_BOOK_FONT_SIZE ||
+        kind == CRAZYPOD_CHOICE_BOOK_THEME ||
+        (kind == CRAZYPOD_CHOICE_BACKGROUND &&
+         selected != CRAZYPOD_APPEARANCE_COLOR_COUNT + 1)) &&
+       selected == current_index(kind, id, NULL)) {
+        /* Re-selecting the current value used to re-apply
+         * it (appearance reload, theme reload with fsync,
+         * settings save) and show a Saved receipt for a
+         * change that never happened. Just close. The
+         * background "Choose Picture" row is an action,
+         * not a value, so it is excluded above. */
+        crazypod_choice_coordinator_dismiss(false);
+        return;
+    }
     if(kind == CRAZYPOD_CHOICE_NOW_PLAYING_THEME) {
         bool applied =
             crazypod_now_playing_theme_select(selected);
@@ -687,22 +727,28 @@ void crazypod_choice_coordinator_activate(long now)
         return;
     }
     if(kind == CRAZYPOD_CHOICE_ICON_THEME) {
-        crazypod_appearance_set_icon_theme(selected);
-        host.appearance_changed();
+        bool applied =
+            crazypod_appearance_set_icon_theme(selected);
+
+        if(applied)
+            host.appearance_changed();
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_APPEARANCE) {
         enum crazypod_appearance_field field =
             (enum crazypod_appearance_field)id;
-
-        crazypod_appearance_set_value(
+        bool applied = crazypod_appearance_set_value(
             field,
             crazypod_customize_feature_choice_value(
                 field, selected));
-        host.appearance_changed();
+
+        if(applied)
+            host.appearance_changed();
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_BACKGROUND) {
         enum crazypod_appearance_field field =
@@ -722,11 +768,16 @@ void crazypod_choice_coordinator_activate(long now)
                 photo_index_for_path(path));
         }
         else {
+            bool applied;
+
             crazypod_wallpaper_clear(target);
-            crazypod_appearance_set_value(field, selected);
-            host.appearance_changed();
+            applied =
+                crazypod_appearance_set_value(field, selected);
+            if(applied)
+                host.appearance_changed();
             crazypod_choice_coordinator_show_receipt(
-                CP_TR("Saved"), true, now, true);
+                applied ? CP_TR("Saved") : CP_TR("Failed"),
+                applied, now, applied);
         }
     }
     else if(kind == CRAZYPOD_CHOICE_SETTING) {
@@ -738,15 +789,19 @@ void crazypod_choice_coordinator_activate(long now)
             applied, now, applied);
     }
     else if(kind == CRAZYPOD_CHOICE_BOOK_FONT_SIZE) {
-        crazypod_choice_coordinator_dismiss(false);
-        crazypod_books_feature_apply_font_size(selected);
+        bool applied =
+            crazypod_books_feature_apply_font_size(selected);
+
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, false);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, false);
     }
     else if(kind == CRAZYPOD_CHOICE_BOOK_THEME) {
-        crazypod_books_set_theme(selected);
+        bool applied = crazypod_books_set_theme(selected);
+
         crazypod_choice_coordinator_show_receipt(
-            CP_TR("Saved"), true, now, true);
+            applied ? CP_TR("Saved") : CP_TR("Failed"),
+            applied, now, applied);
     }
 }
 
@@ -763,11 +818,27 @@ crazypod_choice_coordinator_tick(long now)
         hold_action = CHOICE_HOLD_NONE;
         hold_until = 0;
         if(completed == CHOICE_HOLD_BOOKMARK) {
+            bool bookmarked =
+                crazypod_books_feature_reader_page_bookmarked();
             bool saved =
                 crazypod_books_feature_toggle_reader_bookmark();
+            /* Same full-list receipt as the reader's
+             * play-button toggle: a failed add at the
+             * cap is not a save failure. */
+            bool full = !saved && !bookmarked &&
+                crazypod_books_feature_reader_bookmark_count() >=
+                    CRAZYPOD_BOOK_BOOKMARKS_MAX;
+            static char full_label[64];
 
+            if(full)
+                snprintf(full_label, sizeof(full_label),
+                         "%s %d/%d", CP_FMT("Bookmarks"),
+                         CRAZYPOD_BOOK_BOOKMARKS_MAX,
+                         CRAZYPOD_BOOK_BOOKMARKS_MAX);
             crazypod_choice_coordinator_show_receipt(
-                saved ? CP_TR("Saved") : CP_TR("Failed"),
+                saved ? CP_TR("Saved")
+                      : full ? full_label
+                      : CP_TR("Failed"),
                 saved, now, false);
         }
         else if(completed == CHOICE_HOLD_CONFIRMATION)
@@ -810,13 +881,6 @@ bool crazypod_choice_coordinator_route_should_overlay(
 {
     switch(route) {
     case SETTINGS_ROUTE_MAIN_MENU_ACTIONS:
-    case NOTES_ROUTE_EXIT_ACTIONS:
-    case NOTES_ROUTE_DISCARD_CONFIRM:
-    case NOTES_ROUTE_ACTIONS:
-    case NOTES_ROUTE_DELETED_ACTIONS:
-    case NOTES_ROUTE_DELETE_CONFIRM:
-    case NOTES_ROUTE_PERMANENT_CONFIRM:
-    case NOTES_ROUTE_EMPTY_TRASH_CONFIRM:
     case BOOKS_ROUTE_ACTIONS:
     case BOOKS_ROUTE_DELETE_CONFIRM:
     case CLOCK_ROUTE_SLEEP_TIMER:

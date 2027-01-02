@@ -311,6 +311,8 @@ bool crazypod_appearance_set(const struct crazypod_appearance *value)
 {
     if(!crazypod_appearance_valid(value))
         return false;
+    if(memcmp(&appearance, value, sizeof(appearance)) == 0)
+        return true;
     appearance = *value;
     crazypod_appearance_save();
     return true;
@@ -361,17 +363,22 @@ bool crazypod_appearance_set_value(enum crazypod_appearance_field field,
     }
     if(!crazypod_appearance_valid(&next))
         return false;
+    if(memcmp(&appearance, &next, sizeof(appearance)) == 0)
+        return true;
     appearance = next;
     crazypod_appearance_save();
     return true;
 }
 
-void crazypod_appearance_set_icon_theme(int theme)
+bool crazypod_appearance_set_icon_theme(int theme)
 {
     if(theme < 0 || theme >= CRAZYPOD_ICON_THEME_COUNT)
-        return;
+        return false;
+    if(appearance.icon_theme == theme)
+        return true;
     appearance.icon_theme = theme;
     crazypod_appearance_save();
+    return true;
 }
 
 bool crazypod_appearance_set_wallpaper(
@@ -393,6 +400,8 @@ bool crazypod_appearance_set_wallpaper(
     snprintf(target, CRAZYPOD_WALLPAPER_PATH_SIZE, "%s", path);
     if(!crazypod_appearance_valid(&next))
         return false;
+    if(memcmp(&appearance, &next, sizeof(appearance)) == 0)
+        return true;
     appearance = next;
     crazypod_appearance_save();
     return true;

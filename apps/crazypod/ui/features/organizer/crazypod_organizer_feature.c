@@ -29,6 +29,8 @@
 #include "crazypod_workout_screen.h"
 
 static long clock_last_render_tick;
+static long clock_last_render_key = -1;
+static long sleep_timer_last_render_key = -1;
 
 static int today_date(void)
 {
@@ -55,11 +57,21 @@ static int event_index(
 
 static int event_count(const struct route_state *state)
 {
-    int count = 0;
-
-    while(event_index(state, count) >= 0)
-        ++count;
-    return count;
+    /* Single pass over the event store. The old loop
+     * re-scanned every event for each match, and this
+     * count is asked per menu row (title, detail and
+     * icon) on every render, so a full 128-event store
+     * cost O(matches x events) per row while scrolling. */
+    if(state->route == CALENDAR_ROUTE_UPCOMING)
+        return crazypod_calendar_controller_upcoming_event_count(
+            today_date());
+    if(state->route == CALENDAR_ROUTE_TODAY)
+        return crazypod_calendar_controller_event_count_on_date(
+            today_date());
+    if(state->route == CALENDAR_ROUTE_DAY_EVENTS)
+        return crazypod_calendar_controller_event_count_on_date(
+            crazypod_calendar_controller_focus_date());
+    return 0;
 }
 
 static const char *editor_title(int index)
@@ -182,6 +194,118 @@ const char *crazypod_organizer_feature_title(
     default:
         return "";
     }
+}
+
+bool crazypod_organizer_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    static char buffer[96];
+
+    *detail = NULL;
+    switch(state->route) {
+    case CLOCK_ROUTE_MENU:
+        if(index == 1 && get_sleep_timer_active()) {
+            int remaining = get_sleep_timer();
+
+            if(remaining < 0)
+                remaining = 0;
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d:%02d remaining"),
+                     remaining / 60, remaining % 60);
+            *detail = buffer;
+        }
+        else
+            *detail = index == 0
+                ? CP_TR("Device local time")
+                : index == 1
+                ? CP_TR("Power off after playback")
+                : CP_TR("Precise elapsed time");
+        break;
+    case CLOCK_ROUTE_SLEEP_TIMER:
+        if(get_sleep_timer_active()) {
+            int remaining = get_sleep_timer();
+
+            if(remaining < 0)
+                remaining = 0;
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d:%02d remaining"),
+                     remaining / 60, remaining % 60);
+            *detail = buffer;
+        }
+        break;
+    case WORKOUT_ROUTE_MENU:
+        *detail = index == 0
+            ? CP_TR("Choose a time-only workout")
+            : index == 1
+            ? CP_TR("Saved workout history")
+            : CP_TR("Elapsed-time totals");
+        break;
+    case WORKOUT_ROUTE_TYPES:
+        *detail = CP_TR("Manual elapsed-time tracking");
+        break;
+    case WORKOUT_ROUTE_HISTORY: {
+        const struct crazypod_workout *workout =
+            crazypod_workout_get(index);
+
+        if(workout != NULL) {
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%04d-%02d-%02d \u00b7 %lu min"),
+                     (int)(workout->date / 10000),
+                     (int)(workout->date / 100 % 100),
+                     (int)(workout->date % 100),
+                     (unsigned long)(
+                         workout->duration_seconds / 60u));
+            *detail = buffer;
+        }
+        break;
+    }
+    case CALENDAR_ROUTE_MENU: {
+        static const char *const details[] = {
+            CP_TR("Events on the current date"),
+            CP_TR("Future calendar events"),
+            CP_TR("Browse the month grid"),
+            CP_TR("Create a local event")
+        };
+
+        *detail = index >= 0 && index < 4
+            ? details[index] : NULL;
+        break;
+    }
+    case CALENDAR_ROUTE_TODAY:
+    case CALENDAR_ROUTE_UPCOMING:
+    case CALENDAR_ROUTE_DAY_EVENTS: {
+        int count = event_count(state);
+        const struct crazypod_calendar_event *event =
+            index < count
+                ? crazypod_calendar_event_get(
+                      event_index(state, index))
+                : NULL;
+
+        if(event != NULL) {
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%d \u00b7 %s"), event->date,
+                     event->time[0] != '\0'
+                        ? event->time : CP_FMT("All day"));
+            *detail = buffer;
+        }
+        else if(index == count)
+            *detail = CP_TR("Create an event on this iPod");
+        break;
+    }
+    case CONTACTS_ROUTE_LIST: {
+        const struct crazypod_contact *contact =
+            crazypod_contact_get(index);
+
+        *detail = contact != NULL &&
+                contact->phone[0] != '\0'
+            ? contact->phone : CP_TR("Imported contact");
+        break;
+    }
+    default:
+        break;
+    }
+    return true;
 }
 
 bool crazypod_organizer_feature_item_title(
@@ -467,6 +591,34 @@ bool crazypod_organizer_feature_service(
     if(TIME_BEFORE(now, clock_last_render_tick + interval))
         return false;
     clock_last_render_tick = now;
+    if(route == CLOCK_ROUTE_SLEEP_TIMER) {
+        /* The page only changes when the timer starts,
+         * stops, or its remaining second changes; without
+         * this key an idle sleep-timer page rebuilt the
+         * whole menu and preview once a second forever. */
+        long key = get_sleep_timer_active()
+            ? (long)get_sleep_timer() + 1 : 0;
+
+        if(key == sleep_timer_last_render_key)
+            return false;
+        sleep_timer_last_render_key = key;
+    }
+    if(route == CLOCK_ROUTE_VIEW && ticks_per_second > 0) {
+        struct tm *time = get_time();
+        long key = ((long)time->tm_hour * 3600 +
+                    time->tm_min * 60 + time->tm_sec) * 10 +
+            (now % ticks_per_second) * 10 / ticks_per_second;
+
+        /* Route renders rebuild the whole object tree
+         * (the route renderer cleans the content first),
+         * so resident clock objects are not possible from
+         * here; at least skip a rebuild whose displayed
+         * time, down to the second-hand tenth, is equal
+         * to the previous one. */
+        if(key == clock_last_render_key)
+            return false;
+        clock_last_render_key = key;
+    }
     return true;
 }
 

@@ -37,14 +37,6 @@ static struct crazypod_books_action begin_reader(
     return result;
 }
 
-static bool has_continue(void)
-{
-    int index = crazypod_books_recent_index();
-    const struct crazypod_book *book = crazypod_book_get(index);
-
-    return book != NULL && book->progress > 0;
-}
-
 static int route_book_index(
     const struct route_state *state, int position)
 {
@@ -64,7 +56,7 @@ struct crazypod_books_action crazypod_books_actions_activate(
     case BOOKS_ROUTE_MENU: {
         int logical = state->selected;
 
-        if(has_continue() && state->selected == 0) {
+        if(crazypod_books_has_continue() && state->selected == 0) {
             int index = crazypod_books_recent_index();
             const struct crazypod_book *book =
                 crazypod_book_get(index);
@@ -73,7 +65,7 @@ struct crazypod_books_action crazypod_books_actions_activate(
                 ? begin_reader(index, book->progress)
                 : action(CRAZYPOD_BOOKS_ACTION_NONE);
         }
-        logical -= has_continue() ? 1 : 0;
+        logical -= crazypod_books_has_continue() ? 1 : 0;
         if(logical == 0)
             return push(BOOKS_ROUTE_RECENTS, -1);
         if(logical == 1)
@@ -131,9 +123,10 @@ struct crazypod_books_action crazypod_books_actions_activate(
         const struct crazypod_book *book =
             crazypod_book_get(state->group);
 
-        return book != NULL &&
-               book->bookmark != CRAZYPOD_BOOKMARK_NONE
-            ? begin_reader(state->group, book->bookmark)
+        return book != NULL && state->selected >= 0 &&
+               state->selected < book->bookmark_count
+            ? begin_reader(state->group,
+                           book->bookmarks[state->selected])
             : action(CRAZYPOD_BOOKS_ACTION_NONE);
     }
     case BOOKS_ROUTE_READING_SETTINGS:

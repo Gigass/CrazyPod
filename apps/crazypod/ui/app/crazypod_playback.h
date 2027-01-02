@@ -14,6 +14,10 @@ bool crazypod_playback_commands_ready(void);
 void crazypod_playback_headphone_changed(bool inserted);
 int crazypod_playback_initial_album_index(void);
 void crazypod_playback_toggle(void);
+/* Optimistic playing state: reflects a queued toggle/pause/resume
+ * before the audio thread confirms it. Renderers should prefer
+ * this over audio_status() for play/pause icons. */
+bool crazypod_playback_playing(void);
 void crazypod_playback_next(void);
 void crazypod_playback_previous_or_restart(void);
 bool crazypod_playback_seek_begin(int direction);

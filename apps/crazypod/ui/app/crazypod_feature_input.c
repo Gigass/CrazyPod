@@ -25,6 +25,8 @@ static struct crazypod_feature_input_host host;
 
 static void activate(void);
 static void move(int direction);
+static void notify_receipt(
+    const char *message, bool success);
 
 static int today_date(void)
 {
@@ -125,6 +127,7 @@ static bool handle_books_pressed(
         .activate =
             crazypod_choice_coordinator_show_book_reader_actions,
         .pop = crazypod_route_actions_pop,
+        .notify = notify_receipt,
     };
 
     (void)context;
@@ -140,6 +143,12 @@ static void activate(void)
 static void move(int direction)
 {
     crazypod_route_actions_move(direction, host.now());
+}
+
+static void notify_receipt(const char *message, bool success)
+{
+    crazypod_choice_coordinator_show_receipt(
+        message, success, host.now(), false);
 }
 
 static bool handle_organizer_pressed(

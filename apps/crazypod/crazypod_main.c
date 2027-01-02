@@ -56,6 +56,7 @@
 #include "crazypod_presets.h"
 #include "crazypod_runtime_limits.h"
 #include "crazypod_state.h"
+#include "crazypod_time_sync.h"
 #include "crazypod_ui.h"
 #include "crazypod_workouts.h"
 
@@ -88,6 +89,9 @@ static void crazypod_platform_init(void)
 #endif
 
     storage_init();
+#ifdef HAVE_DISK_STORAGE
+    storage_spindown(5);
+#endif
     init_battery_tables();
     pcm_init();
     dsp_init();
@@ -102,10 +106,14 @@ static void crazypod_platform_init(void)
         panicf("audio reserve");
     crazypod_state_load();
     crazypod_appearance_load();
-    crazypod_presets_load();
-    crazypod_notes_init();
-    crazypod_books_init();
-    crazypod_workouts_init();
+    /* Presets, notes, books and workouts each open and
+     * read a state file (books probes three candidates)
+     * that only their own app surfaces read. The UI
+     * loads them in idle slices after the lock screen's
+     * first frame (boot_deferred_service); state and
+     * appearance stay here because the lock screen's
+     * language, wallpaper and motion settings come
+     * from them. */
     crazypod_music_init();
 
 #ifndef USB_NONE
@@ -149,9 +157,15 @@ static void crazypod_platform_init(void)
     verify_device_data();
 #endif
 
-    filesystem_init();
-    set_cpu_frequency(CPUFREQ_NORMAL);
+    /*
+     * Boost before anything else that can take time. system_init()
+     * already left the clock tree at the boost level, so the old
+     * set_cpu_frequency(CPUFREQ_NORMAL) first downclocked to
+     * 54 MHz (and dropped the core voltage) only for cpu_boost()
+     * to raise both again immediately.
+     */
     cpu_boost(true);
+    filesystem_init();
 
     i2c_init();
     power_init();
@@ -194,10 +208,19 @@ static void crazypod_platform_init(void)
 
     if(storage_init() != 0)
         panicf("storage init failed");
+#ifdef HAVE_DISK_STORAGE
+    /* settings_apply() never runs in CrazyPod; apply the intended
+     * 5 s HDD spindown explicitly (driver power-on default is 7 s). */
+    storage_spindown(5);
+#endif
 
     mount_count = disk_mount_all();
     if(mount_count <= 0)
         panicf("no filesystem: %d", mount_count);
+
+    /* One-shot RTC sync from /.crazypod/time-sync.txt;
+     * no-op when the file is absent. */
+    crazypod_time_sync_apply();
 
     init_battery_tables();
     pcm_init();
@@ -213,17 +236,28 @@ static void crazypod_platform_init(void)
         panicf("audio reserve");
     crazypod_state_load();
     crazypod_appearance_load();
-    crazypod_presets_load();
-    crazypod_notes_init();
-    crazypod_books_init();
-    crazypod_workouts_init();
+    /* Presets, notes, books and workouts each open and
+     * read a state file (books probes three candidates)
+     * that only their own app surfaces read. The UI
+     * loads them in idle slices after the lock screen's
+     * first frame (boot_deferred_service); state and
+     * appearance stay here because the lock screen's
+     * language, wallpaper and motion settings come
+     * from them. */
     crazypod_music_init();
 
 #ifndef USB_NONE
     crazypod_ui_usb_prompt_init();
     usb_start_monitoring();
 #endif
-    cpu_boost(false);
+    /*
+     * Keep the boot boost and hand it to the UI thread instead of
+     * dropping to 54 MHz here and boosting again at UI entry
+     * (two clock/voltage transitions plus a low-clock window
+     * while the UI thread is created). The UI releases it through
+     * its normal guarded set_cpu_boost(false) path.
+     */
+    crazypod_ui_adopt_boot_cpu_boost();
 }
 
 int main(void) NORETURN_ATTR;

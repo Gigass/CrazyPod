@@ -14,7 +14,6 @@
 #include "../../../crazypod_image.h"
 #include "../../../crazypod_miniapps.h"
 #include "../../../crazypod_miniapp_asset_font.h"
-#include "../../../crazypod_miniapp_font.h"
 #include "../../../crazypod_runtime_font.h"
 #include "../../../crazypod_soundwave.h"
 #include "../../../miniapps/runtime/crazypod_miniapp_host_system.h"
@@ -1177,24 +1176,23 @@ static bool tilemap_load_tileset(
 }
 
 static void tilemap_draw_tile(
-    struct crazypod_miniapp_scene_node *node,
-    const uint16_t *tileset, uint16_t tileset_width,
-    uint16_t tileset_height, uint8_t tile_width,
+    uint16_t *canvas, int32_t canvas_width,
+    int32_t canvas_height, const uint16_t *tileset,
+    uint16_t tileset_width, uint16_t columns,
+    uint16_t tile_limit, uint8_t tile_width,
     uint8_t tile_height, uint16_t tile,
     int32_t destination_x, int32_t destination_y,
     uint16_t flags)
 {
-    int32_t canvas_width = node->values[CP_UI_PROP_WIDTH];
-    int32_t canvas_height = node->values[CP_UI_PROP_HEIGHT];
-    uint16_t columns = tileset_width / tile_width;
-    uint16_t rows = tileset_height / tile_height;
-    uint16_t *canvas = core_get_data(node->resource_handle);
     uint16_t source_x;
     uint16_t source_y;
+    int32_t x_begin;
+    int32_t x_end;
+    int32_t y_begin;
+    int32_t y_end;
     int32_t y;
 
-    if(columns == 0 || rows == 0 ||
-       tile >= (uint16_t)(columns * rows) ||
+    if(tile >= tile_limit ||
        destination_x >= canvas_width ||
        destination_y >= canvas_height ||
        destination_x + tile_width <= 0 ||
@@ -1202,29 +1200,41 @@ static void tilemap_draw_tile(
         return;
     source_x = (tile % columns) * tile_width;
     source_y = (tile / columns) * tile_height;
-    for(y = 0; y < tile_height; ++y) {
-        int32_t target_y = destination_y + y;
+    x_begin = destination_x < 0 ? -destination_x : 0;
+    x_end = tile_width;
+    if(destination_x + x_end > canvas_width)
+        x_end = canvas_width - destination_x;
+    y_begin = destination_y < 0 ? -destination_y : 0;
+    y_end = tile_height;
+    if(destination_y + y_end > canvas_height)
+        y_end = canvas_height - destination_y;
+    for(y = y_begin; y < y_end; ++y) {
+        int32_t sample_y = (flags & 2u)
+            ? (int32_t)tile_height - 1 - y : y;
+        const uint16_t *source_row = tileset +
+            (size_t)(source_y + sample_y) * tileset_width +
+            source_x;
+        uint16_t *destination_row = canvas +
+            (size_t)(destination_y + y) * canvas_width +
+            destination_x;
         int32_t x;
 
-        if(target_y < 0 || target_y >= canvas_height)
+        if((flags & 5u) == 0) {
+            /* Unflipped, opaque: whole row segment. */
+            memcpy(destination_row + x_begin,
+                   source_row + x_begin,
+                   (size_t)(x_end - x_begin) *
+                       sizeof(uint16_t));
             continue;
-        for(x = 0; x < tile_width; ++x) {
-            int32_t target_x = destination_x + x;
-            uint16_t sample_x = (uint16_t)((flags & 1u)
-                ? (int32_t)tile_width - 1 - x : x);
-            uint16_t sample_y = (uint16_t)((flags & 2u)
-                ? (int32_t)tile_height - 1 - y : y);
-            uint16_t color;
+        }
+        for(x = x_begin; x < x_end; ++x) {
+            int32_t sample_x = (flags & 1u)
+                ? (int32_t)tile_width - 1 - x : x;
+            uint16_t color = source_row[sample_x];
 
-            if(target_x < 0 || target_x >= canvas_width)
-                continue;
-            color = tileset[
-                (size_t)(source_y + sample_y) * tileset_width +
-                source_x + sample_x];
             if((flags & 4u) != 0 && color == 0xf81fu)
                 continue;
-            canvas[
-                (size_t)target_y * canvas_width + target_x] = color;
+            destination_row[x] = color;
         }
     }
 }
@@ -1284,39 +1294,93 @@ bool crazypod_miniapp_scene_tilemap_commit(
     memset(
         core_get_data(node->resource_handle), 0,
         node->external_size);
-    for(layer = 0; layer < header.layer_count; ++layer) {
-        size_t index;
-
-        for(index = 0; index < tile_count; ++index) {
-            uint16_t tile =
-                layers[(size_t)layer * tile_count + index];
-            int32_t column = index % header.map_width;
-            int32_t row = index / header.map_width;
-
-            if(tile == 0xffffu)
-                continue;
-            tilemap_draw_tile(
-                node, tileset,
-                tileset_info.width, tileset_info.height,
-                header.tile_width, header.tile_height, tile,
-                column * header.tile_width - header.camera_x,
-                row * header.tile_height - header.camera_y, 0);
-        }
-    }
     {
-        uint8_t index;
-        for(index = 0; index < header.sprite_count; ++index)
-            tilemap_draw_tile(
-                node, tileset,
-                tileset_info.width, tileset_info.height,
-                header.tile_width, header.tile_height,
-                sprites[index].tile,
-                sprites[index].x - header.camera_x,
-                sprites[index].y - header.camera_y,
-                sprites[index].flags);
+        /* Precompute the tileset geometry once per commit
+         * instead of dividing per tile. */
+        uint16_t *canvas =
+            core_get_data(node->resource_handle);
+        int32_t canvas_width =
+            node->values[CP_UI_PROP_WIDTH];
+        int32_t canvas_height =
+            node->values[CP_UI_PROP_HEIGHT];
+        uint16_t columns =
+            tileset_info.width / header.tile_width;
+        uint16_t rows =
+            tileset_info.height / header.tile_height;
+        uint16_t tile_limit = columns * rows;
+
+        for(layer = 0; layer < header.layer_count; ++layer) {
+            int32_t column = 0;
+            int32_t row = 0;
+            size_t index;
+
+            for(index = 0; index < tile_count; ++index) {
+                uint16_t tile = layers[
+                    (size_t)layer * tile_count + index];
+                int32_t destination_y =
+                    row * header.tile_height -
+                    header.camera_y;
+
+                if(tile != 0xffffu &&
+                   destination_y + header.tile_height > 0 &&
+                   destination_y < canvas_height)
+                    tilemap_draw_tile(
+                        canvas, canvas_width, canvas_height,
+                        tileset, tileset_info.width,
+                        columns, tile_limit,
+                        header.tile_width,
+                        header.tile_height, tile,
+                        column * header.tile_width -
+                            header.camera_x,
+                        destination_y, 0);
+                if(++column >= header.map_width) {
+                    column = 0;
+                    ++row;
+                }
+            }
+        }
+        {
+            uint8_t index;
+
+            for(index = 0; index < header.sprite_count;
+                ++index)
+                tilemap_draw_tile(
+                    canvas, canvas_width, canvas_height,
+                    tileset, tileset_info.width,
+                    columns, tile_limit,
+                    header.tile_width, header.tile_height,
+                    sprites[index].tile,
+                    sprites[index].x - header.camera_x,
+                    sprites[index].y - header.camera_y,
+                    sprites[index].flags);
+        }
     }
     lv_obj_invalidate(node->object);
     return true;
+}
+
+static void canvas_blend_pixel(
+    uint16_t *destination, uint16_t color, uint8_t opacity)
+{
+    uint32_t inverse = 255u - opacity;
+    uint32_t source_red = (color >> 11) & 0x1fu;
+    uint32_t source_green = (color >> 5) & 0x3fu;
+    uint32_t source_blue = color & 0x1fu;
+    uint32_t target_red = (*destination >> 11) & 0x1fu;
+    uint32_t target_green = (*destination >> 5) & 0x3fu;
+    uint32_t target_blue = *destination & 0x1fu;
+    uint16_t red = (uint16_t)(
+        (source_red * opacity +
+         target_red * inverse + 127u) / 255u);
+    uint16_t green = (uint16_t)(
+        (source_green * opacity +
+         target_green * inverse + 127u) / 255u);
+    uint16_t blue = (uint16_t)(
+        (source_blue * opacity +
+         target_blue * inverse + 127u) / 255u);
+
+    *destination =
+        (uint16_t)((red << 11) | (green << 5) | blue);
 }
 
 static void canvas_pixel(
@@ -1338,29 +1402,83 @@ static void canvas_pixel(
     pixels = core_get_data(node->resource_handle);
     destination =
         &pixels[(size_t)y * (size_t)width + (size_t)x];
-    if(opacity == LV_OPA_COVER) {
+    if(opacity == LV_OPA_COVER)
         *destination = color;
-    }
-    else {
-        uint32_t inverse = 255u - opacity;
-        uint32_t source_red = (color >> 11) & 0x1fu;
-        uint32_t source_green = (color >> 5) & 0x3fu;
-        uint32_t source_blue = color & 0x1fu;
-        uint32_t target_red = (*destination >> 11) & 0x1fu;
-        uint32_t target_green = (*destination >> 5) & 0x3fu;
-        uint32_t target_blue = *destination & 0x1fu;
-        uint16_t red = (uint16_t)(
-            (source_red * opacity +
-             target_red * inverse + 127u) / 255u);
-        uint16_t green = (uint16_t)(
-            (source_green * opacity +
-             target_green * inverse + 127u) / 255u);
-        uint16_t blue = (uint16_t)(
-            (source_blue * opacity +
-             target_blue * inverse + 127u) / 255u);
+    else
+        canvas_blend_pixel(destination, color, opacity);
+}
 
-        *destination =
-            (uint16_t)((red << 11) | (green << 5) | blue);
+/*
+ * Fill a clipped rectangle row by row. CLEAR and
+ * FILL_RECT used to call canvas_pixel() for every pixel
+ * (76,800 calls for a full-screen clear, each repeating
+ * the clip checks and core_get_data()).
+ */
+static void canvas_fill_rect(
+    struct crazypod_miniapp_scene_node *node,
+    int32_t x, int32_t y, int32_t width, int32_t height,
+    uint16_t color, uint8_t opacity,
+    int32_t clip_left, int32_t clip_top,
+    int32_t clip_right, int32_t clip_bottom)
+{
+    int32_t canvas_width = node->values[CP_UI_PROP_WIDTH];
+    int32_t canvas_height = node->values[CP_UI_PROP_HEIGHT];
+    int64_t left = x;
+    int64_t top = y;
+    int64_t right = (int64_t)x + width;
+    int64_t bottom = (int64_t)y + height;
+    uint16_t *pixels;
+    int32_t row;
+
+    if(opacity == 0 || width <= 0 || height <= 0)
+        return;
+    if(left < clip_left)
+        left = clip_left;
+    if(left < 0)
+        left = 0;
+    if(top < clip_top)
+        top = clip_top;
+    if(top < 0)
+        top = 0;
+    if(right > clip_right)
+        right = clip_right;
+    if(right > canvas_width)
+        right = canvas_width;
+    if(bottom > clip_bottom)
+        bottom = clip_bottom;
+    if(bottom > canvas_height)
+        bottom = canvas_height;
+    if(right <= left || bottom <= top)
+        return;
+    pixels = core_get_data(node->resource_handle);
+    for(row = (int32_t)top; row < bottom; ++row) {
+        uint16_t *destination = pixels +
+            (size_t)row * (size_t)canvas_width + (size_t)left;
+        int32_t count = (int32_t)(right - left);
+        int32_t index;
+
+        if(opacity == LV_OPA_COVER) {
+            uint32_t pair =
+                (uint32_t)color | ((uint32_t)color << 16);
+
+            if(count >= 2 &&
+               ((uintptr_t)destination & 2u) != 0) {
+                *destination++ = color;
+                --count;
+            }
+            while(count >= 2) {
+                *(uint32_t *)destination = pair;
+                destination += 2;
+                count -= 2;
+            }
+            if(count > 0)
+                *destination = color;
+        }
+        else {
+            for(index = 0; index < count; ++index)
+                canvas_blend_pixel(
+                    destination + index, color, opacity);
+        }
     }
 }
 
@@ -1429,6 +1547,79 @@ static bool canvas_draw_text(
     return true;
 }
 
+/*
+ * Load an IMAGE source, caching the most recent one in
+ * the node's secondary slot (the same slot tilemap uses
+ * for its tileset; a canvas node never draws both).
+ * Games redraw the same sprite every frame and used to
+ * re-read it from disk per command. Returns the pixels
+ * and, for the uncached fallback, a handle the caller
+ * must free; cached pixels return handle 0.
+ */
+static const uint16_t *canvas_load_image(
+    struct crazypod_miniapp_scene_node *node,
+    const char *id, const struct cp_resource_info *info,
+    int *owned_handle)
+{
+    void *pixels;
+    bool cacheable =
+        strlen(id) < sizeof(node->secondary_source);
+
+    *owned_handle = 0;
+    if(cacheable && node->secondary_handle > 0 &&
+       node->secondary_size == info->size &&
+       strcmp(node->secondary_source, id) == 0)
+        return core_get_data(node->secondary_handle);
+    if(!crazypod_miniapp_host_memory_reserve(info->size))
+        return NULL;
+    if(cacheable) {
+        if(node->secondary_handle > 0) {
+            core_free(node->secondary_handle);
+            crazypod_miniapp_host_memory_release(
+                node->secondary_size);
+            node->secondary_handle = 0;
+            node->secondary_size = 0;
+            node->secondary_source[0] = '\0';
+        }
+        node->secondary_handle = core_alloc_ex(
+            info->size, &buflib_ops_locked);
+        if(node->secondary_handle <= 0) {
+            node->secondary_handle = 0;
+            crazypod_miniapp_host_memory_release(info->size);
+            return NULL;
+        }
+        pixels = core_get_data(node->secondary_handle);
+        if(crazypod_miniapps_resource_read(
+               id, 0, pixels, info->size) !=
+               (int)info->size) {
+            core_free(node->secondary_handle);
+            node->secondary_handle = 0;
+            crazypod_miniapp_host_memory_release(info->size);
+            return NULL;
+        }
+        node->secondary_size = info->size;
+        snprintf(node->secondary_source,
+                 sizeof(node->secondary_source), "%s", id);
+        return pixels;
+    }
+    *owned_handle = core_alloc_ex(
+        info->size, &buflib_ops_locked);
+    if(*owned_handle <= 0) {
+        *owned_handle = 0;
+        crazypod_miniapp_host_memory_release(info->size);
+        return NULL;
+    }
+    pixels = core_get_data(*owned_handle);
+    if(crazypod_miniapps_resource_read(
+           id, 0, pixels, info->size) != (int)info->size) {
+        core_free(*owned_handle);
+        *owned_handle = 0;
+        crazypod_miniapp_host_memory_release(info->size);
+        return NULL;
+    }
+    return pixels;
+}
+
 static bool canvas_draw_image(
     struct crazypod_miniapp_scene_node *node,
     const struct cp_canvas_command *command,
@@ -1441,9 +1632,24 @@ static bool canvas_draw_image(
     };
     char id[32];
     const uint16_t *source;
+    uint16_t *pixels;
+    int32_t canvas_width = node->values[CP_UI_PROP_WIDTH];
+    int32_t canvas_height = node->values[CP_UI_PROP_HEIGHT];
     int32_t destination_width;
     int32_t destination_height;
-    int source_handle;
+    int64_t left;
+    int64_t top;
+    int64_t right;
+    int64_t bottom;
+    int32_t x_begin;
+    int32_t x_end;
+    int32_t y_begin;
+    int32_t y_end;
+    int32_t source_x_start;
+    int32_t source_x_remainder;
+    int32_t source_y;
+    int32_t source_y_remainder;
+    int owned_handle;
     int32_t y;
 
     if(command->payload_size == 0 ||
@@ -1458,47 +1664,107 @@ static bool canvas_draw_image(
        (info.type != CP_RESOURCE_BITMAP_RGB565 &&
         info.type != CP_RESOURCE_SPRITE_SHEET) ||
        info.width == 0 || info.height == 0 ||
-       info.size != (uint32_t)info.width * info.height * 2u ||
-       !crazypod_miniapp_host_memory_reserve(info.size))
+       info.size != (uint32_t)info.width * info.height * 2u)
         return false;
-    source_handle = core_alloc_ex(
-        info.size, &buflib_ops_locked);
-    if(source_handle <= 0) {
-        crazypod_miniapp_host_memory_release(info.size);
+    source = canvas_load_image(node, id, &info, &owned_handle);
+    if(source == NULL)
         return false;
-    }
-    source = core_get_data(source_handle);
-    if(crazypod_miniapps_resource_read(
-           id, 0, (void *)source, info.size) != (int)info.size) {
-        core_free(source_handle);
-        crazypod_miniapp_host_memory_release(info.size);
-        return false;
-    }
     destination_width =
         command->width > 0 ? command->width : info.width;
     destination_height =
         command->height > 0 ? command->height : info.height;
-    for(y = 0; y < destination_height; ++y) {
-        int32_t source_y =
-            (int32_t)((int64_t)y * info.height /
-                      destination_height);
-        int32_t x;
+    /* Visible destination range, clipped once instead of
+     * per pixel. Source coordinates then advance by
+     * remainder accumulation: source_x for destination x
+     * is (x * info.width) / destination_width, computed
+     * with one division per row instead of a 64-bit
+     * division per pixel. */
+    left = command->x;
+    top = command->y;
+    right = (int64_t)command->x + destination_width;
+    bottom = (int64_t)command->y + destination_height;
+    if(left < clip_left)
+        left = clip_left;
+    if(left < 0)
+        left = 0;
+    if(top < clip_top)
+        top = clip_top;
+    if(top < 0)
+        top = 0;
+    if(right > clip_right)
+        right = clip_right;
+    if(right > canvas_width)
+        right = canvas_width;
+    if(bottom > clip_bottom)
+        bottom = clip_bottom;
+    if(bottom > canvas_height)
+        bottom = canvas_height;
+    if(command->opacity != 0 && right > left &&
+       bottom > top) {
+        x_begin = (int32_t)(left - command->x);
+        x_end = (int32_t)(right - command->x);
+        y_begin = (int32_t)(top - command->y);
+        y_end = (int32_t)(bottom - command->y);
+        source_x_start = (int32_t)(
+            (int64_t)x_begin * info.width /
+            destination_width);
+        source_x_remainder = (int32_t)(
+            (int64_t)x_begin * info.width %
+            destination_width);
+        source_y = (int32_t)(
+            (int64_t)y_begin * info.height /
+            destination_height);
+        source_y_remainder = (int32_t)(
+            (int64_t)y_begin * info.height %
+            destination_height);
+        pixels = core_get_data(node->resource_handle);
+        for(y = y_begin; y < y_end; ++y) {
+            const uint16_t *source_row =
+                source + (size_t)source_y * info.width;
+            uint16_t *destination_row = pixels +
+                (size_t)(command->y + y) * canvas_width +
+                (size_t)left;
+            int32_t source_x = source_x_start;
+            int32_t remainder = source_x_remainder;
+            int32_t x;
 
-        for(x = 0; x < destination_width; ++x) {
-            int32_t source_x =
-                (int32_t)((int64_t)x * info.width /
-                          destination_width);
-            uint16_t color = source[
-                (size_t)source_y * info.width + source_x];
+            if(command->opacity == LV_OPA_COVER &&
+               destination_width == info.width &&
+               destination_height == info.height) {
+                memcpy(destination_row,
+                       source_row + x_begin,
+                       (size_t)(x_end - x_begin) *
+                           sizeof(uint16_t));
+            }
+            else {
+                for(x = x_begin; x < x_end; ++x) {
+                    uint16_t color = source_row[source_x];
 
-            canvas_pixel(
-                node, command->x + x, command->y + y,
-                color, command->opacity,
-                clip_left, clip_top, clip_right, clip_bottom);
+                    if(command->opacity == LV_OPA_COVER)
+                        destination_row[x - x_begin] =
+                            color;
+                    else
+                        canvas_blend_pixel(
+                            destination_row + x - x_begin,
+                            color, command->opacity);
+                    remainder += info.width;
+                    while(remainder >= destination_width) {
+                        remainder -= destination_width;
+                        ++source_x;
+                    }
+                }
+            }
+            source_y_remainder += info.height;
+            while(source_y_remainder >= destination_height) {
+                source_y_remainder -= destination_height;
+                ++source_y;
+            }
         }
     }
-    core_free(source_handle);
-    crazypod_miniapp_host_memory_release(info.size);
+    if(owned_handle > 0) {
+        core_free(owned_handle);
+        crazypod_miniapp_host_memory_release(info.size);
+    }
     return true;
 }
 
@@ -1538,8 +1804,6 @@ bool crazypod_miniapp_scene_canvas_commit(
         struct cp_canvas_command command;
         const uint8_t *payload;
         uint16_t color;
-        int32_t x;
-        int32_t y;
 
         memcpy(
             &command,
@@ -1558,22 +1822,21 @@ bool crazypod_miniapp_scene_canvas_commit(
         color = lv_color_to_u16(
             lv_color_hex(command.color & 0xffffffu));
         if(command.opcode == CP_CANVAS_CLEAR) {
-            for(y = clip_top; y < clip_bottom; ++y)
-                for(x = clip_left; x < clip_right; ++x)
-                    canvas_pixel(
-                        node, x, y, color, command.opacity,
-                        clip_left, clip_top,
-                        clip_right, clip_bottom);
+            canvas_fill_rect(
+                node, clip_left, clip_top,
+                clip_right - clip_left,
+                clip_bottom - clip_top,
+                color, command.opacity,
+                clip_left, clip_top,
+                clip_right, clip_bottom);
         }
         else if(command.opcode == CP_CANVAS_FILL_RECT) {
-            int32_t right = command.x + command.width;
-            int32_t bottom = command.y + command.height;
-            for(y = command.y; y < bottom; ++y)
-                for(x = command.x; x < right; ++x)
-                    canvas_pixel(
-                        node, x, y, color, command.opacity,
-                        clip_left, clip_top,
-                        clip_right, clip_bottom);
+            canvas_fill_rect(
+                node, command.x, command.y,
+                command.width, command.height,
+                color, command.opacity,
+                clip_left, clip_top,
+                clip_right, clip_bottom);
         }
         else if(command.opcode == CP_CANVAS_PIXEL) {
             canvas_pixel(
@@ -2008,7 +2271,7 @@ static lv_obj_t *create_progress_bar(lv_obj_t *parent)
     /* CrazyPod disables the stock LVGL themes, so a bare bar otherwise has
        a transparent indicator even when its value is non-zero. */
     lv_obj_set_style_bg_color(
-        object, lv_color_hex(0x30343b), LV_PART_MAIN);
+        object, lv_color_hex(0x6e6e78), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
     lv_obj_set_style_bg_color(
@@ -2075,11 +2338,143 @@ lv_obj_t *crazypod_miniapp_scene_object_create(
     }
 }
 
+/* CrazyPod disables the stock LVGL themes, so bare controls have no
+ * colors at all: a switch or slider that the app does not fully style
+ * is invisible, and its on/off or value state cannot be read. Give
+ * every control readable defaults (mid greys and the progress-bar
+ * blue stay visible on both light and dark app backgrounds); app
+ * style properties are applied after this and still win for the
+ * parts they address. Static styles only, set once at creation. */
+static void prepare_control_defaults(
+    struct crazypod_miniapp_scene_node *node)
+{
+    lv_obj_t *object = node->object;
+
+    /* Disabled must look disabled; without a theme the state alone
+     * changes nothing on screen. */
+    lv_obj_set_style_opa(
+        object, 150, LV_PART_MAIN | LV_STATE_DISABLED);
+    switch(node->type) {
+    case CP_UI_OBJECT_SLIDER:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_KNOB);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_KNOB);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x6e6e78), LV_PART_KNOB);
+        lv_obj_set_style_border_width(object, 1, LV_PART_KNOB);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+        break;
+    case CP_UI_OBJECT_SWITCH:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER,
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_KNOB);
+        lv_obj_set_style_bg_opa(object, LV_OPA_COVER, LV_PART_KNOB);
+        lv_obj_set_style_radius(
+            object, LV_RADIUS_CIRCLE, LV_PART_KNOB);
+        break;
+    case CP_UI_OBJECT_CHECKBOX:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0xffffff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x6e6e78), LV_PART_INDICATOR);
+        lv_obj_set_style_border_width(object, 1, LV_PART_INDICATOR);
+        lv_obj_set_style_radius(object, 3, LV_PART_INDICATOR);
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0xffffff), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x5b9cff),
+            LV_PART_INDICATOR | LV_STATE_CHECKED);
+        break;
+    case CP_UI_OBJECT_ARC:
+        lv_obj_set_style_arc_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+        lv_obj_set_style_arc_opa(object, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_INDICATOR);
+        lv_obj_set_style_arc_opa(
+            object, LV_OPA_COVER, LV_PART_INDICATOR);
+        break;
+    case CP_UI_OBJECT_TEXT_INPUT:
+        /* Placeholder must read as a hint, not as entered text, on
+         * both light and dark fields; apps cannot style this part. */
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0x80808a),
+            LV_PART_TEXTAREA_PLACEHOLDER);
+        break;
+    case CP_UI_OBJECT_ROLLER:
+        lv_obj_set_style_bg_color(
+            object, lv_color_hex(0x5b9cff), LV_PART_SELECTED);
+        lv_obj_set_style_bg_opa(
+            object, LV_OPA_COVER, LV_PART_SELECTED);
+        lv_obj_set_style_text_color(
+            object, lv_color_hex(0xffffff), LV_PART_SELECTED);
+        break;
+    case CP_UI_OBJECT_DROPDOWN: {
+        /* The popup list is a separate object with no theme either:
+         * transparent with black text, unreadable over a dark app. */
+        lv_obj_t *list = lv_dropdown_get_list(object);
+
+        if(list != NULL) {
+            lv_obj_set_style_bg_color(
+                list, lv_color_hex(0xffffff), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(list, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_text_color(
+                list, lv_color_hex(0x141418), LV_PART_MAIN);
+            lv_obj_set_style_border_color(
+                list, lv_color_hex(0x9a9aa4), LV_PART_MAIN);
+            lv_obj_set_style_border_width(list, 1, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(
+                list, lv_color_hex(0xd6e6ff), LV_PART_SELECTED);
+            lv_obj_set_style_bg_opa(
+                list, LV_OPA_COVER, LV_PART_SELECTED);
+        }
+        break;
+    }
+    case CP_UI_OBJECT_TABLE:
+        lv_obj_set_style_border_color(
+            object, lv_color_hex(0x9a9aa4), LV_PART_ITEMS);
+        lv_obj_set_style_border_width(object, 1, LV_PART_ITEMS);
+        break;
+    default:
+        break;
+    }
+}
+
 void crazypod_miniapp_scene_object_prepare(
     struct crazypod_miniapp_scene_node *node)
 {
     if(node == NULL || node->object == NULL)
         return;
+    prepare_control_defaults(node);
     if(node->type == CP_UI_OBJECT_SOUND_WAVE) {
         lv_obj_set_style_bg_opa(node->object, LV_OPA_TRANSP, 0);
         lv_obj_remove_flag(node->object, LV_OBJ_FLAG_CLICKABLE);

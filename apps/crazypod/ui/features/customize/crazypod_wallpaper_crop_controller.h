@@ -69,7 +69,6 @@ bool crazypod_wallpaper_crop_controller_update_holds(
     long now, long threshold);
 
 bool crazypod_wallpaper_crop_controller_note_load_progress(int progress);
-void crazypod_wallpaper_crop_controller_request_render(void);
 bool crazypod_wallpaper_crop_controller_take_render_request(void);
 
 #endif

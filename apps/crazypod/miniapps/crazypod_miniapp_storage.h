@@ -12,6 +12,9 @@ int crazypod_miniapp_storage_read(
     const char *id, void *buffer, size_t capacity);
 int crazypod_miniapp_storage_write(
     const char *id, const void *buffer, size_t size);
+/* Drop the same-content write memo after USB, when
+ * the host may have replaced state files. */
+void crazypod_miniapp_storage_invalidate(void);
 int crazypod_miniapp_file_size(
     const char *id, const char *relative_path);
 int crazypod_miniapp_file_read(

@@ -34,13 +34,15 @@
 #define NOW_QUEUE_ROW_HEIGHT 28
 #define NOW_QUEUE_POPUP_WIDTH 200
 #define NOW_PROGRESS_STEP_MS 5000
-#define NOW_VOLUME_HUD_X 0
-#define NOW_VOLUME_HUD_WIDTH 18
+/* Inset from the screen edge, but wide enough for the
+ * centered track (x 14) and the percent value below it. */
+#define NOW_VOLUME_HUD_X 4
+#define NOW_VOLUME_HUD_WIDTH 34
 #define NOW_VOLUME_HUD_HEIGHT 104
-#define NOW_VOLUME_TRACK_X 6
+#define NOW_VOLUME_TRACK_X 14
 #define NOW_VOLUME_TRACK_Y 10
 #define NOW_VOLUME_TRACK_WIDTH 6
-#define NOW_VOLUME_TRACK_HEIGHT 84
+#define NOW_VOLUME_TRACK_HEIGHT 70
 #define NOW_VOLUME_HUD_MS 1200
 #define CRAZYPOD_METADATA_FONT (crazypod_runtime_font_at_size(18))
 #define NOW_QUEUE_TITLE_FONT (crazypod_runtime_font_at_size(15))
@@ -69,16 +71,34 @@ struct now_queue_popup_view {
     lv_obj_t *rows[3];
     lv_obj_t *icons[3];
     lv_obj_t *titles[3];
+    /* Applied-state cache: LVGL style/text setters do not
+     * short-circuit on equal values, each invalidates its
+     * object, and icon_set rebuilds child objects. A wheel
+     * detent that only moves the selection must repaint
+     * only the rows whose state flipped, mirroring the
+     * shared menu-list refresh. */
+    bool applied_valid;
+    bool applied_empty;
+    enum crazypod_ui_icon applied_mode_icon;
+    int applied_index[3];
+    bool applied_selected[3];
+    bool applied_current[3];
+    char applied_title[3][96];
 };
 
 struct now_actions_popup_view {
     lv_obj_t *queue_row;
     lv_obj_t *queue_icon;
+    lv_obj_t *queue_icon_glyph;
     lv_obj_t *queue_label;
     lv_obj_t *cells[NOW_ACTION_CELL_COUNT];
     lv_obj_t *cell_icons[NOW_ACTION_CELL_COUNT];
     lv_obj_t *cell_labels[NOW_ACTION_CELL_COUNT];
     lv_obj_t *detail;
+    bool applied_valid;
+    int applied_selected;
+    bool applied_favorite;
+    enum crazypod_ui_icon applied_playback_icon;
 };
 
 struct now_playback_popup_view {
@@ -86,21 +106,27 @@ struct now_playback_popup_view {
     lv_obj_t *icons[NOW_PLAYBACK_MODE_COUNT];
     lv_obj_t *labels[NOW_PLAYBACK_MODE_COUNT];
     lv_obj_t *markers[NOW_PLAYBACK_MODE_COUNT];
+    bool applied_valid;
+    int applied_selected;
+    int applied_current;
 };
 
 struct now_progress_popup_view {
     lv_obj_t *fill;
     lv_obj_t *elapsed;
     lv_obj_t *duration;
-    lv_obj_t *icon;
     int fill_max_width;
+    int applied_width;
 };
 
 struct now_volume_hud_view {
     lv_obj_t *root;
     lv_obj_t *fill;
     lv_obj_t *thumb;
+    lv_obj_t *value;
     lv_timer_t *hide_timer;
+    bool applied_valid;
+    int applied_fill_height;
 };
 
 static struct crazypod_now_playing_overlay_host overlay_host;
@@ -129,6 +155,21 @@ static bool copy_current_track(struct crazypod_track *track)
     return crazypod_queue_copy_path(
             crazypod_queue_index(), path, sizeof(path)) &&
         crazypod_music_copy_track(crazypod_music_find_track(path), track);
+}
+
+/* CP_LV_LABEL_SET_TEXT reallocates the string and resets
+ * the font style even for identical text; both
+ * invalidate the label. Compare the resolved text first. */
+static void set_label_text_if_changed(
+    lv_obj_t *label, const char *text)
+{
+    if(label == NULL)
+        return;
+    if(text == NULL)
+        text = "";
+    if(strcmp(lv_label_get_text(label),
+              crazypod_l10n_text(text)) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
 }
 
 static void prepare_now_overlay_glass(bool refresh)
@@ -284,7 +325,48 @@ static void create_now_volume_hud(void)
     lv_obj_set_style_shadow_color(
         now_volume_view.thumb, lv_color_hex(COLOR_CYAN), 0);
     lv_obj_set_style_shadow_opa(now_volume_view.thumb, 92, 0);
+    now_volume_view.value = crazypod_ui_widget_label(
+        now_volume_view.root, "0",
+        &lv_font_montserrat_10, COLOR_WHITE, LV_OPA_COVER);
+    lv_obj_set_width(
+        now_volume_view.value, NOW_VOLUME_HUD_WIDTH);
+    lv_obj_set_style_text_align(
+        now_volume_view.value, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(
+        now_volume_view.value, 0,
+        NOW_VOLUME_TRACK_Y + NOW_VOLUME_TRACK_HEIGHT + 6);
     animate_now_volume_hud_in();
+}
+
+static void set_now_volume_value(
+    int volume, int minimum, int range)
+{
+    char text[8];
+    int percent = (volume - minimum) * 100 / range;
+
+    if(now_volume_view.value == NULL)
+        return;
+    if(percent < 0)
+        percent = 0;
+    if(percent > 100)
+        percent = 100;
+    snprintf(text, sizeof(text), "%d", percent);
+    if(strcmp(lv_label_get_text(now_volume_view.value),
+              text) != 0)
+        lv_label_set_text(now_volume_view.value, text);
+}
+
+static void arm_now_volume_hide_timer(void)
+{
+    if(now_volume_view.hide_timer == NULL)
+        now_volume_view.hide_timer = lv_timer_create(
+            now_volume_hide_timer, NOW_VOLUME_HUD_MS, NULL);
+    else {
+        lv_timer_set_period(
+            now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
+        lv_timer_reset(now_volume_view.hide_timer);
+        lv_timer_resume(now_volume_view.hide_timer);
+    }
 }
 
 static void refresh_now_volume_hud(int volume)
@@ -315,6 +397,24 @@ static void refresh_now_volume_hud(int volume)
         fill_height = 0;
     if(fill_height > NOW_VOLUME_TRACK_HEIGHT)
         fill_height = NOW_VOLUME_TRACK_HEIGHT;
+    /* Wheel events at the volume limit, or finer than one
+     * fill pixel, leave the geometry unchanged: keep the
+     * HUD alive without touching it. The percent value
+     * can still move within one fill pixel, so refresh
+     * that (a no-op when its text is unchanged). */
+    if(now_volume_view.applied_valid &&
+       fill_height == now_volume_view.applied_fill_height) {
+        set_now_volume_value(volume, minimum, range);
+        /* Arm unconditionally: adjusting during the fade
+         * cancelled it above, but the timer that started
+         * the fade already fired and cleared itself, so
+         * only resetting an existing timer left the HUD
+         * on screen for good. */
+        arm_now_volume_hide_timer();
+        return;
+    }
+    now_volume_view.applied_valid = true;
+    now_volume_view.applied_fill_height = fill_height;
     if(fill_height == 0) {
         lv_obj_add_flag(
             now_volume_view.fill, LV_OBJ_FLAG_HIDDEN);
@@ -335,17 +435,12 @@ static void refresh_now_volume_hud(int volume)
         NOW_VOLUME_TRACK_HEIGHT - fill_height -
         (NOW_VOLUME_TRACK_WIDTH + 4) / 2;
     lv_obj_set_y(now_volume_view.thumb, thumb_y);
-    lv_obj_move_foreground(now_volume_view.root);
-    lv_obj_invalidate(now_volume_view.root);
-    if(now_volume_view.hide_timer == NULL)
-        now_volume_view.hide_timer = lv_timer_create(
-            now_volume_hide_timer, NOW_VOLUME_HUD_MS, NULL);
-    else {
-        lv_timer_set_period(
-            now_volume_view.hide_timer, NOW_VOLUME_HUD_MS);
-        lv_timer_reset(now_volume_view.hide_timer);
-        lv_timer_resume(now_volume_view.hide_timer);
-    }
+    set_now_volume_value(volume, minimum, range);
+    /* Geometry and label setters above already invalidate
+     * the old and new fill/thumb/value rects; a whole-HUD
+     * invalidate plus foreground move per wheel detent
+     * only widens the repaint to the shadow and track. */
+    arm_now_volume_hide_timer();
 }
 
 static void begin_now_volume_hud_fade(void)
@@ -394,6 +489,11 @@ static void begin_now_overlay(enum crazypod_now_playing_overlay overlay)
     if(overlay_host.create_modal_underlay != NULL)
         (void)overlay_host.create_modal_underlay(
             now_overlay_root, overlay_host.context);
+    if(replacing && !crazypod_ui_widget_light_mode())
+        /* Flush the preserved underlay before the next
+         * glass panel samples the framebuffer, or the
+         * previous sub-page ghosts into it. */
+        lv_refr_now(NULL);
 }
 
 static const char *now_playback_mode_label_for(
@@ -573,6 +673,20 @@ static bool current_track_is_favorite(void)
         crazypod_music_track_is_favorite(track.path);
 }
 
+/* Floating panels carry no selection bar: the
+ * selected row is a subtle background tint plus
+ * full-strength icon and label text. */
+static void style_selected_row(lv_obj_t *row, bool selected)
+{
+    lv_obj_set_style_bg_color(
+        row, lv_color_hex(COLOR_WHITE), 0);
+    lv_obj_set_style_bg_opa(
+        row, selected ? 34 : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(row, 0, 0);
+    lv_obj_set_style_shadow_width(row, 0, 0);
+    lv_obj_set_style_shadow_opa(row, LV_OPA_TRANSP, 0);
+}
+
 static void refresh_now_favorite_icon(bool selected, bool favorite)
 {
     lv_obj_t *icon = now_actions_view.cell_icons[0];
@@ -581,7 +695,7 @@ static void refresh_now_favorite_icon(bool selected, bool favorite)
         return;
     lv_obj_set_style_opa(
         icon,
-        selected ? LV_OPA_COVER : favorite ? 235 : 124, 0);
+        selected ? LV_OPA_COVER : favorite ? 235 : 175, 0);
     crazypod_ui_widget_icon_set_color(
         icon, favorite ? COLOR_FAVORITE : COLOR_WHITE);
 }
@@ -596,58 +710,69 @@ static void refresh_now_actions_popup(void)
     int i;
     bool favorite = current_track_is_favorite();
     bool queue_selected = now_action_selected == NOW_ACTION_QUEUE;
+    bool was_queue_selected =
+        now_actions_view.applied_selected == NOW_ACTION_QUEUE;
+    enum crazypod_ui_icon playback_icon =
+        now_playback_mode_icon();
+    bool playback_icon_changed =
+        !now_actions_view.applied_valid ||
+        playback_icon != now_actions_view.applied_playback_icon;
 
     if(now_actions_view.queue_row == NULL)
         return;
 
-    lv_obj_set_style_bg_color(
-        now_actions_view.queue_row,
-        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
-    lv_obj_set_style_bg_opa(
-        now_actions_view.queue_row, queue_selected ? 31 : 7, 0);
-    lv_obj_set_style_border_width(now_actions_view.queue_row, 1, 0);
-    lv_obj_set_style_border_color(
-        now_actions_view.queue_row,
-        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
-    lv_obj_set_style_border_opa(
-        now_actions_view.queue_row, queue_selected ? 148 : 23, 0);
-    lv_obj_set_style_bg_color(
-        now_actions_view.queue_icon,
-        lv_color_hex(queue_selected ? 0xDBD1BD : COLOR_WHITE), 0);
-    lv_obj_set_style_bg_opa(
-        now_actions_view.queue_icon, queue_selected ? 224 : 20, 0);
-    lv_obj_set_style_text_color(
-        now_actions_view.queue_label, lv_color_hex(COLOR_WHITE), 0);
-    lv_obj_set_style_text_opa(
-        now_actions_view.queue_label, queue_selected ? 250 : 215, 0);
+    /* icon_set cleans and rebuilds the icon's children;
+     * only pay that when the playback mode actually
+     * changed, not on every selection detent. */
+    if(playback_icon_changed)
+        crazypod_ui_widget_icon_set(
+            now_actions_view.cell_icons[1], playback_icon);
+
+    if(!now_actions_view.applied_valid ||
+       queue_selected != was_queue_selected) {
+        style_selected_row(
+            now_actions_view.queue_row, queue_selected);
+        lv_obj_set_style_bg_color(
+            now_actions_view.queue_icon,
+            lv_color_hex(COLOR_WHITE), 0);
+        lv_obj_set_style_bg_opa(
+            now_actions_view.queue_icon, 45, 0);
+        /* Dark glyph on the light selected disc, white
+         * otherwise; only flips with the selection. */
+        if(now_actions_view.queue_icon_glyph != NULL)
+            crazypod_ui_widget_icon_set_color(
+                now_actions_view.queue_icon_glyph,
+                COLOR_WHITE);
+        lv_obj_set_style_text_color(
+            now_actions_view.queue_label, lv_color_hex(COLOR_WHITE), 0);
+        lv_obj_set_style_text_opa(
+            now_actions_view.queue_label, queue_selected ? 250 : 215, 0);
+    }
 
     for(i = 0; i < NOW_ACTION_CELL_COUNT; ++i) {
         bool selected = now_action_selected == action_for_cell[i];
+        bool was_selected = now_actions_view.applied_valid &&
+            now_actions_view.applied_selected == action_for_cell[i];
+        bool changed = !now_actions_view.applied_valid ||
+            selected != was_selected ||
+            (i == 0 &&
+             favorite != now_actions_view.applied_favorite) ||
+            (i == 1 && playback_icon_changed);
 
-        lv_obj_set_style_bg_color(
-            now_actions_view.cells[i],
-            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
-        lv_obj_set_style_bg_opa(
-            now_actions_view.cells[i], selected ? 38 : 10, 0);
-        lv_obj_set_style_border_width(now_actions_view.cells[i], 1, 0);
-        lv_obj_set_style_border_color(
-            now_actions_view.cells[i],
-            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
-        lv_obj_set_style_border_opa(
-            now_actions_view.cells[i], selected ? 163 : 31, 0);
+        if(!changed)
+            continue;
+        style_selected_row(
+            now_actions_view.cells[i], selected);
         if(i == 0)
             refresh_now_favorite_icon(selected, favorite);
         else
             lv_obj_set_style_opa(
                 now_actions_view.cell_icons[i],
-                selected ? 245 : 124, 0);
+                selected ? 245 : 175, 0);
         lv_obj_set_style_text_opa(
-            now_actions_view.cell_labels[i], selected ? 230 : 120, 0);
+            now_actions_view.cell_labels[i], selected ? 240 : 185, 0);
     }
 
-    crazypod_ui_widget_icon_set(
-        now_actions_view.cell_icons[1],
-        now_playback_mode_icon());
     if(now_action_selected == NOW_ACTION_QUEUE) {
         snprintf(detail, sizeof(detail),
                  CP_FMT("Scroll browse  Center play  Menu exits"));
@@ -680,7 +805,11 @@ static void refresh_now_actions_popup(void)
     else
         snprintf(detail, sizeof(detail),
                  CP_FMT("Center adjusts track progress"));
-    CP_LV_LABEL_SET_TEXT(now_actions_view.detail, detail);
+    set_label_text_if_changed(now_actions_view.detail, detail);
+    now_actions_view.applied_valid = true;
+    now_actions_view.applied_selected = now_action_selected;
+    now_actions_view.applied_favorite = favorite;
+    now_actions_view.applied_playback_icon = playback_icon;
 }
 
 static void show_now_actions_popup(void)
@@ -723,7 +852,9 @@ static void show_now_actions_popup(void)
     geometry = crazypod_popup_centered_geometry(
         geometry.width, detail_y + detail_height + 9);
     row_width = geometry.width - 24;
-    cells_width = geometry.width - 32;
+    /* Cells share the queue row's 12 px inset instead of
+     * sitting 4 px narrower on each side. */
+    cells_width = geometry.width - 24;
     cell_width =
         (cells_width - cell_gap *
          (NOW_ACTION_CELL_COUNT - 1)) /
@@ -734,7 +865,7 @@ static void show_now_actions_popup(void)
     title = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("ACTIONS"),
         &lv_font_montserrat_10,
-        COLOR_WHITE, 92);
+        COLOR_WHITE, 170);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 14, title_y);
@@ -746,9 +877,10 @@ static void show_now_actions_popup(void)
     now_actions_view.queue_icon = crazypod_ui_widget_box(
         now_actions_view.queue_row, 10, 7, 23, 23,
         LV_RADIUS_CIRCLE, COLOR_WHITE, 20);
-    crazypod_ui_widget_icon(
-        now_actions_view.queue_icon, 4, 4,
-        CRAZYPOD_UI_ICON_LIST, COLOR_DETAIL, 220);
+    now_actions_view.queue_icon_glyph =
+        crazypod_ui_widget_icon(
+            now_actions_view.queue_icon, 4, 4,
+            CRAZYPOD_UI_ICON_LIST, COLOR_WHITE, 235);
     now_actions_view.queue_label = crazypod_ui_widget_label(
         now_actions_view.queue_row, CP_TR("View Playback Queue"),
         &lv_font_montserrat_10, COLOR_WHITE, 215);
@@ -764,7 +896,7 @@ static void show_now_actions_popup(void)
         COLOR_WHITE, LV_OPA_TRANSP);
     chevron = crazypod_ui_widget_label(
         chevron_box, LV_SYMBOL_RIGHT,
-        &lv_font_montserrat_8, COLOR_WHITE, 110);
+        &lv_font_montserrat_8, COLOR_WHITE, 165);
     lv_obj_center(chevron);
 
     for(i = 0; i < NOW_ACTION_CELL_COUNT; ++i) {
@@ -778,12 +910,12 @@ static void show_now_actions_popup(void)
             CRAZYPOD_UI_ICON_FILE,
             CRAZYPOD_UI_ICON_BARS
         };
-        int x = 16 + i * (cell_width + cell_gap);
+        int x = 12 + i * (cell_width + cell_gap);
 
         now_actions_view.cells[i] = crazypod_ui_widget_box(
             now_overlay_panel, x, cells_y,
             cell_width, cells_height, 14,
-            COLOR_WHITE, 10);
+            COLOR_WHITE, LV_OPA_TRANSP);
         now_actions_view.cell_icons[i] =
             crazypod_ui_widget_icon(
                 now_actions_view.cells[i],
@@ -803,7 +935,7 @@ static void show_now_actions_popup(void)
     now_actions_view.detail = crazypod_ui_widget_label(
         now_overlay_panel, "",
         &lv_font_montserrat_8,
-        COLOR_WHITE, 174);
+        COLOR_WHITE, 205);
     lv_obj_set_width(
         now_actions_view.detail, geometry.width - 28);
     lv_obj_set_height(
@@ -852,33 +984,30 @@ static void refresh_now_playback_popup(void)
     for(mode = 0; mode < NOW_PLAYBACK_MODE_COUNT; ++mode) {
         bool selected = mode == now_playback_selected;
         bool active = mode == (int)current;
+        bool changed = !now_playback_view.applied_valid ||
+            selected != (mode == now_playback_view.applied_selected) ||
+            active != (mode == now_playback_view.applied_current);
 
-        lv_obj_set_style_bg_color(
-            now_playback_view.rows[mode],
-            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
-        lv_obj_set_style_bg_opa(
-            now_playback_view.rows[mode],
-            selected ? 38 : LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(
-            now_playback_view.rows[mode], 1, 0);
-        lv_obj_set_style_border_color(
-            now_playback_view.rows[mode],
-            lv_color_hex(selected ? 0xDBD1BD : COLOR_WHITE), 0);
-        lv_obj_set_style_border_opa(
-            now_playback_view.rows[mode], selected ? 154 : 20, 0);
+        if(!changed)
+            continue;
+        style_selected_row(
+            now_playback_view.rows[mode], selected);
         crazypod_ui_widget_icon_set_color(
             now_playback_view.icons[mode],
             active ? COLOR_CYAN : COLOR_WHITE);
         lv_obj_set_style_opa(
             now_playback_view.icons[mode],
-            selected ? LV_OPA_COVER : active ? 220 : 118, 0);
+            selected ? LV_OPA_COVER : active ? 230 : 175, 0);
         lv_obj_set_style_text_opa(
             now_playback_view.labels[mode],
-            selected ? LV_OPA_COVER : active ? 225 : 150, 0);
-        CP_LV_LABEL_SET_TEXT(
+            selected ? LV_OPA_COVER : active ? 235 : 195, 0);
+        set_label_text_if_changed(
             now_playback_view.markers[mode],
             active ? LV_SYMBOL_OK : "");
     }
+    now_playback_view.applied_valid = true;
+    now_playback_view.applied_selected = now_playback_selected;
+    now_playback_view.applied_current = (int)current;
 }
 
 static void show_now_playback_popup(void)
@@ -918,7 +1047,7 @@ static void show_now_playback_popup(void)
         geometry.width, geometry.height);
     title = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("Play Mode"),
-        &lv_font_montserrat_10, COLOR_WHITE, 110);
+        &lv_font_montserrat_10, COLOR_WHITE, 170);
     lv_obj_set_pos(title, 14, title_y);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(
@@ -929,7 +1058,7 @@ static void show_now_playback_popup(void)
 
         now_playback_view.rows[mode] = crazypod_ui_widget_box(
             now_overlay_panel, 12, y,
-            row_width, NOW_PLAYBACK_ROW_HEIGHT, 7,
+            row_width, NOW_PLAYBACK_ROW_HEIGHT, 8,
             COLOR_WHITE, LV_OPA_TRANSP);
         now_playback_view.icons[mode] = crazypod_ui_widget_icon(
             now_playback_view.rows[mode], 9, 7,
@@ -964,7 +1093,7 @@ static void show_now_playback_popup(void)
         now_overlay_panel,
         CP_TR("Scroll previews  Center applies  Menu cancels"),
         &lv_font_montserrat_8,
-        COLOR_WHITE, 145);
+        COLOR_WHITE, 190);
     lv_obj_set_pos(instruction, 14, instruction_y);
     lv_obj_set_size(
         instruction, geometry.width - 28, instruction_height);
@@ -998,6 +1127,13 @@ static void refresh_now_queue_popup(void)
     int start;
     char text[32];
     int row;
+    enum crazypod_ui_icon mode_icon = now_playback_mode_icon();
+    bool empty = count <= 0;
+    /* A replaced queue can put a different track at the
+     * same index; cached row titles are only valid for
+     * the generation they were copied under. */
+    bool generation_changed =
+        now_queue_generation_seen != crazypod_queue_generation();
 
     if(now_queue_view.count == NULL)
         return;
@@ -1010,45 +1146,86 @@ static void refresh_now_queue_popup(void)
             now_queue_selected = count - 1;
     }
 
-    crazypod_ui_widget_icon_set(
-        now_queue_view.mode_icon, now_playback_mode_icon());
-    CP_LV_LABEL_SET_TEXT(
+    if(!now_queue_view.applied_valid ||
+       mode_icon != now_queue_view.applied_mode_icon)
+        crazypod_ui_widget_icon_set(
+            now_queue_view.mode_icon, mode_icon);
+    set_label_text_if_changed(
         now_queue_view.mode, now_playback_mode_label());
     snprintf(text, sizeof(text), count > 0 ? CP_FMT("%d/%d") : "0/0",
              count > 0 ? now_queue_selected + 1 : 0, count);
-    CP_LV_LABEL_SET_TEXT(now_queue_view.count, text);
-    if(count > 0)
-        lv_obj_add_flag(now_queue_view.empty, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_remove_flag(now_queue_view.empty, LV_OBJ_FLAG_HIDDEN);
+    set_label_text_if_changed(now_queue_view.count, text);
+    if(!now_queue_view.applied_valid ||
+       empty != now_queue_view.applied_empty) {
+        if(empty)
+            lv_obj_remove_flag(now_queue_view.empty,
+                               LV_OBJ_FLAG_HIDDEN);
+        else
+            lv_obj_add_flag(now_queue_view.empty, LV_OBJ_FLAG_HIDDEN);
+    }
 
     start = now_queue_start(count);
     for(row = 0; row < 3; ++row) {
         int index = start + row;
         bool selected = index == now_queue_selected;
         bool current_row = index == current;
-        char path[MAX_PATH];
-        struct crazypod_track track;
-        bool have_track;
+        bool same_row = now_queue_view.applied_valid &&
+            !generation_changed &&
+            now_queue_view.applied_index[row] == index;
+        bool state_changed = !same_row ||
+            selected != now_queue_view.applied_selected[row] ||
+            current_row != now_queue_view.applied_current[row];
 
         if(index < 0 || index >= count) {
-            crazypod_marquee_configure(
-                now_queue_view.titles[row], false);
-            lv_obj_add_flag(now_queue_view.rows[row],
-                            LV_OBJ_FLAG_HIDDEN);
+            if(!same_row) {
+                crazypod_marquee_configure(
+                    now_queue_view.titles[row], false);
+                lv_obj_add_flag(now_queue_view.rows[row],
+                                LV_OBJ_FLAG_HIDDEN);
+            }
+            now_queue_view.applied_index[row] = index;
+            now_queue_view.applied_selected[row] = selected;
+            now_queue_view.applied_current[row] = current_row;
+            now_queue_view.applied_title[row][0] = '\0';
+            continue;
+        }
+        if(!state_changed) {
+            /* Only the play/pause glyph can change under a
+             * settled row; the label guard makes this free
+             * when it has not. */
+            set_label_text_if_changed(
+                now_queue_view.icons[row],
+                current_row
+                    ? ((audio_status() & AUDIO_STATUS_PAUSE)
+                           ? LV_SYMBOL_PAUSE : LV_SYMBOL_VOLUME_MAX)
+                    : LV_SYMBOL_BULLET);
             continue;
         }
         lv_obj_remove_flag(now_queue_view.rows[row],
                            LV_OBJ_FLAG_HIDDEN);
-        have_track = crazypod_queue_copy_path(
-                index, path, sizeof(path)) &&
-            crazypod_music_copy_track(
-                crazypod_music_find_track(path), &track);
-        crazypod_marquee_set_text(
-            now_queue_view.titles[row],
-            have_track ? track.title : CP_TR("Unavailable"),
-            selected);
-        CP_LV_LABEL_SET_TEXT(
+        if(!same_row) {
+            char path[MAX_PATH];
+            struct crazypod_track track;
+            bool have_track = crazypod_queue_copy_path(
+                    index, path, sizeof(path)) &&
+                crazypod_music_copy_track(
+                    crazypod_music_find_track(path), &track);
+
+            snprintf(now_queue_view.applied_title[row],
+                     sizeof(now_queue_view.applied_title[row]),
+                     "%s",
+                     have_track ? track.title
+                                : CP_TR("Unavailable"));
+        }
+        /* marquee_set_text re-measures the selected title;
+         * it only needs to run when the title or the
+         * selection flag changed. */
+        if(!same_row ||
+           selected != now_queue_view.applied_selected[row])
+            crazypod_marquee_set_text(
+                now_queue_view.titles[row],
+                now_queue_view.applied_title[row], selected);
+        set_label_text_if_changed(
             now_queue_view.icons[row],
             current_row
                 ? ((audio_status() & AUDIO_STATUS_PAUSE)
@@ -1058,14 +1235,18 @@ static void refresh_now_queue_popup(void)
             now_queue_view.icons[row],
             lv_color_hex(current_row ? COLOR_CYAN : COLOR_WHITE), 0);
         lv_obj_set_style_text_opa(
-            now_queue_view.icons[row], current_row ? 245 : 75, 0);
-        lv_obj_set_style_bg_color(
-            now_queue_view.rows[row], lv_color_hex(COLOR_WHITE), 0);
-        lv_obj_set_style_bg_opa(
-            now_queue_view.rows[row], selected ? 41 : LV_OPA_TRANSP, 0);
+            now_queue_view.icons[row], current_row ? 245 : 125, 0);
+        style_selected_row(
+            now_queue_view.rows[row], selected);
         lv_obj_set_style_text_opa(
             now_queue_view.titles[row], selected ? 255 : 220, 0);
+        now_queue_view.applied_index[row] = index;
+        now_queue_view.applied_selected[row] = selected;
+        now_queue_view.applied_current[row] = current_row;
     }
+    now_queue_view.applied_valid = true;
+    now_queue_view.applied_empty = empty;
+    now_queue_view.applied_mode_icon = mode_icon;
     now_queue_generation_seen = crazypod_queue_generation();
 }
 
@@ -1123,14 +1304,14 @@ static void show_now_queue_popup(void)
         now_queue_view.mode, LV_TEXT_ALIGN_CENTER, 0);
     now_queue_view.count = crazypod_ui_widget_label(
         now_overlay_panel, "0/0",
-        &lv_font_montserrat_8,
+        &lv_font_montserrat_10,
         COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(now_queue_view.count, 54);
     lv_obj_set_style_text_align(
         now_queue_view.count, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(
         now_queue_view.count,
-        geometry.width - 68, 14);
+        geometry.width - 68, 13);
 
     now_queue_view.empty = crazypod_ui_widget_label(
         now_overlay_panel, CP_TR("No Queue"),
@@ -1151,7 +1332,7 @@ static void show_now_queue_popup(void)
 
         now_queue_view.rows[row] = crazypod_ui_widget_box(
             now_overlay_panel, 14, y,
-            row_width, NOW_QUEUE_ROW_HEIGHT, 6,
+            row_width, NOW_QUEUE_ROW_HEIGHT, 8,
             COLOR_WHITE, LV_OPA_TRANSP);
         now_queue_view.icons[row] = crazypod_ui_widget_label(
             now_queue_view.rows[row], LV_SYMBOL_BULLET,
@@ -1248,13 +1429,20 @@ static void refresh_now_progress_popup(void)
     }
     if(width > now_progress_view.fill_max_width)
         width = now_progress_view.fill_max_width;
-    lv_obj_set_width(now_progress_view.fill, width);
+    /* The playback tick refreshes this every 250 ms, but
+     * the fill moves a pixel every few seconds on a full
+     * track and the labels change once a second; skip
+     * setters whose value is already on screen. */
+    if(width != now_progress_view.applied_width) {
+        now_progress_view.applied_width = width;
+        lv_obj_set_width(now_progress_view.fill, width);
+    }
     format_now_progress_time(
         now_progress_elapsed_ms, elapsed, sizeof(elapsed));
     format_now_progress_time(
         now_progress_length_ms, duration, sizeof(duration));
-    CP_LV_LABEL_SET_TEXT(now_progress_view.elapsed, elapsed);
-    CP_LV_LABEL_SET_TEXT(now_progress_view.duration, duration);
+    set_label_text_if_changed(now_progress_view.elapsed, elapsed);
+    set_label_text_if_changed(now_progress_view.duration, duration);
 }
 
 static void show_now_progress_popup(bool begin_session)
@@ -1305,11 +1493,11 @@ static void show_now_progress_popup(bool begin_session)
         geometry.width, geometry.height);
     title = crazypod_ui_widget_label(now_overlay_panel, CP_TR("PROGRESS"),
                        &lv_font_montserrat_10,
-                       COLOR_WHITE, 100);
+                       COLOR_WHITE, 170);
     lv_obj_set_width(title, geometry.width - 28);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 14, title_y);
-    now_progress_view.icon = crazypod_ui_widget_icon(
+    (void)crazypod_ui_widget_icon(
         now_overlay_panel, 22, track_y - 3,
         CRAZYPOD_UI_ICON_BARS, COLOR_CYAN, LV_OPA_COVER);
     track = crazypod_ui_widget_box(
@@ -1345,7 +1533,7 @@ static void show_now_progress_popup(bool begin_session)
         now_overlay_panel,
         CP_TR("Scroll previews  Center applies  Menu cancels"),
         &lv_font_montserrat_8,
-        COLOR_WHITE, 145);
+        COLOR_WHITE, 190);
     lv_obj_set_width(instruction, geometry.width - 28);
     lv_obj_set_height(instruction, instruction_height);
     lv_obj_set_style_text_align(
@@ -1384,12 +1572,21 @@ static void dismiss_now_overlay(bool refresh_now_playing)
     }
     clear_now_overlay_objects();
     now_overlay = CRAZYPOD_NOW_OVERLAY_NONE;
-    if(display != NULL)
-        lv_refr_now(display);
     if(overlay_host.teardown_complete != NULL)
         overlay_host.teardown_complete(overlay_host.context);
-    if(refresh_now_playing && overlay_host.render != NULL)
-        overlay_host.render(overlay_host.context);
+    /* When the route render definitely runs it rebuilds
+     * the page and invalidates it, so refreshing here
+     * would redraw the pre-render page only to draw the
+     * rebuilt one again on the next frame. The pending
+     * invalidation keeps the main loop on the frame
+     * deadline, so the rebuilt page still presents
+     * promptly. Without a render, refresh now to erase
+     * the overlay. */
+    if(refresh_now_playing && overlay_host.render != NULL &&
+       overlay_host.render(overlay_host.context))
+        return;
+    if(display != NULL)
+        lv_refr_now(display);
 }
 
 static void notify_now_overlay(

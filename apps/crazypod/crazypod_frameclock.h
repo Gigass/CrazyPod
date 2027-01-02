@@ -49,12 +49,24 @@ struct crazypod_frameclock {
 
 void crazypod_frameclock_reset(struct crazypod_frameclock *clock, long now);
 bool crazypod_frameclock_due(const struct crazypod_frameclock *clock, long now);
+/* Ticks until the next frame deadline, 0 when it has
+ * already arrived. Sleeping this long after frame work
+ * keeps the cadence on the deadline grid instead of
+ * adding a fixed frame interval after the work. */
+int crazypod_frameclock_wait_ticks(
+    const struct crazypod_frameclock *clock, long now);
 void crazypod_frameclock_schedule_next(struct crazypod_frameclock *clock,
                                        long now);
 uint32_t crazypod_monotonic_usec(void);
 
 void crazypod_present_init(long now);
-void crazypod_present_set_home_interaction(bool active);
+/* While the Home wheel is touched, ordinary LVGL dirt is held until
+ * release so it cannot tear against the TE-synchronized icon band.
+ * Dirt fully inside [live_y1, live_y2) is exempt: it carries the
+ * selected app name and indicators, which must track the wheel in
+ * the same frame as the icons instead of showing the previous app. */
+void crazypod_present_set_home_interaction(
+    bool active, int live_y1, int live_y2);
 void crazypod_present_queue_rect(int x, int y, int width, int height);
 void crazypod_present_queue_home_rect(
     int x, int y, int width, int height);
@@ -65,6 +77,11 @@ void crazypod_present_queue_full(void);
 void crazypod_present_take_fullscreen_ownership(void);
 /* Commit an already-rendered queued frame before a synchronous operation. */
 void crazypod_present_now(void);
+/* Drain pending + deferred frames onto the panel, falling
+ * back to unsynchronized pushes when a TE-synchronized
+ * submit refuses. For loading pages that must be visible
+ * before synchronous work slices. */
+void crazypod_present_flush(void);
 void crazypod_present_tick(void);
 uint32_t crazypod_present_sequence(void);
 long crazypod_present_last_tick(void);

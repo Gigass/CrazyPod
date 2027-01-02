@@ -2,6 +2,8 @@
 
 #include "../../../crazypod_l10n.h"
 
+#include <string.h>
+
 #ifdef IPOD_6G
 
 #include "../../../crazypod_miniapps.h"
@@ -20,15 +22,33 @@ static lv_obj_t *screen_parent;
 static lv_obj_t *overlay_parent;
 static struct crazypod_hold_feedback menu_hold_feedback;
 
+/* The prompt service reports the action keys in English; show them
+ * in the UI language like the instruction line below them. */
+static const char *prompt_choice_label(void)
+{
+    const char *choice = crazypod_miniapp_text_prompt_choice();
+
+    if(strcmp(choice, "SPACE") == 0)
+        return CP_TR("Space");
+    if(strcmp(choice, "DELETE") == 0)
+        return CP_TR("DELETE");
+    if(strcmp(choice, "CANCEL") == 0)
+        return CP_TR("Cancel");
+    if(strcmp(choice, "DONE") == 0)
+        return CP_TR("Done");
+    return choice;
+}
+
 static void render_text_prompt(void)
 {
     lv_obj_t *panel;
     lv_obj_t *label;
     lv_obj_t *field;
     const char *title = crazypod_miniapp_text_prompt_title();
-    const char *heading = title[0] != '\0' ? title : "TEXT INPUT";
-    const char *instruction =
-        "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL";
+    const char *heading =
+        title[0] != '\0' ? title : CP_TR("TEXT INPUT");
+    const char *instruction = CP_TR(
+        "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL");
     struct crazypod_popup_geometry geometry;
     int measured_width;
     int content_width;
@@ -82,10 +102,16 @@ static void render_text_prompt(void)
     field = crazypod_ui_widget_box(
         panel, 14, field_y, content_width, field_height, 8,
         0x101016, LV_OPA_COVER);
+    /* An empty field otherwise reads as a blank box with no hint
+     * where typed characters will land. */
     label = crazypod_ui_widget_label(
-        field, crazypod_miniapp_text_prompt_value(),
+        field,
+        crazypod_miniapp_text_prompt_value()[0] != '\0'
+            ? crazypod_miniapp_text_prompt_value() : "_",
         &lv_font_source_han_sans_sc_14_cjk,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_miniapp_text_prompt_value()[0] != '\0'
+            ? COLOR_WHITE : 0x80808A,
+        LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 10);
     lv_obj_set_size(label, content_width - 16, 22);
     lv_obj_set_style_text_align(
@@ -93,7 +119,7 @@ static void render_text_prompt(void)
     lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     choice_width = crazypod_popup_clamp_width(
         crazypod_popup_text_width(
-            crazypod_miniapp_text_prompt_choice(),
+            prompt_choice_label(),
             &lv_font_montserrat_12),
         18, 96, content_width);
     field = crazypod_ui_widget_box(
@@ -101,7 +127,7 @@ static void render_text_prompt(void)
         choice_y, choice_width, choice_height, 9,
         0xFFFFFF, LV_OPA_COVER);
     label = crazypod_ui_widget_label(
-        field, crazypod_miniapp_text_prompt_choice(),
+        field, prompt_choice_label(),
         &lv_font_montserrat_12, 0x111116, LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 10);
     lv_obj_set_size(label, choice_width - 16, 23);

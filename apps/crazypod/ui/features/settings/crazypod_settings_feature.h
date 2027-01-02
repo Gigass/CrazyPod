@@ -30,6 +30,9 @@ const char *crazypod_settings_feature_title(
 bool crazypod_settings_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
+bool crazypod_settings_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 enum crazypod_menu_icon crazypod_settings_feature_item_icon(
     const struct route_state *state, int index);
 bool crazypod_settings_feature_item_is_current(
@@ -45,11 +48,16 @@ bool crazypod_settings_feature_activate(
 bool crazypod_settings_feature_render(
     const struct route_state *state, lv_obj_t *parent,
     const lv_font_t *metadata_font, uint32_t primary_color);
+/* True while the persistent EQ Studio surface is still
+ * attached to parent, so the route renderer can update
+ * it in place instead of cleaning and rebuilding. */
+bool crazypod_settings_feature_surface_attached(
+    lv_obj_t *parent);
+void crazypod_settings_feature_reset_view(void);
 bool crazypod_settings_feature_handle_input(
     const struct route_state *state,
     const struct crazypod_input_event *event,
     const struct crazypod_feature_input_context *context);
-const char *crazypod_settings_feature_menu_symbol(int index);
 int crazypod_settings_feature_choice_count(int item);
 int crazypod_settings_feature_choice_index(int item);
 const char *crazypod_settings_feature_choice_item_title(int item);

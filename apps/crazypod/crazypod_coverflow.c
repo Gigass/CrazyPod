@@ -26,7 +26,7 @@
 #define FLOW_COVER_SIZE CRAZYPOD_COVERFLOW_ARTWORK_SIZE
 #define FLOW_TOP 40
 #define FLOW_BOTTOM 180
-#define FLOW_CENTER_Y 106
+#define FLOW_CENTER_Y 104
 #define FLOW_POSITION_ONE (1L << 16)
 #define FLOW_PHYSICS_MAX_USEC 50000u
 #define FLOW_WHEEL_POSITIONS 96
@@ -221,7 +221,7 @@ static struct flow_cache_entry *cache_entry_for(int album_index)
     return NULL;
 }
 
-static struct flow_cache_entry *cache_slot_for(int album_index)
+static struct flow_cache_entry *cache_slot_for(void)
 {
     struct flow_cache_entry *farthest = NULL;
     int farthest_distance = -1;
@@ -248,7 +248,6 @@ static struct flow_cache_entry *cache_slot_for(int album_index)
             farthest_distance = distance;
         }
     }
-    (void)album_index;
     return farthest;
 }
 
@@ -320,7 +319,7 @@ static bool prefetch_covers(bool include_distant)
             continue;
         entry = cache_entry_for(album_index);
         if(entry == NULL) {
-            entry = cache_slot_for(album_index);
+            entry = cache_slot_for();
             if(entry == NULL)
                 continue;
             entry->album_index = album_index;
@@ -1149,13 +1148,12 @@ static void sample_wheel_position(long now, uint32_t now_usec)
 #endif
 }
 
-static void advance_position(long now, uint32_t now_usec)
+static void advance_position(uint32_t now_usec)
 {
     uint32_t elapsed_usec = now_usec - last_physics_usec;
     int count = crazypod_music_album_count();
     int center;
 
-    (void)now;
     last_physics_usec = now_usec;
     if(elapsed_usec > FLOW_PHYSICS_MAX_USEC)
         elapsed_usec = FLOW_PHYSICS_MAX_USEC;
@@ -1234,14 +1232,16 @@ void crazypod_coverflow_tick(void)
     now_usec = crazypod_monotonic_usec();
     sample_wheel_position(current_tick, now_usec);
     animating = position_animating();
+    /* Renewed every tick while motion runs; only the tail
+     * after motion stops needs covering. */
     if(crazypod_coverflow_motion_active() && boost_cpu != NULL)
-        boost_cpu(HZ / 10 > 0 ? HZ / 10 : 1);
+        boost_cpu(HZ / 20 > 0 ? HZ / 20 : 1);
     frame_due = crazypod_frameclock_due(&render_clock, current_tick);
     if(frame_due &&
        (wheel_tracking || animating)) {
         int32_t previous_position_q16 = motion.position_q16;
 
-        advance_position(current_tick, now_usec);
+        advance_position(now_usec);
         if(motion.position_q16 != previous_position_q16)
             flow_dirty = true;
         animating = position_animating();

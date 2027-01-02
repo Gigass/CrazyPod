@@ -29,21 +29,63 @@ static void test_calendar(void)
     assert(crazypod_ui_calendar_shift_date(20240301, -1) == 20240229);
     assert(crazypod_ui_calendar_parse_minutes("09:30") == 570);
     assert(crazypod_ui_calendar_parse_minutes("bad") == -1);
+    /* Invalid RTC/import values must not index tables
+     * out of bounds or parse as a real time. */
+    assert(crazypod_ui_calendar_days_in_month(2026, -1) == 31);
+    assert(crazypod_ui_calendar_days_in_month(2026, 99) == 31);
+    assert(crazypod_ui_calendar_weekday(2026, 99, 99) >= 0);
+    assert(crazypod_ui_calendar_weekday(2026, 99, 99) < 7);
+    assert(crazypod_ui_calendar_weekday(2026, -5, -9) >= 0);
+    assert(crazypod_ui_calendar_weekday(2026, -5, -9) < 7);
+    assert(crazypod_ui_calendar_parse_minutes("24:00") == -1);
+    assert(crazypod_ui_calendar_parse_minutes("12:60") == -1);
+    assert(crazypod_ui_calendar_parse_minutes("1a:30") == -1);
+    assert(crazypod_ui_calendar_parse_minutes(NULL) == -1);
     crazypod_ui_calendar_format_time(time, sizeof(time), 570);
     assert(strcmp(time, "09:30") == 0);
+    crazypod_ui_calendar_format_time(time, sizeof(time), 99999);
+    assert(strcmp(time, "23:59") == 0);
+    crazypod_ui_calendar_format_time(time, sizeof(time), -5);
+    assert(strcmp(time, "") == 0);
 }
 
 static void test_note_layout(void)
 {
-    char window[128];
+    char window[256];
+    char truncated[16];
     const char *body =
-        "1234567890123456789012345678901234"
+        "1234567890123456789012345678901234567890"
         "second line";
+    const char *cjk =
+        "中文中文中文中文中文中文中文中文中文中文中";
+    const char *many =
+        "1\n2\n3\n4\n5\n6\n7\n8\n9\n10";
 
     assert(crazypod_ui_text_note_line_count("") == 1);
+    /* 40 half-width units per visual line. */
     assert(crazypod_ui_text_note_line_count(body) == 2);
     crazypod_ui_text_note_window(body, 1, window, sizeof(window));
     assert(strcmp(window, "second line") == 0);
+    /* 21 CJK glyphs at 2 units: the last wraps. */
+    assert(crazypod_ui_text_note_line_count(cjk) == 2);
+    crazypod_ui_text_note_window(cjk, 1, window, sizeof(window));
+    assert(strcmp(window, "中") == 0);
+    /* Seven visible lines: starting at line 4 (index 3)
+     * must reach the final line. */
+    assert(CRAZYPOD_NOTE_WINDOW_LINES == 7);
+    crazypod_ui_text_note_window(many, 3, window, sizeof(window));
+    assert(strcmp(window, "4\n5\n6\n7\n8\n9\n10") == 0);
+    crazypod_ui_text_note_window(many, -2, window, sizeof(window));
+    assert(strcmp(window, "1\n2\n3\n4\n5\n6\n7") == 0);
+    /* UTF-8-safe truncation never splits a character. */
+    crazypod_ui_text_copy_truncated(
+        truncated, 9, "ab中文cd");
+    assert(strcmp(truncated, "ab中文") == 0);
+    crazypod_ui_text_copy_truncated(
+        truncated, 5, "ab中文cd");
+    assert(strcmp(truncated, "ab") == 0);
+    crazypod_ui_text_copy_truncated(truncated, 1, "abc");
+    assert(strcmp(truncated, "") == 0);
 }
 
 static void test_editor(void)
@@ -143,9 +185,12 @@ static void test_alpha_jump_burst(void)
     assert(crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         1, 4, 110, 32, 7));
-    assert(crazypod_alpha_jump_consume(
+    assert(!crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         1, 1, 120, 32, 7));
+    assert(crazypod_alpha_jump_consume(
+        &state, MUSIC_ROUTE_SONGS, -1,
+        1, 6, 125, 32, 7));
     assert(!crazypod_alpha_jump_consume(
         &state, MUSIC_ROUTE_SONGS, -1,
         -1, 1, 121, 32, 7));

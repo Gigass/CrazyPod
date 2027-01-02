@@ -2,6 +2,8 @@
 
 #include "../../../crazypod_l10n.h"
 
+#include <stdio.h>
+
 #ifdef IPOD_6G
 
 #include "button.h"
@@ -80,6 +82,55 @@ bool crazypod_settings_feature_item_is_current(
         return false;
     return state->route == SETTINGS_ROUTE_MAIN_MENU &&
         crazypod_apps_is_enabled(crazypod_apps_ordered_id(index));
+}
+
+bool crazypod_settings_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    static char buffer[48];
+
+    *detail = NULL;
+    switch(state->route) {
+    case SETTINGS_ROUTE_MENU:
+        *detail = crazypod_ui_settings_group_detail(index);
+        return true;
+    case SETTINGS_ROUTE_MAIN_MENU: {
+        enum crazypod_app_id id =
+            crazypod_apps_ordered_id(index);
+
+        if(crazypod_settings_main_menu_reordering() &&
+           index == state->selected) {
+            /* Reorder hint used to live on the preview
+             * card, which light pages no longer render. */
+            snprintf(buffer, sizeof(buffer),
+                     CP_FMT("%s \u00b7 %s"),
+                     CP_FMT("Wheel adjusts"),
+                     CP_FMT("Menu Done"));
+            *detail = buffer;
+            return true;
+        }
+        snprintf(buffer, sizeof(buffer),
+                 CP_FMT("%s \u00b7 Position %d"),
+                 crazypod_apps_is_enabled(id)
+                    ? CP_FMT("Visible") : CP_FMT("In More"),
+                 index + 1);
+        *detail = buffer;
+        return true;
+    }
+    case SETTINGS_ROUTE_SOUND:
+    case SETTINGS_ROUTE_DISPLAY:
+    case SETTINGS_ROUTE_DATE_TIME:
+    case SETTINGS_ROUTE_PLAYBACK:
+    case SETTINGS_ROUTE_POWER:
+    case SETTINGS_ROUTE_CONTROLS:
+        *detail = crazypod_ui_settings_item_value_label(
+            crazypod_settings_catalog_item(
+                state->route, index));
+        return true;
+    default:
+        return true;
+    }
 }
 
 bool crazypod_settings_feature_item_title(
@@ -312,6 +363,17 @@ bool crazypod_settings_feature_render(
     return true;
 }
 
+bool crazypod_settings_feature_surface_attached(
+    lv_obj_t *parent)
+{
+    return crazypod_eq_studio_screen_attached(parent);
+}
+
+void crazypod_settings_feature_reset_view(void)
+{
+    crazypod_eq_studio_screen_reset();
+}
+
 static struct crazypod_feature_input_context settings_input_context;
 
 static void settings_input_render(void)
@@ -348,11 +410,6 @@ bool crazypod_settings_feature_handle_input(
     settings_input_context = *context;
     crazypod_eq_studio_input_handle(event, &actions);
     return true;
-}
-
-const char *crazypod_settings_feature_menu_symbol(int index)
-{
-    return crazypod_settings_menu_symbols[index];
 }
 
 int crazypod_settings_feature_choice_count(int item)

@@ -113,7 +113,12 @@ void crazypod_now_playing_theme_prepare(void)
     load_active_id();
     if(theme.active_id[0] != '\0' &&
        (crazypod_miniapps_prepare() < 0 ||
-        crazypod_now_playing_themes_find(theme.active_id) < 0))
+        crazypod_now_playing_themes_find(theme.active_id) < 0) &&
+       !crazypod_miniapps_feature_rescan_pending())
+        /* Not installed and no deferred package scan can
+         * still install it. While a scan is pending the
+         * id is kept: catalog_changed re-resolves it when
+         * the scan completes. */
         theme.active_id[0] = '\0';
     crazypod_now_playing_artwork_set_source_size(
         artwork_source_size(active_metadata()));
@@ -122,9 +127,31 @@ void crazypod_now_playing_theme_prepare(void)
     theme.last_error = CRAZYPOD_MINIAPP_OK;
 }
 
+void crazypod_now_playing_theme_catalog_changed(void)
+{
+    if(!theme.prepared || theme.active_id[0] == '\0' ||
+       crazypod_now_playing_theme_open())
+        return;
+    if(crazypod_now_playing_themes_find(theme.active_id) < 0) {
+        theme.active_id[0] = '\0';
+        crazypod_now_playing_artwork_set_source_size(
+            CRAZYPOD_ARTWORK_CACHE_SIZE);
+        return;
+    }
+    theme.open_failed = false;
+    theme.last_error = CRAZYPOD_MINIAPP_OK;
+    crazypod_now_playing_artwork_set_source_size(
+        artwork_source_size(active_metadata()));
+}
+
 int crazypod_now_playing_theme_choice_count(void)
 {
+    /* Presenting the theme list completes a deferred
+     * package scan synchronously instead of showing a
+     * partial list that grows under the user. */
+    crazypod_miniapps_feature_finish_rescan();
     crazypod_now_playing_theme_prepare();
+    crazypod_now_playing_theme_catalog_changed();
     (void)crazypod_miniapps_prepare();
     return crazypod_now_playing_themes_count() + 1;
 }
@@ -156,6 +183,8 @@ bool crazypod_now_playing_theme_select(int index)
     const struct crazypod_miniapp_metadata *metadata = NULL;
     const char *next = "";
 
+    if(index < 0)
+        return false;
     crazypod_now_playing_theme_prepare();
     if(crazypod_miniapps_prepare() < 0)
         return false;
@@ -217,6 +246,15 @@ static bool ensure_open(void)
     const struct crazypod_miniapp_metadata *metadata;
     int result;
 
+    /* Entering Now Playing with a theme whose package a
+     * deferred scan has not installed yet completes the
+     * scan first, instead of failing the open and
+     * latching open_failed until the theme is reselected. */
+    if(crazypod_miniapps_feature_rescan_pending() &&
+       !crazypod_now_playing_theme_open()) {
+        crazypod_miniapps_feature_finish_rescan();
+        crazypod_now_playing_theme_catalog_changed();
+    }
     if(!crazypod_now_playing_theme_enabled())
         return false;
     if(crazypod_now_playing_theme_open()) {

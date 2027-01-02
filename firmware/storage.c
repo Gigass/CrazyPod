@@ -169,7 +169,24 @@ static void NORETURN_ATTR storage_thread(void)
 
     while (1)
     {
-        queue_wait_w_tmo(&storage_queue, &ev, HZ/2);
+        int wait_ticks = HZ/2;
+
+#if defined(IPOD_6G) && !defined(SIMULATOR)
+        /* The timeout tick only exists to sleep an idle
+         * disk after its 5 s spindown timeout.  While the
+         * disk is already sleeping the tick does nothing,
+         * so wait a full spindown period instead of waking
+         * twice a second forever (the locked, screen-off
+         * steady state).  This cannot delay a spindown:
+         * activity starting just after this wait begins
+         * has its deadline (last activity + 5 s) at or
+         * after the wake, and from there the active-disk
+         * 2 Hz checks take over.  Queue events (sleep
+         * request, pre-wake, USB) wake the wait at once. */
+        if (!storage_disk_is_active())
+            wait_ticks = 5*HZ;
+#endif
+        queue_wait_w_tmo(&storage_queue, &ev, wait_ticks);
 
         switch (ev.id)
         {

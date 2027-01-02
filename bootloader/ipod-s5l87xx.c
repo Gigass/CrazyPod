@@ -208,10 +208,14 @@ void fatal_error(int err)
 
 #if (CONFIG_STORAGE & STORAGE_ATA)
 extern unsigned short battery_level_disksafe;
-static void battery_trap(void)
+/* Returns true only when a low-battery warning was shown, so the
+ * caller knows the boot logo needs redrawing. The normal path stays
+ * silent: no status line is pushed over the logo. */
+static bool battery_trap(void)
 {
     int vbat, old_verb;
     int th = 50;
+    bool displayed = false;
 
     old_verb = verbose;
     verbose = true;
@@ -234,6 +238,7 @@ static void battery_trap(void)
         if (vbat >= battery_level_disksafe + th)
             break;
         th = 200;
+        displayed = true;
 
         if (power_input_status() != POWER_INPUT_NONE) {
             lcd_set_foreground(LCD_RBYELLOW);
@@ -265,7 +270,9 @@ static void battery_trap(void)
 
     verbose = old_verb;
     lcd_set_foreground(LCD_WHITE);
-    printf("Battery status ok: %d mV            ", vbat);
+    if (displayed)
+        printf("Battery status ok: %d mV            ", vbat);
+    return displayed;
 }
 #endif /* CONFIG_STORAGE & STORAGE_ATA */
 #endif /* S5L87XX_DEVELOPMENT_BOOTLOADER */
@@ -826,25 +833,15 @@ void main(void)
 #endif
 
     button_init();
-    if (rc == 0) {
-        /* User button selection timeout */
-        while (USEC_TIMER < 400000);
-        int btn = button_read_device();
-        /* This prevents HDD spin-up when the user enters DFU */
-        if (btn == (BUTTON_SELECT|BUTTON_MENU)) {
-            while (button_read_device() == (BUTTON_SELECT|BUTTON_MENU))
-                sleep(HZ/10);
-            sleep(HZ);
-            btn = button_read_device();
-        }
-        /* Enter OF, diagmode and diskmode using ONB */
-        if ((btn == BUTTON_MENU)
-                || (btn == (BUTTON_SELECT|BUTTON_LEFT))
-                || (btn == (BUTTON_SELECT|BUTTON_PLAY))) {
-            rc = kernel_launch_onb();
-        }
-    }
 
+    /*
+     * Initialize the panel inside the button-selection window below:
+     * the init sequence sleeps 30-240 ms depending on panel type
+     * (plus the TE probe on type 0/1), which used to run serially
+     * after the fixed 400 ms wait. The backlight stays off and only
+     * a black frame is pushed here, so OF/DFU selection still shows
+     * nothing; backlight and the boot logo follow the selection.
+     */
     lcd_init();
     lcd_set_foreground(LCD_WHITE);
     lcd_set_background(LCD_BLACK);
@@ -863,6 +860,25 @@ void main(void)
 
     lcd_update();
     sleep(HZ/40);  /* wait for lcd update */
+
+    if (rc == 0) {
+        /* User button selection timeout */
+        while (USEC_TIMER < 400000);
+        int btn = button_read_device();
+        /* This prevents HDD spin-up when the user enters DFU */
+        if (btn == (BUTTON_SELECT|BUTTON_MENU)) {
+            while (button_read_device() == (BUTTON_SELECT|BUTTON_MENU))
+                sleep(HZ/10);
+            sleep(HZ);
+            btn = button_read_device();
+        }
+        /* Enter OF, diagmode and diskmode using ONB */
+        if ((btn == BUTTON_MENU)
+                || (btn == (BUTTON_SELECT|BUTTON_LEFT))
+                || (btn == (BUTTON_SELECT|BUTTON_PLAY))) {
+            rc = kernel_launch_onb();
+        }
+    }
 
     /*
      * Normal boot is deliberately silent. printf() may still prepare
@@ -899,8 +915,8 @@ void main(void)
     if (rc == 0) {
 #if (CONFIG_STORAGE & STORAGE_ATA)
         /* Wait until there is enought power to spin-up HDD */
-        battery_trap();
-        show_boot_logo_only();
+        if (battery_trap())
+            show_boot_logo_only();
 #endif
 
         rc = storage_init();

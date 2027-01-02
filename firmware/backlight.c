@@ -107,6 +107,10 @@ enum {
 #ifdef BACKLIGHT_DRIVER_CLOSE
     BACKLIGHT_QUIT,
 #endif
+    /* No action: wakes the thread so it re-evaluates how
+     * long to sleep after another thread armed a timer
+     * directly instead of posting an event. */
+    BACKLIGHT_WAKE,
 };
 
 static void backlight_thread(void);
@@ -123,6 +127,7 @@ static unsigned int backlight_thread_id = 0;
 int backlight_brightness = DEFAULT_BRIGHTNESS_SETTING;
 #endif
 static int backlight_timer SHAREDBSS_ATTR;
+static bool backlight_hw_is_on;
 static volatile unsigned int backlight_off_counter SHAREDBSS_ATTR;
 static int backlight_timeout_normal = 5*HZ;
 #if CONFIG_CHARGING
@@ -178,6 +183,8 @@ void buttonlight_on_ignore(bool value, int timeout)
 {
     ignore_buttonlight_on = value;
     buttonlight_ignored_timer = timeout;
+    if (timeout > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 
 void buttonlight_off(void)
@@ -500,6 +507,7 @@ static void backlight_setup_fade_down(void)
 static inline void do_backlight_off(void)
 {
     backlight_timer = 0;
+    backlight_hw_is_on = false;
     ++backlight_off_counter;
 #if BACKLIGHT_FADE_IN_THREAD
     backlight_setup_fade_down();
@@ -511,15 +519,23 @@ static inline void do_backlight_off(void)
     backlight_lcd_sleep_countdown(true);
 #endif
 #endif
-    /* Accelerate SSD sleep when backlight turns off — the deep sleep
-     * timer in the storage driver uses backlight state as a gate. */
-    if (storage_get_ssd_mode()
+    /* Accelerate storage sleep when the backlight turns off instead of
+     * idling out the full spindown timeout with nobody looking: for SSD
+     * the deep-sleep timer uses backlight state as a gate, and for an HDD
+     * this saves most of the idle spin after a lock press. Pending
+     * storage-idle writes still run first, in the storage thread, so
+     * they piggyback this wake instead of causing their own. While music
+     * is playing the buffering fill already requests sleep as soon as a
+     * refill completes, so do not cut in ahead of an imminent refill. */
 #if defined(IPOD_6G) && !defined(BOOTLOADER)
-        && !((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
-             (audio_status() & AUDIO_STATUS_PAUSE) == 0)
-#endif
-       )
+    if (!usb_inserted() &&
+        !((audio_status() & AUDIO_STATUS_PLAY) != 0 &&
+          (audio_status() & AUDIO_STATUS_PAUSE) == 0))
         storage_sleep();
+#else
+    if (storage_get_ssd_mode())
+        storage_sleep();
+#endif
 }
 
 /* Update state of backlight according to timeout setting */
@@ -547,15 +563,25 @@ static void backlight_update_state(void)
     {
         backlight_timer = timeout;
 
+        /* Wheel packets call backlight_on() many times a
+         * second; when the light is already on, resetting
+         * the timer is all that is needed. Skipping the
+         * hardware write avoids an I2C transaction (PMU
+         * on iPod 6G) per packet. Timeout semantics are
+         * unchanged: the timer still resets on every
+         * event the thread processes. */
+        if (!backlight_hw_is_on)
+        {
+            backlight_hw_is_on = true;
 #ifdef HAVE_LCD_SLEEP
-        backlight_lcd_sleep_countdown(false); /* wake up lcd */
+            backlight_lcd_sleep_countdown(false);
 #endif
-
 #if BACKLIGHT_FADE_IN_THREAD
-        backlight_setup_fade_up();
+            backlight_setup_fade_up();
 #else
-        backlight_hw_on();
+            backlight_hw_on();
 #endif
+        }
     }
 }
 
@@ -578,6 +604,32 @@ static void remote_backlight_update_state(void)
 }
 #endif /* HAVE_REMOTE_LCD */
 
+/* The 1 Hz timeout exists only to count these timers
+ * down. With none armed -- backlight off and the LCD
+ * already slept, or backlight set always on -- waking
+ * once a second forever only to find every timer at
+ * zero is pure idle cost, so block until an event
+ * (button, charger, USB, a timer armed through
+ * BACKLIGHT_WAKE) arrives instead. */
+static bool backlight_timers_armed(void)
+{
+    if (backlight_timer > 0 || backlight_ignored_timer > 0)
+        return true;
+#ifdef HAVE_LCD_SLEEP
+    if (lcd_sleep_timer > 0)
+        return true;
+#endif
+#ifdef HAVE_REMOTE_LCD
+    if (remote_backlight_timer > 0)
+        return true;
+#endif
+#ifdef HAVE_BUTTON_LIGHT
+    if (buttonlight_timer > 0 || buttonlight_ignored_timer > 0)
+        return true;
+#endif
+    return false;
+}
+
 static void backlight_queue_wait(struct queue_event *ev)
 {
 #if  (CONFIG_BACKLIGHT_FADING == BACKLIGHT_FADING_SW_SETTING) \
@@ -586,7 +638,10 @@ static void backlight_queue_wait(struct queue_event *ev)
         queue_wait_w_tmo(&backlight_queue, ev, FADE_DELAY);
     else
 #endif
+    if (backlight_timers_armed())
         queue_wait_w_tmo(&backlight_queue, ev, BACKLIGHT_THREAD_TIMEOUT);
+    else
+        queue_wait(&backlight_queue, ev);
 }
 
 void backlight_thread(void)
@@ -868,6 +923,8 @@ void backlight_on_ignore(bool value, int timeout)
 {
     ignore_backlight_on = value;
     backlight_ignored_timer = timeout;
+    if (timeout > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 
 void backlight_off(void)
@@ -967,6 +1024,8 @@ void lcd_set_sleep_after_backlight_off(int timeout_seconds)
         lcd_sleep_timer = 1; /* Always - sleep next tick */
     else
         lcd_sleep_timer = lcd_sleep_timeout; /* other */
+    if (lcd_sleep_timer > 0)
+        queue_post(&backlight_queue, BACKLIGHT_WAKE, 0);
 }
 #endif /* HAVE_LCD_SLEEP_SETTING */
 

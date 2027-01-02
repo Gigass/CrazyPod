@@ -92,17 +92,26 @@ static const int ata_retries = ATA_RETRIES;
 static const bool ata_error_srst = true;
 
 /* Cutting AUTOLDO is substantially more disruptive than gating the ATA
- * controller clock. CrazyPod retrofit builds keep this rail powered only
- * while music is actively playing. Use the playback state rather than the
- * lower-level PCM DMA state: codec-idle transitions can make PCM temporarily
- * appear stopped even though playback is still active. Paused/stopped audio
- * follows the normal deep-poweroff policy. */
+ * controller clock, so flash adapters (SSD mode, CE-ATA) keep this rail
+ * powered while music is actively playing: their FTL/reinitialisation
+ * behaviour after a power cut is adapter-specific, and the file buffer
+ * cannot make a failed wake harmless. A plain HDD is different: standby
+ * between buffer refills is the behaviour the buffering watermark (spinup
+ * time plus anti-skip margin) exists for, and inhibiting it kept the
+ * platter spinning for the whole of every playback session, screen off
+ * included. Use the playback state rather than the lower-level PCM DMA
+ * state: codec-idle transitions can make PCM temporarily appear stopped
+ * even though playback is still active. Paused/stopped audio follows the
+ * normal deep-poweroff policy. */
 static bool ata_deep_poweroff_inhibited(void)
 {
 #if !defined(BOOTLOADER) && \
     defined(CRAZYPOD_IAP_SIMPLE_REMOTE)
-    int status = audio_status();
+    int status;
 
+    if (!ceata && !ata_ssd_mode)
+        return false;
+    status = audio_status();
     return (status & AUDIO_STATUS_PLAY) != 0 &&
            (status & AUDIO_STATUS_PAUSE) == 0;
 #endif
@@ -804,7 +813,13 @@ static int ata_power_up(void)
                 PASS_RC(ata_set_feature(0x42, 0x80), 3, 8); /* Enable lowest noise mode */
         }
 
-        PASS_RC(ata_identify(identify_info), 3, 9); /* Finally, re-read identify info */
+        /*
+         * No second IDENTIFY here: every identify_info word used
+         * after this point (capacity, LBA48, logical sector size,
+         * flush support) is a static capability word already read
+         * by the first ata_identify() above, and this runs twice
+         * per boot (bootloader + firmware) plus on every wake.
+         */
     }
 
     spinup_time = current_tick - spinup_start;
@@ -1178,9 +1193,9 @@ void ata_sleepnow(void)
 
     mutex_lock(&ata_mutex);
 
-    /* Continuous playback owns the storage wake state. Do not even clock-gate
-     * the controller: the file buffer absorbs normal latency, but it cannot
-     * make a failed wake or adapter-specific reinitialization harmless. */
+    /* Flash adapters keep the storage wake state during continuous
+     * playback (see ata_deep_poweroff_inhibited); a plain HDD stands by
+     * here and the next buffer refill spins it up again. */
     if(ata_deep_poweroff_inhibited()) {
         ata_set_active();
         mutex_unlock(&ata_mutex);

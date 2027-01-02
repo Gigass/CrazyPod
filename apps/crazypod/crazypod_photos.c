@@ -91,6 +91,11 @@ static bool photo_storage_suspended;
 static bool photo_lock_suspended;
 static bool photo_route_suspended;
 static bool photo_refresh_pending;
+/* The persisted catalog (and favorites) load deferred
+ * from boot to first entry; refresh_pending stays true
+ * alongside it so the worker is not woken against the
+ * still-empty table. */
+static bool photo_catalog_load_pending;
 static bool photo_cache_initialized;
 static bool photo_wake_queued;
 static struct mutex photo_mutex;
@@ -372,13 +377,12 @@ static void wait_for_photo_idle(void)
         active = photo_worker_decoding;
         mutex_unlock(&photo_mutex);
         if(active)
-            yield();
+            sleep(1);
     } while(active);
 }
 
 void crazypod_photos_init(void)
 {
-    bool catalog_loaded;
     int slot;
 
     memset(thumbnail_slots, 0, sizeof(thumbnail_slots));
@@ -404,8 +408,9 @@ void crazypod_photos_init(void)
                      IF_PRIO(, PRIORITY_BACKGROUND)
                      IF_COP(, CPU)) == 0)
         panicf("photo thread");
-    catalog_loaded = crazypod_photo_catalog_init();
-    photo_refresh_pending = !catalog_loaded;
+    crazypod_photo_catalog_init();
+    photo_catalog_load_pending = true;
+    photo_refresh_pending = true;
 }
 
 void crazypod_photos_refresh(void)
@@ -421,6 +426,7 @@ void crazypod_photos_refresh(void)
         return;
     }
     photo_refresh_pending = false;
+    photo_catalog_load_pending = false;
     photo_suspended = true;
     mutex_unlock(&photo_mutex);
     wait_for_photo_idle();
@@ -443,8 +449,37 @@ void crazypod_photos_refresh(void)
 
 void crazypod_photos_ensure_catalog(void)
 {
+    bool load;
     bool refresh;
 
+    mutex_lock(&photo_mutex);
+    load = !photo_storage_suspended && !photo_lock_suspended &&
+        !photo_route_suspended && photo_catalog_load_pending;
+    if(load)
+        photo_catalog_load_pending = false;
+    mutex_unlock(&photo_mutex);
+    if(load && crazypod_photo_catalog_load()) {
+        bool wake;
+
+        /* First entry after boot: the persisted catalog
+         * was deferred off the boot path and is now
+         * complete, so no directory scan is needed.
+         * Publish it like a refresh does. */
+        mutex_lock(&photo_mutex);
+        photo_refresh_pending = false;
+        photo_suspended =
+            photo_storage_suspended || photo_lock_suspended ||
+            photo_route_suspended;
+        photo_wake_queued = false;
+        ++photo_publish_generation;
+        ++photo_view_publish_generation;
+        crazypod_photo_viewport_reset();
+        wake = !photo_suspended;
+        mutex_unlock(&photo_mutex);
+        if(wake)
+            wake_worker();
+        return;
+    }
     mutex_lock(&photo_mutex);
     refresh = !photo_storage_suspended && !photo_lock_suspended &&
         !photo_route_suspended && photo_refresh_pending;
@@ -469,6 +504,7 @@ void crazypod_photos_resume(void)
     photo_suspended =
         photo_lock_suspended || photo_route_suspended;
     photo_refresh_pending = true;
+    photo_catalog_load_pending = false;
     photo_wake_queued = false;
     mutex_unlock(&photo_mutex);
 }
@@ -523,6 +559,7 @@ void crazypod_photos_invalidate_catalog(void)
 {
     mutex_lock(&photo_mutex);
     photo_refresh_pending = true;
+    photo_catalog_load_pending = false;
     mutex_unlock(&photo_mutex);
     crazypod_photo_catalog_invalidate();
     /* USB storage can change only part of /Pictures. Cache entries already
@@ -534,6 +571,7 @@ void crazypod_photos_note_file_added(void)
 {
     mutex_lock(&photo_mutex);
     photo_refresh_pending = true;
+    photo_catalog_load_pending = false;
     mutex_unlock(&photo_mutex);
     crazypod_photo_catalog_invalidate();
 }

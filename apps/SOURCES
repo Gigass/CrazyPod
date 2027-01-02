@@ -18,6 +18,7 @@ crazypod/video/crazypod_video_catalog.c
 crazypod/video/crazypod_video_poster.c
 crazypod/video/crazypod_video_engine.c
 crazypod/video/crazypod_video_engine_mpeg.c
+crazypod/video/crazypod_mp4_probe.c
 #ifdef SIMULATOR
 crazypod/video/crazypod_video_engine_ffmpeg.c
 #endif
@@ -35,6 +36,7 @@ crazypod/ui/app/crazypod_route_renderer.c
 crazypod/ui/app/crazypod_scene_transition.c
 crazypod/ui/app/crazypod_scene_transition_demo.c
 crazypod/ui/app/crazypod_screen_off_policy.c
+crazypod/ui/app/crazypod_cpu_boost_policy.c
 crazypod/ui/app/crazypod_runtime_services.c
 crazypod/ui/app/crazypod_app_launcher.c
 crazypod/ui/app/crazypod_route_actions.c
@@ -98,17 +100,17 @@ crazypod/miniapps/runtime/crazypod_miniapp_installed_verifier.c
 crazypod/miniapps/crazypod_miniapp_storage.c
 crazypod/crazypod_miniapps.c
 crazypod/crazypod_miniapp_input.c
-crazypod/crazypod_miniapp_font.c
 crazypod/crazypod_notes.c
+crazypod/crazypod_time_sync.c
 crazypod/crazypod_books.c
+crazypod/crazypod_book_image.c
+crazypod/crazypod_png.c
 crazypod/epub/crazypod_epub_html.c
 crazypod/epub/crazypod_epub_navigation.c
 crazypod/epub/crazypod_epub_parser.c
 crazypod/epub/cache/crazypod_epub_cache.c
-crazypod/epub/cache/crazypod_epub_cover_store.c
 crazypod/epub/extraction/crazypod_epub_extraction.c
 crazypod/crazypod_epub.c
-crazypod/crazypod_book_cover.c
 crazypod/crazypod_organizer.c
 crazypod/crazypod_workouts.c
 crazypod/crazypod_state.c
@@ -132,7 +134,6 @@ crazypod/ui/presentation/crazypod_choice_overlay.c
 crazypod/ui/presentation/crazypod_popup_layout.c
 crazypod/ui/presentation/crazypod_popup_motion.c
 crazypod/ui/presentation/crazypod_scene_motion.c
-crazypod/ui/presentation/crazypod_preview_ambient.c
 crazypod/ui/presentation/crazypod_preview_motion.c
 crazypod/ui/presentation/crazypod_overlay_glass.c
 crazypod/ui/presentation/crazypod_screen_corners.c
@@ -155,6 +156,7 @@ crazypod/ui/features/now_playing/crazypod_now_playing_overlay.c
 crazypod/ui/features/books/crazypod_books_feature.c
 crazypod/ui/features/books/crazypod_book_session.c
 crazypod/ui/features/books/crazypod_books_workflow.c
+crazypod/ui/features/books/crazypod_books_catalog_service.c
 crazypod/ui/features/notes/crazypod_notes_feature.c
 crazypod/ui/features/photos/crazypod_photos_feature.c
 crazypod/ui/features/photos/crazypod_photos_runtime.c
@@ -184,9 +186,7 @@ crazypod/ui/shell/crazypod_home_actions.c
 crazypod/ui/shell/crazypod_home_input.c
 crazypod/ui/features/music/crazypod_music_activation.c
 crazypod/ui/features/music/crazypod_music_input.c
-crazypod/ui/features/notes/crazypod_notes_confirmation.c
 crazypod/ui/features/notes/crazypod_notes_input.c
-crazypod/ui/features/books/crazypod_books_confirmation.c
 crazypod/ui/features/books/crazypod_book_reader_input.c
 crazypod/ui/features/organizer/crazypod_organizer_confirmation.c
 crazypod/ui/features/organizer/crazypod_activity_input.c
@@ -196,10 +196,10 @@ crazypod/ui/features/photos/crazypod_photo_screen.c
 crazypod/ui/features/customize/crazypod_wallpaper_crop_screen.c
 crazypod/ui/presentation/crazypod_menu_icon_assets.c
 crazypod/ui/presentation/crazypod_menu_list.c
-crazypod/ui/presentation/crazypod_menu_preview_motion.c
 crazypod/ui/features/now_playing/crazypod_now_presentation.c
 crazypod/ui/features/now_playing/crazypod_now_screen.c
 crazypod/ui/features/books/crazypod_books_screen.c
+crazypod/ui/features/books/crazypod_books_text.c
 crazypod/ui/features/music/crazypod_album_flow_screen.c
 crazypod/ui/features/organizer/crazypod_calendar_screen.c
 crazypod/ui/features/organizer/crazypod_clock_screen.c
@@ -216,7 +216,6 @@ crazypod/ui/shell/crazypod_lock_screen.c
 crazypod/ui/shell/crazypod_power_prompt.c
 crazypod/ui/shell/crazypod_usb_prompt.c
 crazypod/ui/shell/crazypod_system_event.c
-crazypod/ui/presentation/crazypod_corner_masks.c
 crazypod/ui/presentation/crazypod_glass_sampler.c
 crazypod/ui/presentation/crazypod_glass_slots.c
 crazypod/ui/presentation/crazypod_glass_panel.c
@@ -224,11 +223,7 @@ crazypod/ui/presentation/crazypod_hold_feedback.c
 crazypod/ui/presentation/crazypod_empty_state.c
 crazypod/ui/features/photos/crazypod_photos_preview.c
 crazypod/ui/shell/crazypod_extras_preview.c
-crazypod/ui/features/notes/crazypod_notes_preview.c
-crazypod/ui/features/books/crazypod_book_preview_cover.c
-crazypod/ui/features/books/crazypod_books_preview.c
 crazypod/ui/features/organizer/crazypod_utility_preview.c
-crazypod/ui/features/music/crazypod_music_preview_cover.c
 crazypod/ui/features/music/crazypod_music_item_preview.c
 crazypod/crazypod_ui.c
 

@@ -20,7 +20,6 @@ int crazypod_preset_count(void);
 const struct crazypod_preset *crazypod_preset_get(int index);
 bool crazypod_preset_apply(int index);
 int crazypod_preset_save_current(void);
-int crazypod_preset_duplicate(int index);
 bool crazypod_preset_update(int index);
 bool crazypod_preset_rename(int index, const char *name);
 bool crazypod_preset_delete(int index);

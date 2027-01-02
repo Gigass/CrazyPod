@@ -415,8 +415,10 @@ static int host_service_call(
         status[2] = now->tm_min % 10;
         status[3] = level;
 #if CONFIG_CHARGING >= CHARGING_MONITOR
+        /* Same rule as the status bar: charging until the
+         * displayed level reaches 100. */
         status[4] = charge_state > DISCHARGING &&
-                    !charge_complete() ? 1 : 0;
+                    level < 100 ? 1 : 0;
 #else
         status[4] = 0;
 #endif

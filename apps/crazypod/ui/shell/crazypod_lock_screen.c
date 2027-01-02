@@ -12,6 +12,7 @@
 #include "file.h"
 #include "kernel.h"
 #include "lcd.h"
+#include "powermgmt.h"
 #include "system.h"
 #include "timefuncs.h"
 
@@ -43,7 +44,7 @@
 #define MEDIA_PANEL_Y \
     (LCD_HEIGHT - MEDIA_PANEL_HEIGHT - MEDIA_PANEL_BOTTOM_MARGIN)
 #define MEDIA_PANEL_TINT_COLOR 0x11131A
-#define MEDIA_PANEL_TINT_OPA 48
+#define MEDIA_PANEL_TINT_OPA 76
 #define MEDIA_ARTWORK_SIZE 74
 #define MEDIA_ARTWORK_X 12
 #define MEDIA_ARTWORK_Y 10
@@ -116,11 +117,25 @@ struct lock_screen_state {
     bool unlock_pressed;
     bool unlock_button_down;
     long opening_start;
+    long opening_applied_tick;
+    long prewarm_tick;
     long unlock_press_start;
     int progress_percent;
     int date_y;
     int media_artwork_bank;
     bool media_active;
+    bool media_layout_applied;
+    bool media_layout_active;
+    bool prewarm_done;
+    bool media_corners_applied;
+    int media_corner_top_applied;
+    int media_corner_bottom_applied;
+    bool appearance_applied;
+    uint32_t appearance_color_applied;
+    const lv_image_dsc_t *appearance_wallpaper_applied;
+    const lv_image_dsc_t *media_glass_applied;
+    int media_elapsed_second_applied;
+    int media_remaining_second_applied;
     char media_track_path[MAX_PATH];
     const lv_image_dsc_t *media_artwork_descriptor;
     unsigned media_artwork_generation;
@@ -171,7 +186,8 @@ static int smooth_step(int progress)
 
 static void set_hidden(lv_obj_t *object, bool hidden)
 {
-    if(object == NULL)
+    if(object == NULL ||
+       lv_obj_has_flag(object, LV_OBJ_FLAG_HIDDEN) == hidden)
         return;
     if(hidden)
         lv_obj_add_flag(object, LV_OBJ_FLAG_HIDDEN);
@@ -216,6 +232,21 @@ static void refresh_media_corners(void)
        lock_state.media_border[0] == NULL ||
        lock_state.media_border[1] == NULL)
         return;
+    /* Geometry depends only on the two screen radii;
+     * reapplying it on every lock show and appearance
+     * refresh was two dozen LVGL setters plus a panel
+     * invalidate for an unchanged result. */
+    if(lock_state.media_corners_applied &&
+       lock_state.media_corner_top_applied ==
+           media_corner_radius(true) &&
+       lock_state.media_corner_bottom_applied ==
+           media_corner_radius(false))
+        return;
+    lock_state.media_corner_top_applied =
+        media_corner_radius(true);
+    lock_state.media_corner_bottom_applied =
+        media_corner_radius(false);
+    lock_state.media_corners_applied = true;
     for(index = 0; index < 2; ++index) {
         bool top = index == 0;
         int radius = media_corner_radius(top);
@@ -254,7 +285,7 @@ static void refresh_media_corners(void)
     lv_obj_invalidate(lock_state.media_panel);
 }
 
-static void set_media_label_text(
+static bool set_media_label_text(
     lv_obj_t *label, const char *text, unsigned font_size)
 {
     const char *safe_text = text != NULL ? text : "";
@@ -262,13 +293,14 @@ static void set_media_label_text(
 
     if(label == NULL ||
        strcmp(lv_label_get_text(label), resolved_text) == 0)
-        return;
+        return false;
     /* Use the runtime Noto face explicitly: metadata is empty at creation,
      * so a later LVGL-only text update cannot infer that CJK glyphs are
      * required. The same face keeps Latin and CJK tracks metrically stable. */
     lv_obj_set_style_text_font(
         label, crazypod_runtime_font_at_size(font_size), 0);
     lv_label_set_text(label, resolved_text);
+    return true;
 }
 
 static void refresh_media_material(void)
@@ -284,16 +316,21 @@ static void refresh_media_material(void)
            MEDIA_PANEL_TINT_COLOR, MEDIA_PANEL_TINT_OPA))
         glass = crazypod_frosted_lock_media();
     if(glass == NULL) {
+        lock_state.media_glass_applied = NULL;
         set_hidden(lock_state.media_glass[0], true);
         set_hidden(lock_state.media_glass[1], true);
         return;
     }
-    for(index = 0; index < 2; ++index) {
-        lv_image_set_src(lock_state.media_glass[index], glass);
-        lv_obj_set_style_image_opa(
-            lock_state.media_glass[index], LV_OPA_COVER, 0);
-        set_hidden(lock_state.media_glass[index], false);
+    if(glass != lock_state.media_glass_applied) {
+        lock_state.media_glass_applied = glass;
+        for(index = 0; index < 2; ++index) {
+            lv_image_set_src(lock_state.media_glass[index], glass);
+            lv_obj_set_style_image_opa(
+                lock_state.media_glass[index], LV_OPA_COVER, 0);
+        }
     }
+    for(index = 0; index < 2; ++index)
+        set_hidden(lock_state.media_glass[index], false);
     refresh_media_corners();
 }
 
@@ -414,6 +451,8 @@ static void apply_media_layout(bool media_active)
             153 - lv_obj_get_y(lock_state.hint_label));
     }
     layout_lock_row();
+    lock_state.media_layout_applied = true;
+    lock_state.media_layout_active = media_active;
 }
 
 static const lv_image_dsc_t *prepare_media_artwork(
@@ -511,7 +550,13 @@ void crazypod_lock_screen_update_media(
     if(lock_state.root == NULL)
         return;
     if(!active) {
+        if(!lock_state.media_active &&
+           lock_state.media_layout_applied &&
+           !lock_state.media_layout_active)
+            return;
         lock_state.media_active = false;
+        lock_state.media_elapsed_second_applied = -1;
+        lock_state.media_remaining_second_applied = -1;
         lock_state.media_track_path[0] = '\0';
         lock_state.media_artwork_descriptor = NULL;
         lock_state.media_artwork_generation = 0;
@@ -524,30 +569,53 @@ void crazypod_lock_screen_update_media(
     if(!lock_state.media_active)
         refresh_media_material();
     lock_state.media_active = true;
-    apply_media_layout(true);
-    if(snapshot->metadata_ready) {
+    /* Layout and marquee measurement depend only on the
+     * media-active state and the metadata text, so a tick
+     * that only advances playback position skips both. */
+    if(!lock_state.media_layout_applied ||
+       !lock_state.media_layout_active)
+        apply_media_layout(true);
+    if(snapshot->track_path != NULL &&
+       lock_state.media_track_path[0] != '\0' &&
+       strcmp(lock_state.media_track_path,
+              snapshot->track_path) != 0 &&
+       !snapshot->metadata_ready) {
+        /* Track changed but metadata is not ready: do not
+         * keep showing the previous song. */
         set_media_label_text(
-            lock_state.media_title,
-            snapshot->title != NULL && snapshot->title[0] != '\0'
-                ? snapshot->title : CP_TR("Untitled"),
-            MEDIA_TITLE_FONT_SIZE);
+            lock_state.media_title, "", MEDIA_TITLE_FONT_SIZE);
         set_media_label_text(
-            lock_state.media_artist,
-            snapshot->artist != NULL && snapshot->artist[0] != '\0'
-                ? snapshot->artist : CP_TR("Unknown Artist"),
-            MEDIA_ARTIST_FONT_SIZE);
+            lock_state.media_artist, "", MEDIA_ARTIST_FONT_SIZE);
         set_media_label_text(
-            lock_state.media_album, snapshot->album,
-            MEDIA_ALBUM_FONT_SIZE);
-        set_hidden(lock_state.media_album,
-                   snapshot->album == NULL || snapshot->album[0] == '\0');
+            lock_state.media_album, "", MEDIA_ALBUM_FONT_SIZE);
     }
-    crazypod_marquee_configure_centered(
-        lock_state.media_title, true);
-    crazypod_marquee_configure_centered(
-        lock_state.media_artist, true);
-    crazypod_marquee_configure_centered(
-        lock_state.media_album, true);
+    if(snapshot->metadata_ready) {
+        if(set_media_label_text(
+               lock_state.media_title,
+               snapshot->title != NULL &&
+                   snapshot->title[0] != '\0'
+                   ? snapshot->title : CP_TR("Untitled"),
+               MEDIA_TITLE_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_title, true);
+        if(set_media_label_text(
+               lock_state.media_artist,
+               snapshot->artist != NULL &&
+                   snapshot->artist[0] != '\0'
+                   ? snapshot->artist
+                   : CP_TR("Unknown Artist"),
+               MEDIA_ARTIST_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_artist, true);
+        if(set_media_label_text(
+               lock_state.media_album, snapshot->album,
+               MEDIA_ALBUM_FONT_SIZE))
+            crazypod_marquee_configure_centered(
+                lock_state.media_album, true);
+        set_hidden(lock_state.media_album,
+                   snapshot->album == NULL ||
+                   snapshot->album[0] == '\0');
+    }
 
     duration = snapshot->length_ms;
     position = snapshot->elapsed_ms;
@@ -556,27 +624,55 @@ void crazypod_lock_screen_update_media(
     progress_width = duration > 0
         ? (int)((uint64_t)position * MEDIA_PROGRESS_WIDTH / duration)
         : 0;
-    lv_obj_set_width(lock_state.media_progress_fill, progress_width);
-    format_media_time(elapsed, sizeof(elapsed), position);
-    format_media_time(remaining, sizeof(remaining),
-                      duration > position ? duration - position : 0);
-    set_label_text(lock_state.media_elapsed, elapsed);
-    if(duration > 0) {
-        char remaining_text[18];
-
-        snprintf(remaining_text, sizeof(remaining_text), "-%s", remaining);
-        set_label_text(lock_state.media_remaining, remaining_text);
+    if(lv_obj_get_width(lock_state.media_progress_fill) !=
+       progress_width)
+        lv_obj_set_width(
+            lock_state.media_progress_fill, progress_width);
+    /* This runs at 4 Hz; the labels only change once a
+     * second, so format and compare only then. A
+     * duration appearing or vanishing still applies:
+     * it moves the remaining second or the sentinel. */
+    if((int)(position / 1000) !=
+       lock_state.media_elapsed_second_applied) {
+        lock_state.media_elapsed_second_applied =
+            (int)(position / 1000);
+        format_media_time(elapsed, sizeof(elapsed), position);
+        set_label_text(lock_state.media_elapsed, elapsed);
     }
-    else {
-        set_label_text(lock_state.media_remaining, "--:--");
+    {
+        int remaining_second = duration > 0
+            ? (int)((duration > position
+                         ? duration - position : 0) / 1000)
+            : -2;
+
+        if(remaining_second !=
+           lock_state.media_remaining_second_applied) {
+            lock_state.media_remaining_second_applied =
+                remaining_second;
+            if(duration > 0) {
+                char remaining_text[18];
+
+                format_media_time(
+                    remaining, sizeof(remaining),
+                    duration > position ? duration - position : 0);
+                snprintf(remaining_text, sizeof(remaining_text),
+                         "-%s", remaining);
+                set_label_text(
+                    lock_state.media_remaining, remaining_text);
+            }
+            else {
+                set_label_text(
+                    lock_state.media_remaining, "--:--");
+            }
+        }
     }
     update_media_artwork(snapshot);
     set_hidden(
         lock_state.media_artwork_symbol,
         lock_state.media_has_artwork || !snapshot->playing);
     set_hidden(lock_state.media_pause_overlay, snapshot->playing);
-    if(lock_state.locked)
-        lv_obj_invalidate(lock_state.root);
+    /* Changed objects invalidate their own area; a whole
+     * root invalidate would repaint the wallpaper at 4 Hz. */
 }
 
 void crazypod_lock_screen_refresh_clock(void)
@@ -604,15 +700,21 @@ void crazypod_lock_screen_refresh_clock(void)
     month = now->tm_mon >= 0 && now->tm_mon < 12
         ? now->tm_mon : 0;
     snprintf(time_text, sizeof(time_text), CP_FMT("%02d:%02d"),
-             now->tm_hour, now->tm_min);
+             now->tm_hour < 0 ? 0 : now->tm_hour > 23 ? 23 : now->tm_hour,
+             now->tm_min < 0 ? 0 : now->tm_min > 59 ? 59 : now->tm_min);
     snprintf(date_text, sizeof(date_text), "%s  \xE2\x80\xA2  %s %d",
              crazypod_l10n_text(days[weekday]),
-             crazypod_l10n_text(months[month]), now->tm_mday);
+             crazypod_l10n_text(months[month]),
+             now->tm_mday < 1 ? 1 : now->tm_mday > 31 ? 31 : now->tm_mday);
     if(strcmp(lv_label_get_text(lock_state.time_label), time_text) != 0)
         CP_LV_LABEL_SET_TEXT(lock_state.time_label, time_text);
-    if(strcmp(lv_label_get_text(lock_state.date_label), date_text) != 0)
+    if(strcmp(lv_label_get_text(lock_state.date_label), date_text) != 0) {
         CP_LV_LABEL_SET_TEXT(lock_state.date_label, date_text);
-    layout_lock_row();
+        /* The lock row geometry depends on the date text
+         * width and the media layout, both of which call
+         * layout_lock_row() when they change. */
+        layout_lock_row();
+    }
 }
 
 void crazypod_lock_screen_refresh_appearance(void)
@@ -624,7 +726,16 @@ void crazypod_lock_screen_refresh_appearance(void)
     if(lock_state.root == NULL)
         return;
     appearance = crazypod_appearance_get();
-    if(appearance->lock_wallpaper[0] != '\0') {
+    /* Fetching the wallpaper loads it (custom store read
+     * or the 300 KB default BMP). The lock screen is
+     * created hidden at boot and refreshed on appearance
+     * changes while unlocked, so only fetch when locked;
+     * crazypod_lock_screen_show() refreshes again before
+     * unhiding, which is when the pixels are needed. */
+    if(!lock_state.locked) {
+        color = crazypod_appearance_lock_color();
+    }
+    else if(appearance->lock_wallpaper[0] != '\0') {
         wallpaper = crazypod_custom_lock_wallpaper();
         color = crazypod_appearance_lock_color();
     }
@@ -635,17 +746,35 @@ void crazypod_lock_screen_refresh_appearance(void)
     else {
         color = crazypod_appearance_lock_color();
     }
-    lv_obj_set_style_bg_color(
-        lock_state.root, lv_color_hex(color), 0);
+    /* Skip setters whose value is already applied:
+     * each one invalidates its object, and show()
+     * refreshes appearance on every lock even when
+     * nothing changed. The root invalidate below stays:
+     * callers rely on it to repaint the lock frame. */
+    if(!lock_state.appearance_applied ||
+       lock_state.appearance_color_applied != color) {
+        lock_state.appearance_color_applied = color;
+        lv_obj_set_style_bg_color(
+            lock_state.root, lv_color_hex(color), 0);
+    }
     if(wallpaper != NULL) {
-        lv_image_set_src(lock_state.wallpaper, wallpaper);
-        lv_obj_remove_flag(lock_state.wallpaper, LV_OBJ_FLAG_HIDDEN);
+        if(lock_state.appearance_wallpaper_applied != wallpaper) {
+            lock_state.appearance_wallpaper_applied = wallpaper;
+            lv_image_set_src(lock_state.wallpaper, wallpaper);
+        }
+        set_hidden(lock_state.wallpaper, false);
     }
-    else {
-        lv_obj_add_flag(lock_state.wallpaper, LV_OBJ_FLAG_HIDDEN);
+    else if(lock_state.locked) {
+        /* Unlocked, wallpaper is NULL only because it
+         * was not fetched; keep the applied descriptor
+         * so the next show can skip set_src when the
+         * lock wallpaper did not change. */
+        lock_state.appearance_wallpaper_applied = NULL;
+        set_hidden(lock_state.wallpaper, true);
     }
+    lock_state.appearance_applied = true;
     refresh_media_corners();
-    if(lock_state.media_active)
+    if(lock_state.media_active && lock_state.locked)
         refresh_media_material();
     lv_obj_invalidate(lock_state.root);
 }
@@ -659,35 +788,68 @@ static void refresh_progress(void)
     int fill_width = 1 +
         (max_fill_width - 1) *
         lock_state.progress_percent / 100;
+    bool changed = false;
 
-    lv_obj_set_style_bg_opa(
-        lock_state.hint_progress,
-        active ? 226 : LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_opa(
-        lock_state.hint_progress,
-        active ? 45 : LV_OPA_TRANSP, 0);
+    /* This runs on every progress percent of the unlock
+     * hold; LVGL setters invalidate even when the value
+     * is unchanged, so only write what moved. The track
+     * opacity and shackle pose are constant while active
+     * and the icon scale steps every ~8 percent. */
+    if(lv_obj_get_style_bg_opa(
+           lock_state.hint_progress, LV_PART_MAIN) !=
+       (active ? 226 : LV_OPA_TRANSP)) {
+        lv_obj_set_style_bg_opa(
+            lock_state.hint_progress,
+            active ? 226 : LV_OPA_TRANSP, 0);
+        changed = true;
+    }
+    if(lv_obj_get_style_border_opa(
+           lock_state.hint_progress, LV_PART_MAIN) !=
+       (active ? 45 : LV_OPA_TRANSP)) {
+        lv_obj_set_style_border_opa(
+            lock_state.hint_progress,
+            active ? 45 : LV_OPA_TRANSP, 0);
+        changed = true;
+    }
     set_hidden(lock_state.hint_progress_fill, !active);
-    lv_obj_set_width(lock_state.hint_progress_fill, fill_width);
+    if(lv_obj_get_width(lock_state.hint_progress_fill) !=
+       fill_width) {
+        lv_obj_set_width(
+            lock_state.hint_progress_fill, fill_width);
+        changed = true;
+    }
     if(lock_state.progress_surface != NULL) {
         set_hidden(lock_state.progress_surface, false);
         if(active)
             lv_obj_move_foreground(lock_state.progress_surface);
-        lv_obj_invalidate(lock_state.progress_surface);
+        if(changed)
+            lv_obj_invalidate(lock_state.progress_surface);
     }
     if(lock_state.hint_label == NULL)
         return;
     set_hidden(lock_state.hint_label, false);
     if(!lock_state.opening && lock_state.icon_shackle != NULL) {
-        lv_obj_set_pos(
-            lock_state.icon_shackle,
-            LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
-        lv_obj_set_style_transform_rotation(
-            lock_state.icon_shackle, 0, 0);
+        if(lv_obj_get_x(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_X ||
+           lv_obj_get_y(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_Y)
+            lv_obj_set_pos(
+                lock_state.icon_shackle,
+                LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
+        if(lv_obj_get_style_transform_rotation(
+               lock_state.icon_shackle, LV_PART_MAIN) != 0)
+            lv_obj_set_style_transform_rotation(
+                lock_state.icon_shackle, 0, 0);
     }
-    if(!lock_state.opening && lock_state.icon != NULL)
-        lv_obj_set_style_transform_scale(
-            lock_state.icon,
-            256 - lock_state.progress_percent * 12 / 100, 0);
+    if(!lock_state.opening && lock_state.icon != NULL) {
+        int scale =
+            256 - lock_state.progress_percent * 12 / 100;
+
+        if(lv_obj_get_style_transform_scale_x(
+               lock_state.icon, LV_PART_MAIN) != scale)
+            lv_obj_set_style_transform_scale(
+                lock_state.icon, scale, 0);
+    }
 }
 
 #ifdef SIMULATOR
@@ -705,20 +867,35 @@ void crazypod_lock_screen_simulator_set_progress(int progress)
 static void reset_unlock(void)
 {
     lock_state.opening = false;
+    lock_state.opening_applied_tick = -1;
     lock_state.unlock_pressed = false;
     lock_state.unlock_button_down = false;
     lock_state.unlock_press_start = 0;
     lock_state.progress_percent = 0;
+    /* Guarded like refresh_progress(): reset runs on
+     * every wake and lock show, usually with the pose
+     * already reset, and each setter invalidates. */
     if(lock_state.icon_shackle != NULL) {
-        lv_obj_set_pos(
-            lock_state.icon_shackle,
-            LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
-        lv_obj_set_style_transform_rotation(
-            lock_state.icon_shackle, 0, 0);
+        if(lv_obj_get_x(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_X ||
+           lv_obj_get_y(lock_state.icon_shackle) !=
+               LOCK_SHACKLE_Y)
+            lv_obj_set_pos(
+                lock_state.icon_shackle,
+                LOCK_SHACKLE_X, LOCK_SHACKLE_Y);
+        if(lv_obj_get_style_transform_rotation(
+               lock_state.icon_shackle, LV_PART_MAIN) != 0)
+            lv_obj_set_style_transform_rotation(
+                lock_state.icon_shackle, 0, 0);
     }
-    if(lock_state.icon != NULL)
+    if(lock_state.icon != NULL &&
+       lv_obj_get_style_transform_scale_x(
+           lock_state.icon, LV_PART_MAIN) != 256)
         lv_obj_set_style_transform_scale(lock_state.icon, 256, 0);
-    if(lock_state.progress_surface != NULL)
+    if(lock_state.progress_surface != NULL &&
+       lv_obj_get_style_opa(
+           lock_state.progress_surface, LV_PART_MAIN) !=
+           LV_OPA_COVER)
         lv_obj_set_style_opa(
             lock_state.progress_surface, LV_OPA_COVER, 0);
     refresh_progress();
@@ -732,6 +909,12 @@ void crazypod_lock_screen_show(bool turn_display_off)
        lock_state.callbacks.lock_inhibited())
         return;
     lock_state.locked = true;
+    lock_state.prewarm_done = false;
+    /* Locked and put away must not idle-poweroff; the low
+     * battery force shutdown in powermgmt is unaffected. */
+    powermgmt_set_idle_poweroff_inhibited(true);
+    if(lock_state.callbacks.lock_shown != NULL)
+        lock_state.callbacks.lock_shown();
 #ifdef HAVE_WHEEL_POSITION
     wheel_set_backlight_on_touch(false);
     wheel_send_events(true);
@@ -761,6 +944,8 @@ static void finish_unlock(bool animate_transition)
         lock_state.callbacks.begin_unlock_transition();
 
     lock_state.locked = false;
+    powermgmt_set_idle_poweroff_inhibited(false);
+    powermgmt_set_deep_idle(false);
 #ifdef HAVE_WHEEL_POSITION
     wheel_set_backlight_on_touch(true);
 #endif
@@ -789,8 +974,10 @@ void crazypod_lock_screen_process(void)
     lock_state.backlight_off_generation = off_generation;
     if(went_off) {
         if(!lock_state.locked &&
-           lock_state.callbacks.lock_inhibited != NULL &&
-           lock_state.callbacks.lock_inhibited()) {
+           ((lock_state.callbacks.lock_inhibited != NULL &&
+             lock_state.callbacks.lock_inhibited()) ||
+            (lock_state.callbacks.auto_lock_inhibited != NULL &&
+             lock_state.callbacks.auto_lock_inhibited()))) {
             backlight_on();
             lock_state.backlight_was_on = true;
             lock_state.backlight_off_generation =
@@ -819,6 +1006,50 @@ void crazypod_lock_screen_process(void)
     if(!lock_state.locked)
         return;
 
+    /* The lock frame is already presented and static:
+     * spend a small idle slice prewarming the desktop
+     * behind it (icon reads and scaling), so the first
+     * unlock and scroll do not pay that disk work inside
+     * the transition. This runs only after the lock
+     * screen is up, so boot-to-lock time is unchanged,
+     * It keeps running through the unlock hold: that
+     * 500 ms is otherwise idle, the hold timer is
+     * tick-based so a slow icon read cannot delay the
+     * unlock, and unlocking straight after boot then
+     * still finds its icons warm instead of reading
+     * them synchronously in the transition. It stops
+     * for the opening animation itself.
+     * One icon is a 100 KB read plus scaling; the tick
+     * budget keeps a slow disk from delaying input or
+     * the clock by more than a few ticks per slice. */
+    /* process() runs up to three times per main-loop
+     * iteration; one slice per tick keeps a cold icon
+     * read from being charged to the same hold frame
+     * three times over. */
+    if(backlight_is_on && !lock_state.opening &&
+       !lock_state.prewarm_done &&
+       lock_state.prewarm_tick != current_tick &&
+       lock_state.callbacks.prewarm_desktop != NULL) {
+        long slice_start = current_tick;
+        int steps = 0;
+
+        lock_state.prewarm_tick = current_tick;
+        while(steps < 3 &&
+              current_tick - slice_start < 2) {
+            ++steps;
+            if(!lock_state.callbacks.prewarm_desktop()) {
+                /* Every icon is warm. Stop asking: this
+                 * ran once per tick for as long as the
+                 * lock screen stayed lit. Selection and
+                 * tile size cannot change while locked,
+                 * and show() re-arms it for the next
+                 * lock. */
+                lock_state.prewarm_done = true;
+                break;
+            }
+        }
+    }
+
     if(lock_state.unlock_pressed && !lock_state.opening) {
         long elapsed = current_tick - lock_state.unlock_press_start;
         int progress;
@@ -842,6 +1073,7 @@ void crazypod_lock_screen_process(void)
             lock_state.unlock_pressed = false;
             lock_state.opening = true;
             lock_state.opening_start = current_tick;
+            lock_state.opening_applied_tick = -1;
             lock_state.progress_percent = 100;
             refresh_progress();
         }
@@ -861,6 +1093,14 @@ void crazypod_lock_screen_process(void)
             finish_unlock(false);
             return;
         }
+        /* process() runs up to three times per main-loop
+         * iteration at the same tick; the transform and
+         * opacity setters invalidate even for unchanged
+         * values, so apply each tick's pose once. */
+        if(lock_state.opening_applied_tick == current_tick &&
+           elapsed < UNLOCK_OPEN_TICKS)
+            return;
+        lock_state.opening_applied_tick = current_tick;
         raw = clamp_progress(
             (int)(elapsed * 1024 / UNLOCK_OPEN_TICKS));
         lift = ease_out(clamp_progress(raw * 5 / 2));
@@ -982,6 +1222,8 @@ lv_obj_t *crazypod_lock_screen_create(
     int index;
 
     lock_state = (struct lock_screen_state){0};
+    lock_state.media_elapsed_second_applied = -1;
+    lock_state.media_remaining_second_applied = -1;
     if(callbacks != NULL)
         lock_state.callbacks = *callbacks;
     lock_state.root = lv_obj_create(parent);
@@ -1008,8 +1250,10 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.date_label = make_label(
         lock_state.root, "",
         crazypod_runtime_font_at_size_weight(10, 700),
-        COLOR_WHITE, 225);
+        COLOR_WHITE, LV_OPA_COVER);
     lv_obj_set_width(lock_state.date_label, LCD_WIDTH);
+    lv_label_set_long_mode(
+        lock_state.date_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(
         lock_state.date_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_transform_pivot_x(
@@ -1115,7 +1359,7 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.media_album = make_label(
         lock_state.media_panel, "",
         crazypod_runtime_font_at_size(MEDIA_ALBUM_FONT_SIZE),
-        0xD4E2EA, 205);
+        0xD4E2EA, 232);
     lv_obj_set_pos(lock_state.media_album, MEDIA_TEXT_X, 51);
     lv_obj_set_size(lock_state.media_album, MEDIA_TEXT_WIDTH, 14);
     crazypod_marquee_configure_centered(
@@ -1124,18 +1368,18 @@ lv_obj_t *crazypod_lock_screen_create(
     progress_track = make_box(
         lock_state.media_panel, MEDIA_TEXT_X, 69,
         MEDIA_PROGRESS_WIDTH, 3, LV_RADIUS_CIRCLE,
-        COLOR_WHITE, 70);
+        COLOR_WHITE, 105);
     lock_state.media_progress_fill = make_box(
         progress_track, 0, 0, 0, 3,
         LV_RADIUS_CIRCLE, COLOR_CYAN, LV_OPA_COVER);
     lock_state.media_elapsed = make_label(
         lock_state.media_panel, "0:00", &lv_font_montserrat_8,
-        COLOR_WHITE, 210);
+        COLOR_WHITE, 238);
     lv_obj_set_pos(lock_state.media_elapsed, MEDIA_TEXT_X, 75);
     lv_obj_set_width(lock_state.media_elapsed, 58);
     lock_state.media_remaining = make_label(
         lock_state.media_panel, "--:--", &lv_font_montserrat_8,
-        COLOR_WHITE, 210);
+        COLOR_WHITE, 238);
     lv_obj_set_pos(
         lock_state.media_remaining,
         MEDIA_TEXT_X + MEDIA_PROGRESS_WIDTH - 50, 75);
@@ -1210,14 +1454,16 @@ lv_obj_t *crazypod_lock_screen_create(
     lock_state.hint_label = make_label(
         lock_state.hint_progress, "",
         crazypod_runtime_font_at_size_weight(8, 700),
-        COLOR_WHITE, 220);
-    lv_label_set_text(
+        COLOR_WHITE, LV_OPA_COVER);
+    CP_LV_LABEL_SET_TEXT(
         lock_state.hint_label, CP_TR("Hold Center to Unlock"));
     lv_obj_set_size(
         lock_state.hint_label,
         UNLOCK_FEEDBACK_WIDTH - 2 * UNLOCK_FEEDBACK_INSET,
         lv_font_get_line_height(
             crazypod_runtime_font_at_size_weight(8, 700)));
+    lv_label_set_long_mode(
+        lock_state.hint_label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_style_text_align(
         lock_state.hint_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(

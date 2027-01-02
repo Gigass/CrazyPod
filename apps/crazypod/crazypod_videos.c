@@ -16,6 +16,7 @@
 #endif
 
 #include "audio.h"
+#include "backlight.h"
 #include "bmp.h"
 #include "buflib.h"
 #include "button.h"
@@ -80,6 +81,10 @@ static bool videos_storage_suspended;
 static bool videos_lock_suspended;
 static bool videos_route_suspended;
 static bool videos_refresh_pending;
+/* The persisted catalog load deferred from boot to
+ * first entry; refresh_pending stays true alongside it
+ * so posters are not resumed against the empty table. */
+static bool videos_catalog_load_pending;
 static struct mutex video_controls_mutex;
 
 static struct {
@@ -283,10 +288,21 @@ static void draw_video_controls(
     crazypod_video_engine_redraw();
 }
 
+static const char *video_transient_message;
+static long video_transient_until;
+
 static void reveal_video_controls(
     const struct crazypod_video_catalog_entry *video,
     bool paused, const char *message, long *hide_tick)
 {
+    if(message != NULL) {
+        /* The periodic control redraw runs every 250 ms
+         * and used to replace the message with NULL, so
+         * RESUMED / seek / volume hints only flashed.
+         * Keep each message for 1.5 s. */
+        video_transient_message = message;
+        video_transient_until = current_tick + HZ * 3 / 2;
+    }
     draw_video_controls(video, paused, message);
     *hide_tick = current_tick + CRAZYPOD_VIDEO_CONTROLS_TIMEOUT;
 }
@@ -366,8 +382,6 @@ static uint32_t seek_target_ms(int direction)
 
 void crazypod_videos_init(void)
 {
-    bool catalog_loaded;
-
     mutex_init(&video_controls_mutex);
     crazypod_video_engine_set_host(&video_session_host);
     videos_storage_suspended = false;
@@ -375,8 +389,9 @@ void crazypod_videos_init(void)
     videos_route_suspended = true;
     crazypod_video_poster_init();
     crazypod_video_poster_suspend();
-    catalog_loaded = crazypod_video_catalog_init();
-    videos_refresh_pending = !catalog_loaded;
+    crazypod_video_catalog_init();
+    videos_catalog_load_pending = true;
+    videos_refresh_pending = true;
 }
 
 void crazypod_videos_refresh(void)
@@ -387,6 +402,7 @@ void crazypod_videos_refresh(void)
         return;
     }
     videos_refresh_pending = false;
+    videos_catalog_load_pending = false;
     crazypod_video_poster_suspend();
     crazypod_video_catalog_refresh();
     crazypod_video_poster_reset();
@@ -394,10 +410,21 @@ void crazypod_videos_refresh(void)
 
 void crazypod_videos_ensure_catalog(void)
 {
-    if(videos_refresh_pending &&
-       !videos_storage_suspended &&
-       !videos_lock_suspended &&
-       !videos_route_suspended)
+    if(videos_storage_suspended || videos_lock_suspended ||
+       videos_route_suspended)
+        return;
+    if(videos_catalog_load_pending) {
+        videos_catalog_load_pending = false;
+        /* First entry after boot: complete the deferred
+         * persisted-catalog load synchronously; only a
+         * missing or invalid catalog needs the scan. */
+        if(crazypod_video_catalog_load()) {
+            videos_refresh_pending = false;
+            crazypod_video_poster_resume();
+            return;
+        }
+    }
+    if(videos_refresh_pending)
         crazypod_videos_refresh();
 }
 
@@ -411,6 +438,7 @@ void crazypod_videos_resume(void)
 {
     videos_storage_suspended = false;
     videos_refresh_pending = true;
+    videos_catalog_load_pending = false;
 }
 
 void crazypod_videos_set_lock_suspended(bool suspended)
@@ -446,6 +474,7 @@ void crazypod_videos_set_route_suspended(bool suspended)
 void crazypod_videos_invalidate_catalog(void)
 {
     videos_refresh_pending = true;
+    videos_catalog_load_pending = false;
     crazypod_video_catalog_invalidate();
 }
 
@@ -553,12 +582,17 @@ enum crazypod_video_result crazypod_video_play(int index)
     unsigned long resume_elapsed = 0;
     unsigned long resume_offset = 0;
     bool paused = false;
+    /* cpu_boost is reference counted: track this session's
+     * hold so pause can release it and cleanup never
+     * releases a hold it does not own. */
+    bool cpu_boosted = false;
     bool clock_checked = false;
     bool clock_stalled = false;
     bool completed = false;
     bool repost_system_event = false;
     bool controls_visible = true;
     long controls_hide_tick = 0;
+    long backlight_keepalive_due_tick = 0;
     const char *screenshot_message = NULL;
     long screenshot_message_until = 0;
     int system_event = 0;
@@ -616,6 +650,7 @@ enum crazypod_video_result crazypod_video_play(int index)
     audio_hard_stop();
     crazypod_audio_reserve_release();
     cpu_boost(true);
+    cpu_boosted = true;
     lcd_clear_display();
     lcd_update();
 
@@ -680,6 +715,13 @@ enum crazypod_video_result crazypod_video_play(int index)
             const char *message =
                 clock_stalled ? CP_TR("CLOCK STALLED") : NULL;
 
+            if(video_transient_message != NULL) {
+                if(TIME_BEFORE(
+                       current_tick, video_transient_until))
+                    message = video_transient_message;
+                else
+                    video_transient_message = NULL;
+            }
             if(screenshot_message != NULL) {
                 if(TIME_BEFORE(
                        current_tick,
@@ -699,8 +741,42 @@ enum crazypod_video_result crazypod_video_play(int index)
             break;
         }
 #endif
+        /* Paused: block for a key with a one-second timeout
+         * instead of waking twenty times a second. The
+         * timeout wake still refreshes the poweroff timer
+         * and redraws expired control messages above, so
+         * paused playback neither powers off nor goes stale;
+         * only the wake rate and the CPU boost change. */
         reset_poweroff_timer();
-        button = button_get_w_tmo(HZ / 20);
+        /* Watching a video must not auto-screen-off.
+         * Playback is a synchronous loop, so the route
+         * keepalive never runs here; restart the
+         * backlight countdown at a quarter of the
+         * timeout while actually playing. Paused
+         * playback follows the normal timeout, and a
+         * zero/negative timeout (always-on, hold-switch
+         * always-off) is not fought. */
+        if(!paused && is_backlight_on(true)) {
+            int timeout_ticks =
+                backlight_get_current_timeout();
+            int interval = timeout_ticks > 4
+                ? timeout_ticks / 4
+                : (timeout_ticks > 0 ? 1 : 0);
+
+            if(interval > 0 &&
+               (backlight_keepalive_due_tick == 0 ||
+                !TIME_BEFORE(current_tick,
+                             backlight_keepalive_due_tick) ||
+                backlight_keepalive_due_tick -
+                        current_tick > interval)) {
+                backlight_on();
+                backlight_keepalive_due_tick =
+                    current_tick + interval;
+            }
+        }
+        else
+            backlight_keepalive_due_tick = 0;
+        button = button_get_w_tmo(paused ? HZ : HZ / 20);
         if(button == BUTTON_NONE)
             continue;
         if(button == SYS_USB_CONNECTED ||
@@ -739,8 +815,26 @@ enum crazypod_video_result crazypod_video_play(int index)
         if(base == BUTTON_MENU && (button & BUTTON_REL)) {
             break;
         }
+        if(base == BUTTON_SELECT && (button & BUTTON_REL)) {
+            /* SELECT used to do nothing at all. Toggle the
+             * control layer so it also serves as the way to
+             * bring controls back. */
+            if(controls_visible && !paused) {
+                hide_video_controls();
+                controls_visible = false;
+            }
+            else {
+                reveal_video_controls(
+                    video, paused, NULL, &controls_hide_tick);
+                controls_visible = true;
+                last_draw_tick = current_tick;
+            }
+            continue;
+        }
         if(base == BUTTON_PLAY && (button & BUTTON_REL)) {
             if(paused) {
+                cpu_boost(true);
+                cpu_boosted = true;
                 crazypod_video_engine_resume();
                 paused = false;
                 clock_check_time =
@@ -754,6 +848,8 @@ enum crazypod_video_result crazypod_video_play(int index)
             else {
                 crazypod_video_engine_pause();
                 paused = true;
+                cpu_boost(false);
+                cpu_boosted = false;
             }
             reveal_video_controls(
                 video, paused, NULL, &controls_hide_tick);
@@ -765,7 +861,13 @@ enum crazypod_video_result crazypod_video_play(int index)
             uint32_t target =
                 seek_target_ms(base == BUTTON_RIGHT ? 1 : -1);
 
+            /* Seeking while paused still parses and reads
+             * the disk; boost for the seek only. */
+            if(!cpu_boosted)
+                cpu_boost(true);
             crazypod_video_engine_seek(target);
+            if(!cpu_boosted)
+                cpu_boost(false);
             clock_check_time =
                 crazypod_video_engine_position_ms();
             clock_check_tick =
@@ -824,14 +926,22 @@ cleanup:
     else
         crazypod_video_engine_close();
     video_engine_release_audio_buffer();
-    if(!crazypod_audio_reserve_acquire())
-        panicf("audio reserve after video");
+    if(!crazypod_audio_reserve_acquire()) {
+        int attempt;
+
+        /* Degrade instead of panicking: retry briefly,
+         * then return to the UI without the reserve. */
+        for(attempt = 0; attempt < 10 &&
+             !crazypod_audio_reserve_acquire(); ++attempt)
+            sleep(1);
+    }
     if(!engine_started && resume_audio) {
         audio_play(resume_elapsed, resume_offset);
         if(resume_paused)
             audio_pause();
     }
-    cpu_boost(false);
+    if(cpu_boosted)
+        cpu_boost(false);
     button_clear_queue();
     if(repost_system_event)
         button_queue_post(system_event, system_event_data);
@@ -842,11 +952,6 @@ cleanup:
         crazypod_video_poster_resume();
     last_video_result = result;
     return result;
-}
-
-enum crazypod_video_result crazypod_video_last_result(void)
-{
-    return last_video_result;
 }
 
 const char *crazypod_video_result_message(

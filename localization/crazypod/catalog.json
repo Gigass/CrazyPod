@@ -16,11 +16,6 @@
         "apps/crazypod/ui/features/books/crazypod_books_screen.c:140"
       ]
     },
-    "%.89s Copy": {
-      "locations": [
-        "apps/crazypod/crazypod_notes.c:439"
-      ]
-    },
     "%02d     %02u:%02u.%02u": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_clock_screen.c:206"
@@ -75,11 +70,6 @@
         "apps/crazypod/ui/features/photos/crazypod_photo_screen.c:245"
       ]
     },
-    "%d / %d  ·  Center: Actions": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:164"
-      ]
-    },
     "%d / %d albums": {
       "locations": [
         "apps/crazypod/ui/features/music/crazypod_music_library.c:272",
@@ -129,11 +119,6 @@
     "%d match%s": {
       "locations": [
         "apps/crazypod/ui/features/music/crazypod_search_screen.c:150"
-      ]
-    },
-    "%d matching note%s": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:96"
       ]
     },
     "%d min": {
@@ -262,6 +247,13 @@
         "apps/crazypod/ui/presentation/crazypod_choice_overlay.c:155"
       ],
       "keepEnglish": true
+    },
+    "%s · %ds": {
+      "keepEnglish": true,
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:130",
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:360"
+      ]
     },
     "%s · %s": {
       "locations": [
@@ -415,6 +407,16 @@
     "ADD EVENT": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:167"
+      ]
+    },
+    "Add playlist files to /Playlists.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:164"
+      ]
+    },
+    "Add TXT or MD files to /Notes.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:140"
       ]
     },
     "ALBUM": {
@@ -679,11 +681,6 @@
         "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:114"
       ]
     },
-    "BODY": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:81"
-      ]
-    },
     "BOOK": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_book_preview_cover.c:112",
@@ -699,6 +696,16 @@
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_feature.c:96",
         "apps/crazypod/ui/features/books/crazypod_books_screen.c:133"
+      ]
+    },
+    "Bookmark removed": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:547"
+      ]
+    },
+    "Bookmark saved": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:548"
       ]
     },
     "BOOKMARKS": {
@@ -771,6 +778,11 @@
         "apps/crazypod/crazypod_presets.c:257"
       ],
       "keepEnglish": true
+    },
+    "Blank page": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_screen.c:113"
+      ]
     },
     "Blue": {
       "locations": [
@@ -1161,14 +1173,9 @@
         "apps/crazypod/ui/shell/crazypod_app_catalog.c"
       ]
     },
-    "Continue": {
+    "Continue Reading": {
       "locations": [
-        "apps/crazypod/ui/features/books/crazypod_books_feature.c:127"
-      ]
-    },
-    "Continue Draft": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:140"
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:353"
       ]
     },
     "Controls": {
@@ -1277,13 +1284,6 @@
         "apps/crazypod/ui/features/customize/crazypod_wallpaper_crop_screen.c:80"
       ]
     },
-    "CrazyPod": {
-      "locations": [
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:65",
-        "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:68"
-      ],
-      "keepEnglish": true
-    },
     "Create a local event": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_utility_preview.c:182"
@@ -1344,6 +1344,13 @@
         "apps/crazypod/ui/shell/crazypod_lock_screen.c:87"
       ]
     },
+    "DELETE": {
+      "locations": [
+        "apps/crazypod/miniapps/runtime/crazypod_miniapp_text_prompt_service.c:66",
+        "apps/crazypod/ui/features/photos/crazypod_photo_screen.c:157",
+        "apps/crazypod/ui/features/photos/crazypod_photos_feature.c:69"
+      ]
+    },
     "DELETE BOOK": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_feature.c:90"
@@ -1354,24 +1361,9 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:175"
       ]
     },
-    "DELETE NOTE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:116"
-      ]
-    },
     "DELETE WORKOUT": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:154"
-      ]
-    },
-    "DELETED": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:112"
-      ]
-    },
-    "DELETED NOTE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:114"
       ]
     },
     "DETAILS": {
@@ -1382,11 +1374,6 @@
     "DEVICE TIME": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_clock_screen.c:117"
-      ]
-    },
-    "DISCARD DRAFT": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:98"
       ]
     },
     "DISPLAY": {
@@ -1454,16 +1441,6 @@
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:144"
       ]
     },
-    "Deleted Is Empty": {
-      "locations": [
-        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:145"
-      ]
-    },
-    "Deleted notes can be restored from here.": {
-      "locations": [
-        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:146"
-      ]
-    },
     "Details": {
       "locations": [
         "apps/crazypod/ui/features/customize/crazypod_customize_catalog.c:13"
@@ -1472,11 +1449,6 @@
     "Device local time": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_utility_preview.c:154"
-      ]
-    },
-    "Discard": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:159"
       ]
     },
     "Display": {
@@ -1494,9 +1466,9 @@
         "apps/crazypod/ui/features/settings/crazypod_settings_feature.c:102"
       ]
     },
-    "Duplicate": {
+    "Draft": {
       "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:183"
+        "apps/crazypod/crazypod_notes.c:620"
       ]
     },
     "E": {
@@ -1513,29 +1485,14 @@
         "apps/crazypod/ui/features/settings/crazypod_eq_studio_screen.c:78"
       ]
     },
-    "EDIT BODY": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:94"
-      ]
-    },
     "EDIT EVENT": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:167"
       ]
     },
-    "EDIT NOTE": {
+    "Empty Playlist": {
       "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:50"
-      ]
-    },
-    "EDIT TITLE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:94"
-      ]
-    },
-    "EMPTY DELETED": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:120"
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:168"
       ]
     },
     "END WORKOUT": {
@@ -1562,11 +1519,6 @@
     "EQ, tone and balance": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_settings_model.c:109"
-      ]
-    },
-    "ERASE NOTE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:118"
       ]
     },
     "EVENT": {
@@ -1619,16 +1571,6 @@
     "Emerald": {
       "locations": [
         "apps/crazypod/crazypod_appearance.c:85"
-      ]
-    },
-    "Empty Deleted": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:189"
-      ]
-    },
-    "Empty body": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:89"
       ]
     },
     "End Now": {
@@ -1820,6 +1762,12 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:66"
       ]
     },
+    "Game Boy / Game Boy Color": {
+      "keepEnglish": true,
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapps_feature.c:157"
+      ]
+    },
     "GLOW": {
       "locations": [
         "apps/crazypod/ui/features/customize/crazypod_customize_catalog.c:229"
@@ -1880,11 +1828,6 @@
         "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:123"
       ]
     },
-    "Hidden from Main Menu": {
-      "locations": [
-        "apps/crazypod/ui/shell/crazypod_extras_preview.c:90"
-      ]
-    },
     "Hide": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_settings_feature.c:98"
@@ -1928,19 +1871,53 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:316"
       ]
     },
-    "Hold Center to Discard": {
+    "Markdown note": {
       "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:162"
+        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:107"
       ]
     },
-    "Hold Center to Empty": {
+    "No Chapters": {
       "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:208"
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:158"
       ]
     },
-    "Hold Center to Erase": {
+    "No choice in 5s: Charge": {
       "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:205"
+        "apps/crazypod/ui/shell/crazypod_usb_prompt.c:360"
+      ]
+    },
+    "No Matching Notes": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:153"
+      ]
+    },
+    "No Notes": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:139"
+      ]
+    },
+    "No Playlists": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:163"
+      ]
+    },
+    "Preparing first pages": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:849",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:229",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:372",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:383",
+        "apps/crazypod/ui/features/books/crazypod_books_workflow.c:444"
+      ]
+    },
+    "Press MENU to go back. Re-entering will retry.": {
+      "locations": [
+        "apps/crazypod/ui/features/music/crazypod_music_library.c:145"
+      ]
+    },
+    "Reading chapter list": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:1297"
       ]
     },
     "Remove Bookmark": {
@@ -2137,11 +2114,6 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:67"
       ]
     },
-    "Keep": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:158"
-      ]
-    },
     "Keeping your current reading position": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_workflow.c:190"
@@ -2200,9 +2172,24 @@
         "apps/crazypod/ui/app/crazypod_choice_coordinator.c:131"
       ]
     },
+    "Last read %d%%": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:231"
+      ]
+    },
     "Latest reading activity": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_preview.c:131"
+      ]
+    },
+    "Last read chapter %u · %d%%": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:215"
+      ]
+    },
+    "Last read chapter %u": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:225"
       ]
     },
     "Layout": {
@@ -2281,8 +2268,6 @@
     },
     "Local Music": {
       "locations": [
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:184",
-        "apps/crazypod/ui/features/music/crazypod_music_preview_cover.c:68",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:183",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:71",
         "apps/crazypod/ui/features/now_playing/crazypod_now_playing_overlay.c:477",
@@ -2565,19 +2550,9 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:67"
       ]
     },
-    "NEW NOTE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:50"
-      ]
-    },
     "NOTE": {
       "locations": [
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:107"
-      ]
-    },
-    "NOTE ACTIONS": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:110"
       ]
     },
     "NOTES": {
@@ -2598,11 +2573,6 @@
     "Never": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_settings_model.c:129"
-      ]
-    },
-    "New Note": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:137"
       ]
     },
     "New name": {
@@ -2761,6 +2731,11 @@
         "apps/crazypod/crazypod_videos.c:633"
       ]
     },
+    "Not started yet": {
+      "locations": [
+        "apps/crazypod/ui/features/books/crazypod_books_feature.c:211"
+      ]
+    },
     "Notes": {
       "locations": [
         "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:320"
@@ -2787,6 +2762,31 @@
         "apps/crazypod/ui/features/music/crazypod_music_feature.c:166",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:27",
         "apps/crazypod/ui/features/now_playing/crazypod_now_playing_feature.c:66"
+      ]
+    },
+    "Saving chapter list": {
+      "locations": [
+        "apps/crazypod/crazypod_epub.c:1300"
+      ]
+    },
+    "TEXT INPUT": {
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapp_screen.c:30"
+      ]
+    },
+    "Text note": {
+      "locations": [
+        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:108"
+      ]
+    },
+    "The theme font could not be loaded. The default font is being used.": {
+      "locations": [
+        "apps/crazypod/ui/app/crazypod_route_renderer.c:118"
+      ]
+    },
+    "THEME FONT ERROR": {
+      "locations": [
+        "apps/crazypod/ui/app/crazypod_route_renderer.c:112"
       ]
     },
     "Themes": {
@@ -3043,16 +3043,6 @@
         "apps/crazypod/crazypod_workouts.c:37"
       ]
     },
-    "Pin": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:180"
-      ]
-    },
-    "Pinned note": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:103"
-      ]
-    },
     "Play A/B": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_eq_studio_screen.c:204"
@@ -3282,11 +3272,6 @@
         "apps/crazypod/ui/features/books/crazypod_books_workflow.c:199"
       ]
     },
-    "Recently deleted": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:104"
-      ]
-    },
     "Recents": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_feature.c:121"
@@ -3352,16 +3337,6 @@
         "apps/crazypod/ui/shell/crazypod_power_prompt.c:113"
       ]
     },
-    "Restore": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:198"
-      ]
-    },
-    "Restore or erase notes": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:113"
-      ]
-    },
     "Resume": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:229"
@@ -3375,11 +3350,6 @@
     "Resume saved position": {
       "locations": [
         "apps/crazypod/ui/features/books/crazypod_books_preview.c:82"
-      ]
-    },
-    "Resume unsaved changes": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:109"
       ]
     },
     "Right %d%%": {
@@ -3535,11 +3505,6 @@
         "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:40"
       ]
     },
-    "Save Note": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:154"
-      ]
-    },
     "Save and reuse appearances": {
       "locations": [
         "apps/crazypod/ui/features/customize/crazypod_customize_preview.c:129"
@@ -3559,12 +3524,6 @@
     "Saved favorites": {
       "locations": [
         "apps/crazypod/ui/features/photos/crazypod_photos_preview.c:336"
-      ]
-    },
-    "Saved note": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:104",
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:115"
       ]
     },
     "Saved to Favorites": {
@@ -3668,11 +3627,6 @@
         "apps/crazypod/ui/features/music/crazypod_music_feature.c:167",
         "apps/crazypod/ui/features/music/crazypod_music_root_preview.c:28",
         "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:142"
-      ]
-    },
-    "Search Notes": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:94"
       ]
     },
     "Search title and body": {
@@ -3922,6 +3876,26 @@
         "apps/crazypod/ui/app/crazypod_choice_coordinator.c:98"
       ]
     },
+    "THEMES": {
+      "locations": [
+        "apps/crazypod/ui/features/customize/crazypod_customize_feature.c:144"
+      ]
+    },
+    "There is nothing to show here.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:185"
+      ]
+    },
+    "This book has no chapter list.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:159"
+      ]
+    },
+    "This playlist has no songs.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:169"
+      ]
+    },
     "THU": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_calendar_screen.c:29"
@@ -3937,14 +3911,14 @@
         "apps/crazypod/ui/features/organizer/crazypod_workout_screen.c:49"
       ]
     },
-    "TITLE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:60"
-      ]
-    },
     "TODAY": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:158"
+      ]
+    },
+    "Try a different search.": {
+      "locations": [
+        "apps/crazypod/ui/presentation/crazypod_menu_screen.c:154"
       ]
     },
     "TUE": {
@@ -4073,11 +4047,6 @@
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:68"
       ]
     },
-    "UNSAVED NOTE": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:96"
-      ]
-    },
     "UP NEXT": {
       "locations": [
         "apps/crazypod/ui/features/now_playing/crazypod_now_playing_feature.c:55"
@@ -4135,16 +4104,6 @@
     "Unnamed Contact": {
       "locations": [
         "apps/crazypod/crazypod_organizer.c:357"
-      ]
-    },
-    "Unpin": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_feature.c:180"
-      ]
-    },
-    "Unsaved": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:54"
       ]
     },
     "Untitled": {
@@ -4274,6 +4233,11 @@
         "apps/crazypod/ui/shell/crazypod_lock_screen.c:82"
       ]
     },
+    "WHEEL: CHOOSE   SELECT: APPLY   MENU: CANCEL": {
+      "locations": [
+        "apps/crazypod/ui/features/miniapps/crazypod_miniapp_screen.c:32"
+      ]
+    },
     "WORKOUT": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_organizer_feature.c:148"
@@ -4330,11 +4294,6 @@
         "apps/crazypod/ui/features/organizer/crazypod_clock_screen.c:226"
       ]
     },
-    "Wheel choose  ·  Center type  ·  PLAY field": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_screen.c:113"
-      ]
-    },
     "Wheel selects": {
       "locations": [
         "apps/crazypod/ui/features/settings/crazypod_eq_studio_screen.c:180"
@@ -4374,11 +4333,6 @@
     "Write event to local storage": {
       "locations": [
         "apps/crazypod/ui/features/organizer/crazypod_utility_preview.c:275"
-      ]
-    },
-    "Write with the click wheel": {
-      "locations": [
-        "apps/crazypod/ui/features/notes/crazypod_notes_preview.c:106"
       ]
     },
     "Y": {

@@ -1,7 +1,5 @@
 #include "config.h"
 
-#include "../../../crazypod_l10n.h"
-
 #ifdef IPOD_6G
 
 #include <string.h>
@@ -14,10 +12,19 @@
 #define SEARCH_QUERY_SIZE 33
 #define EDITOR_CHARACTER_COUNT 36
 
+/* Plain ASCII, never CP_TR: the tagged form carries a
+ * leading localization marker byte, and appending it
+ * put that marker into the query itself, so a typed
+ * letter could never match a track (only X and the
+ * digits, which were untagged, searched) and backspace
+ * removed the letter but left the marker behind. The
+ * row labels in the feature file keep CP_TR for
+ * display; every locale maps these letters to
+ * themselves. */
 static const char *const editor_characters[EDITOR_CHARACTER_COUNT] = {
-    CP_TR("A"), CP_TR("B"), CP_TR("C"), CP_TR("D"), CP_TR("E"), CP_TR("F"), CP_TR("G"), CP_TR("H"), CP_TR("I"), CP_TR("J"),
-    CP_TR("K"), CP_TR("L"), CP_TR("M"), CP_TR("N"), CP_TR("O"), CP_TR("P"), CP_TR("Q"), CP_TR("R"), CP_TR("S"), CP_TR("T"),
-    CP_TR("U"), CP_TR("V"), CP_TR("W"), "X", CP_TR("Y"), CP_TR("Z"),
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+    "U", "V", "W", "X", "Y", "Z",
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 
@@ -56,9 +63,12 @@ static bool is_podcast_path(const char *path)
 int crazypod_music_podcast_track_index(int position)
 {
     int visible = 0;
+    int tracks = crazypod_music_track_count();
     int index;
 
-    for(index = 0; index < crazypod_music_track_count(); ++index) {
+    if(position < 0)
+        return -1;
+    for(index = 0; index < tracks; ++index) {
         struct crazypod_track track;
 
         if(crazypod_music_copy_track(index, &track) &&
@@ -104,7 +114,7 @@ static struct crazypod_music_activation_result activate_menu(
 static struct crazypod_music_activation_result activate_search(
     int selected)
 {
-    if(selected < EDITOR_CHARACTER_COUNT)
+    if(selected >= 0 && selected < EDITOR_CHARACTER_COUNT)
         crazypod_ui_text_append(
             search_query, sizeof(search_query),
             editor_characters[selected]);

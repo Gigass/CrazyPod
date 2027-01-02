@@ -4,11 +4,36 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "../../../crazypod_books.h"
+
 void crazypod_book_session_reset(void);
 void crazypod_book_session_begin(int book_index);
 bool crazypod_book_session_load(int book_index, uint32_t offset);
 void crazypod_book_session_set_error(const char *message);
 bool crazypod_book_session_turn(int direction);
+/* Merged wheel jump of count pages in one direction. */
+bool crazypod_book_session_turn_pages(
+    int direction, int count);
+/* Page prefetch: while the reader is idle the caller may
+ * load a batch of upcoming pages into the session queue
+ * so flips need no disk read and one HDD wake serves
+ * several pages. Pending is false at the book end, while
+ * the queue is comfortably full (refill hysteresis), and
+ * after a failed prefetch (retried only once the page
+ * changes, never in a tick loop). The caller owns the
+ * idle/disk arbitration: run this only when input has
+ * been quiet and no cover probe or background extraction
+ * slice is due, and drain it in one wake. */
+bool crazypod_book_session_prefetch_pending(void);
+bool crazypod_book_session_prefetch_next(void);
+/* Illustration on the current page (present=false
+ * for a plain text page) and on the prefetched next
+ * page. The background service decodes them in that
+ * order into the two-slot image cache. */
+const struct crazypod_book_page_image *
+crazypod_book_session_image(void);
+const struct crazypod_book_page_image *
+crazypod_book_session_next_image(void);
 int crazypod_book_session_index(void);
 uint32_t crazypod_book_session_offset(void);
 const char *crazypod_book_session_text(void);

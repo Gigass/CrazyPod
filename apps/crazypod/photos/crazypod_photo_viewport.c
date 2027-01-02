@@ -22,10 +22,16 @@ static const uint8_t *viewport_source;
 static const uint8_t *crop_source;
 static int crop_image_x;
 static int crop_image_y;
+static int crop_display_width;
+static int crop_display_height;
 static int viewport_index = -1;
 static int viewport_zoom;
 static int viewport_pan_x;
 static int viewport_pan_y;
+/* pixels[] is shared by the photo viewport and the crop
+ * preview; only the crop path may reuse it incrementally
+ * when it also produced the current contents. */
+static bool pixels_are_crop;
 
 static int begin_background_render(void)
 {
@@ -108,6 +114,124 @@ void crazypod_photo_viewport_reset(void)
     viewport_source = NULL;
     crop_source = NULL;
     viewport_index = -1;
+    pixels_are_crop = false;
+}
+
+/*
+ * Render the scaled image at (image_x, image_y) into
+ * pixels[]. When incremental is set the previous frame
+ * holds the same image shifted by (shift_x, shift_y):
+ * memmove the retained rectangle and bilinear-sample
+ * only the exposed border strips. The horizontal source
+ * coordinate advances by quotient/remainder accumulation
+ * instead of a per-pixel division, with identical q8
+ * results.
+ */
+static void render_pixels(
+    const fb_data *source, int source_width,
+    int source_height, int display_width,
+    int display_height, int image_x, int image_y,
+    int shift_x, int shift_y, bool incremental)
+{
+    int retained_x = shift_x > 0 ? shift_x : 0;
+    int retained_y = shift_y > 0 ? shift_y : 0;
+    int retained_width = CRAZYPOD_PHOTO_VIEWPORT_WIDTH -
+        (shift_x < 0 ? -shift_x : shift_x);
+    int retained_height = CRAZYPOD_PHOTO_VIEWPORT_HEIGHT -
+        (shift_y < 0 ? -shift_y : shift_y);
+    int step_q8;
+    int step_remainder;
+    int y;
+
+    if(descriptor.header.magic == LV_IMAGE_HEADER_MAGIC)
+        lv_image_cache_drop(&descriptor);
+    if(incremental) {
+        int y_start;
+        int y_end;
+        int y_step;
+
+        if(shift_y > 0) {
+            y_start = CRAZYPOD_PHOTO_VIEWPORT_HEIGHT - 1;
+            y_end = retained_y - 1;
+            y_step = -1;
+        }
+        else {
+            y_start = retained_y;
+            y_end = retained_y + retained_height;
+            y_step = 1;
+        }
+        for(y = y_start; y != y_end; y += y_step) {
+            int source_y = y - shift_y;
+            int source_x = shift_x < 0 ? -shift_x : 0;
+
+            memmove(
+                &pixels[y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH +
+                        retained_x],
+                &pixels[source_y *
+                        CRAZYPOD_PHOTO_VIEWPORT_WIDTH +
+                        source_x],
+                retained_width * sizeof(fb_data));
+        }
+    }
+    else {
+        memset(pixels, 0, sizeof(pixels));
+        retained_width = 0;
+        retained_height = 0;
+    }
+    step_q8 = source_width * 256 / display_width;
+    step_remainder = source_width * 256 % display_width;
+    for(y = 0; y < CRAZYPOD_PHOTO_VIEWPORT_HEIGHT; ++y) {
+        int display_y = y - image_y;
+        int source_y_q8 = 0;
+        int64_t numerator =
+            (int64_t)(-image_x) * source_width * 256;
+        int source_x_q8 =
+            (int)(numerator / display_width);
+        int remainder =
+            (int)(numerator % display_width);
+        int x;
+
+        if(remainder < 0) {
+            remainder += display_width;
+            --source_x_q8;
+        }
+        if(display_y >= 0 && display_y < display_height)
+            source_y_q8 =
+                display_y * source_height * 256 /
+                display_height;
+        for(x = 0; x < CRAZYPOD_PHOTO_VIEWPORT_WIDTH; ++x) {
+            int display_x = x - image_x;
+            bool retained = incremental &&
+                x >= retained_x &&
+                x < retained_x + retained_width &&
+                y >= retained_y &&
+                y < retained_y + retained_height;
+
+            if(!retained) {
+                fb_data *destination = &pixels[
+                    y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH + x];
+
+                if(display_y < 0 ||
+                   display_y >= display_height ||
+                   display_x < 0 ||
+                   display_x >= display_width)
+                    *destination = 0;
+                else
+                    *destination = sample_bilinear(
+                        source, source_width, source_height,
+                        source_x_q8, source_y_q8);
+            }
+            source_x_q8 += step_q8;
+            remainder += step_remainder;
+            if(remainder >= display_width) {
+                remainder -= display_width;
+                ++source_x_q8;
+            }
+        }
+    }
+    crazypod_image_configure_rgb565(
+        &descriptor, pixels, CRAZYPOD_PHOTO_VIEWPORT_WIDTH,
+        CRAZYPOD_PHOTO_VIEWPORT_HEIGHT);
 }
 
 const lv_image_dsc_t *crazypod_photo_viewport_render(
@@ -128,13 +252,8 @@ const lv_image_dsc_t *crazypod_photo_viewport_render(
     int overflow_y;
     int shift_x;
     int shift_y;
-    int retained_x;
-    int retained_y;
-    int retained_width;
-    int retained_height;
     int old_priority;
     bool incremental_pan;
-    int y;
 
     if(source_descriptor == NULL || pan_x == NULL || pan_y == NULL)
         return NULL;
@@ -173,7 +292,8 @@ const lv_image_dsc_t *crazypod_photo_viewport_render(
         *pan_y = -overflow_y;
     if(*pan_y > overflow_y)
         *pan_y = overflow_y;
-    if(descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
+    if(!pixels_are_crop &&
+       descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
        viewport_source == source_descriptor->data &&
        viewport_index == index && viewport_zoom == zoom_percent &&
        viewport_pan_x == *pan_x && viewport_pan_y == *pan_y)
@@ -186,6 +306,7 @@ const lv_image_dsc_t *crazypod_photo_viewport_render(
     shift_x = *pan_x - viewport_pan_x;
     shift_y = *pan_y - viewport_pan_y;
     incremental_pan =
+        !pixels_are_crop &&
         descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
         viewport_source == source_descriptor->data &&
         viewport_index == index && viewport_zoom == zoom_percent &&
@@ -193,81 +314,16 @@ const lv_image_dsc_t *crazypod_photo_viewport_render(
         shift_x < CRAZYPOD_PHOTO_VIEWPORT_WIDTH &&
         shift_y > -CRAZYPOD_PHOTO_VIEWPORT_HEIGHT &&
         shift_y < CRAZYPOD_PHOTO_VIEWPORT_HEIGHT;
-    if(descriptor.header.magic == LV_IMAGE_HEADER_MAGIC)
-        lv_image_cache_drop(&descriptor);
-    retained_x = shift_x > 0 ? shift_x : 0;
-    retained_y = shift_y > 0 ? shift_y : 0;
-    retained_width = CRAZYPOD_PHOTO_VIEWPORT_WIDTH -
-        (shift_x < 0 ? -shift_x : shift_x);
-    retained_height = CRAZYPOD_PHOTO_VIEWPORT_HEIGHT -
-        (shift_y < 0 ? -shift_y : shift_y);
-    if(incremental_pan) {
-        int y_start;
-        int y_end;
-        int y_step;
-
-        if(shift_y > 0) {
-            y_start = CRAZYPOD_PHOTO_VIEWPORT_HEIGHT - 1;
-            y_end = retained_y - 1;
-            y_step = -1;
-        }
-        else {
-            y_start = retained_y;
-            y_end = retained_y + retained_height;
-            y_step = 1;
-        }
-        for(y = y_start; y != y_end; y += y_step) {
-            int source_y = y - shift_y;
-            int source_x = shift_x < 0 ? -shift_x : 0;
-
-            memmove(
-                &pixels[y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH +
-                        retained_x],
-                &pixels[source_y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH +
-                        source_x],
-                retained_width * sizeof(fb_data));
-        }
-    }
-    else {
-        memset(pixels, 0, sizeof(pixels));
-        retained_width = 0;
-        retained_height = 0;
-    }
-    for(y = 0; y < CRAZYPOD_PHOTO_VIEWPORT_HEIGHT; ++y) {
-        int display_y = y - image_y;
-        int source_y_q8 = 0;
-        int x;
-
-        if(display_y >= 0 && display_y < display_height)
-            source_y_q8 =
-                display_y * source_height * 256 / display_height;
-        for(x = 0; x < CRAZYPOD_PHOTO_VIEWPORT_WIDTH; ++x) {
-            int display_x = x - image_x;
-            int source_x_q8;
-
-            if(incremental_pan &&
-               x >= retained_x && x < retained_x + retained_width &&
-               y >= retained_y && y < retained_y + retained_height)
-                continue;
-            pixels[y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH + x] = 0;
-            if(display_y < 0 || display_y >= display_height ||
-               display_x < 0 || display_x >= display_width)
-                continue;
-            source_x_q8 =
-                display_x * source_width * 256 / display_width;
-            pixels[y * CRAZYPOD_PHOTO_VIEWPORT_WIDTH + x] =
-                sample_bilinear(source, source_width, source_height,
-                                source_x_q8, source_y_q8);
-        }
-    }
-    crazypod_image_configure_rgb565(
-        &descriptor, pixels, CRAZYPOD_PHOTO_VIEWPORT_WIDTH,
-        CRAZYPOD_PHOTO_VIEWPORT_HEIGHT);
+    render_pixels(
+        source, source_width, source_height,
+        display_width, display_height, image_x, image_y,
+        shift_x, shift_y, incremental_pan);
     viewport_source = source_descriptor->data;
     viewport_index = index;
     viewport_zoom = zoom_percent;
     viewport_pan_x = *pan_x;
     viewport_pan_y = *pan_y;
+    pixels_are_crop = false;
     finish_background_render(old_priority);
     return &descriptor;
 }
@@ -286,7 +342,7 @@ const lv_image_dsc_t *crazypod_photo_viewport_render_crop(
     int image_x;
     int image_y;
     int old_priority;
-    int y;
+    bool incremental;
 
     if(source_descriptor == NULL)
         return NULL;
@@ -320,45 +376,40 @@ const lv_image_dsc_t *crazypod_photo_viewport_render_crop(
         image_y = 0;
     if(image_y < preview_height - display_height)
         image_y = preview_height - display_height;
-    if(descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
+    if(pixels_are_crop &&
+       descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
        descriptor.header.w == preview_width &&
        descriptor.header.h == preview_height &&
        crop_source == source_descriptor->data &&
        crop_image_x == image_x && crop_image_y == image_y)
         return &descriptor;
     old_priority = begin_background_render();
-    if(descriptor.header.magic == LV_IMAGE_HEADER_MAGIC)
-        lv_image_cache_drop(&descriptor);
-    memset(pixels, 0, preview_width * preview_height * sizeof(fb_data));
-    for(y = 0; y < preview_height; ++y) {
-        int display_y = y - image_y;
-        int source_y_q8 = 0;
-        int x;
-
-        if(display_y >= 0 && display_y < display_height)
-            source_y_q8 =
-                display_y * source_height * 256 / display_height;
-        for(x = 0; x < preview_width; ++x) {
-            int display_x = x - image_x;
-            int source_x_q8;
-
-            if(display_y < 0 || display_y >= display_height ||
-               display_x < 0 || display_x >= display_width)
-                continue;
-            source_x_q8 =
-                display_x * source_width * 256 / display_width;
-            pixels[y * preview_width + x] =
-                sample_bilinear(source, source_width, source_height,
-                                source_x_q8, source_y_q8);
-        }
-    }
-    crazypod_image_configure_rgb565(
-        &descriptor, pixels, preview_width, preview_height);
+    /* Pan steps move image_x/image_y by a few pixels;
+     * reuse the retained rectangle like the photo
+     * viewport instead of resampling all 76,800 pixels. */
+    incremental =
+        pixels_are_crop &&
+        descriptor.header.magic == LV_IMAGE_HEADER_MAGIC &&
+        crop_source == source_descriptor->data &&
+        crop_display_width == display_width &&
+        crop_display_height == display_height &&
+        image_x - crop_image_x > -preview_width &&
+        image_x - crop_image_x < preview_width &&
+        image_y - crop_image_y > -preview_height &&
+        image_y - crop_image_y < preview_height;
+    render_pixels(
+        source, source_width, source_height,
+        display_width, display_height, image_x, image_y,
+        image_x - crop_image_x, image_y - crop_image_y,
+        incremental);
     crop_source = source_descriptor->data;
     crop_image_x = image_x;
     crop_image_y = image_y;
+    crop_display_width = display_width;
+    crop_display_height = display_height;
     viewport_source = NULL;
     viewport_index = -1;
+    pixels_are_crop = true;
     finish_background_render(old_priority);
     return &descriptor;
 }

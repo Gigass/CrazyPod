@@ -35,7 +35,15 @@ static intptr_t button_data; /* data value from last message dequeued */
 #ifdef HAVE_ADJUSTABLE_CPU_FREQ
 static bool button_boosted = false;
 static long button_unboost_tick;
-#define BUTTON_UNBOOST_TMO HZ
+/* CrazyPod: the GUI thread boosts itself for the work an
+ * input schedules (animations and busy workers renew their
+ * own deadline every iteration, synchronous handling cannot
+ * be unboosted mid-run because the release is only checked
+ * in this wait). This hold therefore only has to cover the
+ * handling plus the longest deferred follow-up (the 120 ms
+ * menu-preview settle), not a full second of boosted idle
+ * after every wheel tick, press, or wake sentinel. */
+#define BUTTON_UNBOOST_TMO (HZ / 5 > 0 ? HZ / 5 : 1)
 
 static void button_boost(bool state)
 {
@@ -65,18 +73,34 @@ static void button_queue_wait(struct queue_event *evp, int timeout)
     {
         int ticks = timeout;
 
+        /* Release promptly if the deadline passed while the
+         * caller was working, instead of sleeping boosted
+         * for another chunk first. */
+        button_boost(false);
+
         if (ticks == TIMEOUT_NOBLOCK)
             ;
+        else if (button_boosted)
+        {
+            /* Wake at the unboost deadline, not a full
+             * timeout chunk after it: chunking by
+             * BUTTON_UNBOOST_TMO overshot the deadline by
+             * up to a whole chunk whenever the wait started
+             * shortly before it. The remaining timeout is
+             * then waited out unboosted below. */
+            long remaining =
+                button_unboost_tick - current_tick + 1;
+
+            if (remaining < 1)
+                remaining = 1;
+            if (ticks < 0 || ticks > remaining)
+                ticks = (int)remaining;
+            if (timeout > 0)
+                timeout -= ticks;
+        }
         else if (ticks > 0)
         {
-            if (button_boosted && ticks > BUTTON_UNBOOST_TMO)
-                ticks = BUTTON_UNBOOST_TMO;
-
             timeout -= ticks;
-        }
-        else if (button_boosted) /* TIMEOUT_BLOCK (ticks < 0) */
-        {
-            ticks = BUTTON_UNBOOST_TMO;
         }
 
         queue_wait_w_tmo(&button_queue, evp, ticks);

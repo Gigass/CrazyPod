@@ -32,3 +32,22 @@ int crazypod_screen_off_alarm_wait(
         return INT_MAX;
     return (int)(seconds * ticks_per_second);
 }
+
+bool crazypod_screen_off_route_exempt(
+    enum crazypod_route route, bool stopwatch_running,
+    bool workout_running)
+{
+    switch(route) {
+    case BOOKS_ROUTE_READER:
+    case NOTES_ROUTE_READER:
+    case PHOTOS_ROUTE_DETAIL:
+    case CLOCK_ROUTE_VIEW:
+        return true;
+    case STOPWATCH_ROUTE_VIEW:
+        return stopwatch_running;
+    case WORKOUT_ROUTE_ACTIVE:
+        return workout_running;
+    default:
+        return false;
+    }
+}

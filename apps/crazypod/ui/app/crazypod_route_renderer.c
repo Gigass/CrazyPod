@@ -4,10 +4,16 @@
 
 #include "lcd.h"
 #include "kernel.h"
+#include "logf.h"
 
+#include <stdio.h>
+#include <string.h>
+
+#include "../../crazypod_l10n.h"
 #include "../../crazypod_appearance.h"
 #include "../../crazypod_books.h"
 #include "../../crazypod_coverflow.h"
+#include "../../crazypod_miniapp_asset_font.h"
 #include "../../crazypod_runtime_font.h"
 #include "../../crazypod_wallpaper.h"
 #include "../features/books/crazypod_books_feature.h"
@@ -42,6 +48,9 @@
 #define COLOR_WHITE 0xFFFFFF
 #define COLOR_MUTED 0x9A9AA4
 #define COLOR_CYAN 0x26CFF5
+#define COLOR_LIGHT_PANEL 0xFFFFFF
+#define COLOR_LIGHT_SELECTED 0xE4E4E8
+#define COLOR_LIGHT_TEXT 0x141418
 
 static struct crazypod_route_renderer_host host;
 
@@ -59,6 +68,7 @@ static void reset_feature_surfaces(void)
     crazypod_photos_feature_reset_view();
     crazypod_customize_feature_reset_view();
     crazypod_books_feature_reset_view();
+    crazypod_settings_feature_reset_view();
     crazypod_music_feature_reset_view();
 }
 
@@ -74,8 +84,15 @@ static uint32_t secondary_color(void)
         crazypod_appearance_get()->secondary_color);
 }
 
+/* 音乐（Apple Music）保持深色，其余 App 走浅色 */
+static bool light_app_route(const struct route_state *state)
+{
+    return (int)state->route > (int)MUSIC_ROUTE_NOW_PLAYING;
+}
+
 static void render_theme_font_error(void)
 {
+    static char logged_detail[128];
     const char *detail = crazypod_runtime_font_last_error();
     lv_obj_t *content;
     lv_obj_t *panel;
@@ -84,17 +101,24 @@ static void render_theme_font_error(void)
     if(detail == NULL || detail[0] == '\0' ||
        crazypod_now_playing_theme_last_error() >= 0)
         return;
+    if(strcmp(logged_detail, detail) != 0) {
+        snprintf(logged_detail, sizeof(logged_detail),
+                 "%s", detail);
+        logf("theme font error: %s", detail);
+    }
     content = crazypod_shell_product_content();
     panel = crazypod_ui_widget_box(
         content, 8, 174, 304, 58, 8,
         0x26080C, LV_OPA_COVER);
     label = crazypod_ui_widget_label(
-        panel, "THEME FONT ERROR",
+        panel, CP_TR("THEME FONT ERROR"),
         &lv_font_montserrat_12, 0xFF453A, LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 2);
     lv_obj_set_size(label, 288, 23);
     label = crazypod_ui_widget_label(
-        panel, detail,
+        panel,
+        CP_TR("The theme font could not be loaded. "
+              "The default font is being used."),
         &lv_font_montserrat_8, 0xFFFFFF, LV_OPA_COVER);
     lv_obj_set_pos(label, 8, 27);
     lv_obj_set_size(label, 288, 27);
@@ -155,27 +179,69 @@ static lv_obj_t *make_search_panel(
         CRAZYPOD_GLASS_TEXT_PANEL);
 }
 
+static int host_item_count(const struct route_state *state)
+{
+    /* Wired by boot-deferred composition config; an
+     * early render must not dereference a NULL host. */
+    return host.item_count != NULL ? host.item_count(state) : 0;
+}
+
 static void render_menu(const struct route_state *state)
 {
-    int item_count = host.item_count(state);
+    int item_count = host_item_count(state);
+    bool light = light_app_route(state);
+    bool wide = light;   /* 音乐保留左右分栏 + 封面预览 */
+    /* Light lists have no preview pane, except the
+     * calendar title editor: its card shows the composed
+     * title and cursor help, so the full render must draw
+     * it too (the scroll-settle path already does, which
+     * is why the card used to appear only after
+     * scrolling). This mirrors the exception in
+     * crazypod_menu_preview_render(). */
+    bool preview = !wide ||
+        state->route == CALENDAR_ROUTE_TITLE_EDITOR;
     const struct crazypod_menu_screen_context context = {
         .parent = crazypod_shell_product_content(),
         .item_count = item_count,
-        .primary_color = primary_color(),
-        .secondary_color = secondary_color(),
-        .panel_color = COLOR_PANEL,
-        .gradient_highlight =
-            crazypod_appearance_get()->highlight_style != 0,
+        .primary_color =
+            light ? COLOR_LIGHT_SELECTED
+            : ((int)state->route <= (int)MUSIC_ROUTE_NOW_PLAYING
+                ? 0x26262C : primary_color()),
+        .secondary_color =
+            light ? COLOR_LIGHT_SELECTED : secondary_color(),
+        .panel_color = light ? COLOR_LIGHT_PANEL : COLOR_PANEL,
+        .text_color = light ? COLOR_LIGHT_TEXT : COLOR_WHITE,
+        .gradient_highlight = false,
+        .light_theme = light,
+        .wide_layout = wide,
         .metadata_font = host.metadata_font,
+        .header_font = light
+            ? crazypod_runtime_font_at_size_weight(18, 700)
+            : NULL,
+        .row_font = light
+            ? crazypod_runtime_font_at_size_weight(15, 400)
+            : NULL,
         .item_title = host.item_title,
+        .item_detail = host.item_detail,
+        .detail_font = light
+            ? crazypod_runtime_font_at_size_weight(10, 400)
+            : NULL,
         .item_is_current = host.item_is_current,
     };
 
-    create_panel_backgrounds();
-    if(item_count <= 0)
+    if(!light)
+        create_panel_backgrounds();
+    /* Empty lists draw the preview first so the empty
+     * state stays on top; with items the preview goes
+     * last, above the rows (the title-editor card
+     * overlays the wide list, as on the scroll path).
+     * animated stays false: a full render resets the
+     * preview motion state, so there is no entrance to
+     * animate from. */
+    if(item_count <= 0 && preview)
         crazypod_menu_preview_render(state, false);
     crazypod_menu_screen_render(state, &context);
-    if(item_count > 0)
+    if(item_count > 0 && preview)
         crazypod_menu_preview_render(state, false);
 }
 
@@ -185,7 +251,7 @@ static void render_music(const struct route_state *state)
         create_panel_backgrounds();
     if(crazypod_music_feature_render_special(
            crazypod_shell_product_content(), state,
-           host.metadata_font, host.item_count(state),
+           host.metadata_font, host_item_count(state),
            host.item_title, primary_color(), secondary_color(),
            COLOR_PANEL,
            crazypod_appearance_get()->highlight_style != 0,
@@ -306,7 +372,11 @@ void crazypod_route_renderer_render(
     bool transition)
 {
     const lv_image_dsc_t *menu_wallpaper;
-    bool book_reader = crazypod_route_registry_has_flag(
+    bool book_reader;
+
+    if(state == NULL)
+        return;
+    book_reader = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_BOOK_READER);
     bool fullscreen = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_FULLSCREEN);
@@ -315,14 +385,21 @@ void crazypod_route_renderer_render(
     bool hide_status = crazypod_route_registry_has_flag(
         state->route, CRAZYPOD_ROUTE_FLAG_HIDE_STATUS);
     int theme = crazypod_books_theme();
+    bool lightly = light_app_route(state) &&
+        !book_reader && !solid_black;
+    bool light = lightly && !fullscreen;
+
+    crazypod_ui_widget_set_light_mode(light);
     uint32_t background = book_reader
         ? crazypod_books_feature_page_colors()[theme]
         : solid_black ? 0x000000
+        : lightly ? COLOR_LIGHT_PANEL
         : fullscreen
             ? crazypod_organizer_feature_background(state->route)
             : crazypod_appearance_menu_color();
     uint32_t foreground = book_reader
         ? crazypod_books_feature_ink_colors()[theme]
+        : lightly ? COLOR_LIGHT_TEXT
         : fullscreen &&
           crazypod_route_registry_has_flag(
               state->route,
@@ -330,6 +407,22 @@ void crazypod_route_renderer_render(
             ? 0x0E0E0E : COLOR_WHITE;
     lv_obj_t *content = crazypod_shell_product_content();
 
+    /* The shell is created by boot-deferred composition
+     * config; before that there is no surface to render
+     * into and lv_obj_clean(NULL) would crash. */
+    if(content == NULL)
+        return;
+
+    if(host.item_count != NULL) {
+        int count = host.item_count(state);
+        struct route_state *mutable_state =
+            (struct route_state *)state;
+
+        if(count > 0 && mutable_state->selected >= count)
+            mutable_state->selected = count - 1;
+        if(mutable_state->selected < 0)
+            mutable_state->selected = 0;
+    }
     if(crazypod_miniapps_feature_surface_attached(content) &&
        (state->route == MINIAPP_ROUTE_VIEW ||
         (state->route == MUSIC_ROUTE_NOW_PLAYING &&
@@ -352,24 +445,47 @@ void crazypod_route_renderer_render(
         return;
     }
 
+    /* Persistent feature surfaces (book reader, EQ
+     * Studio) update in place: no clean, no rebuild, no
+     * full-content invalidation, so a page turn or EQ
+     * wheel step repaints only what changed. The surface
+     * can only still be attached when the previous render
+     * was this same route -- every other route goes
+     * through the full path below, which resets the
+     * surface before cleaning its parent. */
+    if(!transition &&
+       ((book_reader &&
+         crazypod_books_feature_surface_attached(content)) ||
+        (state->route == SETTINGS_ROUTE_EQ_STUDIO &&
+         crazypod_settings_feature_surface_attached(
+             content)))) {
+        render_feature(state, now);
+        crazypod_status_bar_set_visible(
+            1, !hide_status);
+        crazypod_status_bar_set_palette(
+            1, foreground, background);
+        crazypod_status_bar_foreground(1);
+        crazypod_screen_corners_refresh();
+        return;
+    }
+
     reset_feature_surfaces();
     lv_obj_clean(content);
     if(state->route == MUSIC_ROUTE_NOW_PLAYING &&
        crazypod_now_playing_theme_enabled() &&
        !crazypod_now_playing_theme_open() &&
        !crazypod_miniapps_feature_is_open())
-        crazypod_runtime_asset_fonts_reset();
+        crazypod_miniapp_asset_fonts_reset();
     lv_obj_set_pos(content, 0, 0);
     lv_obj_set_style_bg_color(
         content,
         lv_color_hex(background), 0);
     lv_obj_set_style_bg_opa(
         content, LV_OPA_COVER, 0);
-    crazypod_ui_widget_box(
-        content,
-        0, 0, LCD_WIDTH, LCD_HEIGHT, 0,
-        background, LV_OPA_COVER);
-    menu_wallpaper = solid_black || book_reader || fullscreen
+    /* The content background above already fills the
+     * screen; a second opaque full-screen box would
+     * only add a 76.8K-pixel overdraw layer. */
+    menu_wallpaper = solid_black || book_reader || fullscreen || lightly
         ? NULL : crazypod_custom_menu_wallpaper();
     if(menu_wallpaper != NULL) {
         lv_obj_t *image =
@@ -386,7 +502,6 @@ void crazypod_route_renderer_render(
         lv_obj_set_style_opa(
             content,
             LV_OPA_COVER, 0);
-        lv_obj_invalidate(content);
     }
     crazypod_status_bar_set_visible(
         1, !hide_status &&
@@ -400,6 +515,8 @@ void crazypod_route_renderer_render(
 
 void crazypod_route_renderer_prepare_loading(void)
 {
+    if(crazypod_shell_product_content() == NULL)
+        return;
     reset_feature_surfaces();
     lv_obj_clean(crazypod_shell_product_content());
     crazypod_status_bar_set_palette(

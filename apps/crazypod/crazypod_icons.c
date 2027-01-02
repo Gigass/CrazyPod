@@ -22,10 +22,28 @@ struct icon_slot {
     uint8_t premultiplied[ICON_BYTES] CACHEALIGN_AT_LEAST_ATTR(16);
     struct crazypod_icon image;
     bool valid;
+    /* The current theme's file for this slot has been
+     * tried, successfully or not. A missing or corrupt
+     * icon is not re-read from disk on every frame;
+     * the attempt is forgotten when the theme changes
+     * or USB disconnects (files may have been replaced
+     * on the host). */
+    bool attempted;
 };
 
 static struct icon_slot slots[CRAZYPOD_ICON_COUNT];
-static int loaded_theme = -1;
+/*
+ * Icons load lazily, one 100 KB BMP at a time, on first
+ * use: the desktop shows at most three of the sixteen
+ * unique icons on the first frame, so reading the whole
+ * theme (about 1.6 MB, sixteen opens) before that frame
+ * was pure boot latency. Selecting a theme only records
+ * it and drops the previous theme's pixels; scrolling
+ * to a new app loads its icon then, through the same
+ * load_icon() path and with the same placeholder on
+ * failure as the old eager load.
+ */
+static int current_theme = -1;
 
 static const char *const theme_paths[CRAZYPOD_ICON_THEME_COUNT] = {
     "basic", "cel_frame", "anime_pop", "mecha_spec",
@@ -69,13 +87,13 @@ static bool read_exact(int fd, void *buffer, size_t size)
 static bool load_icon(struct icon_slot *slot, const char *path)
 {
     uint8_t header[54];
-    uint8_t row[ICON_ROW_BYTES];
     uint32_t pixel_offset;
     int32_t width;
     int32_t height;
     bool top_down;
     int fd;
-    int source_row;
+    int row;
+    int pixel;
 
     fd = open(path, O_RDONLY);
     if(fd < 0)
@@ -95,37 +113,50 @@ static bool load_icon(struct icon_slot *slot, const char *path)
        read_le16(header + 26) != 1 ||
        read_le16(header + 28) != 32 ||
        read_le32(header + 30) != 0 ||
-       lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0) {
+       /* A pixel offset inside the header would make
+        * the header bytes decode as pixels (garbled
+        * icon); reject it and fall back to the
+        * placeholder like any other corrupt icon. */
+       pixel_offset < sizeof(header) ||
+       /* The shipped BMPs put pixels right after the
+        * header; keep the read sequential then instead
+        * of seeking back to where we already are. */
+       (pixel_offset != sizeof(header) &&
+        lseek(fd, (off_t)pixel_offset, SEEK_SET) < 0) ||
+       !read_exact(fd, slot->premultiplied, ICON_BYTES)) {
         close(fd);
         return false;
     }
+    close(fd);
 
-    for(source_row = 0; source_row < ICON_HEIGHT; ++source_row) {
-        int target_row = top_down
-            ? source_row : ICON_HEIGHT - 1 - source_row;
-        uint8_t *target =
-            slot->premultiplied + target_row * ICON_ROW_BYTES;
-        int pixel;
+    if(!top_down) {
+        static uint8_t swap_row[ICON_ROW_BYTES];
 
-        if(!read_exact(fd, row, sizeof(row))) {
-            close(fd);
-            return false;
-        }
-        for(pixel = 0; pixel < ICON_WIDTH; ++pixel) {
-            const uint8_t *source = row + pixel * 4;
-            uint8_t *destination = target + pixel * 4;
-            unsigned alpha = source[3];
-            int channel;
+        for(row = 0; row < ICON_HEIGHT / 2; ++row) {
+            uint8_t *upper =
+                slot->premultiplied + row * ICON_ROW_BYTES;
+            uint8_t *lower = slot->premultiplied +
+                (ICON_HEIGHT - 1 - row) * ICON_ROW_BYTES;
 
-            for(channel = 0; channel < 3; ++channel) {
-                unsigned product = source[channel] * alpha + 128;
-                destination[channel] =
-                    (product + (product >> 8)) >> 8;
-            }
-            destination[3] = alpha;
+            memcpy(swap_row, upper, ICON_ROW_BYTES);
+            memcpy(upper, lower, ICON_ROW_BYTES);
+            memcpy(lower, swap_row, ICON_ROW_BYTES);
         }
     }
-    close(fd);
+    for(pixel = 0; pixel < ICON_WIDTH * ICON_HEIGHT; ++pixel) {
+        uint8_t *destination = slot->premultiplied + pixel * 4;
+        unsigned alpha = destination[3];
+        int channel;
+
+        if(alpha == 255)
+            continue;
+        for(channel = 0; channel < 3; ++channel) {
+            unsigned product = destination[channel] * alpha + 128;
+
+            destination[channel] =
+                (product + (product >> 8)) >> 8;
+        }
+    }
 
     slot->image.pixels = slot->premultiplied;
     slot->image.width = ICON_WIDTH;
@@ -138,34 +169,80 @@ static bool load_icon(struct icon_slot *slot, const char *path)
 void crazypod_icons_init(void)
 {
     memset(slots, 0, sizeof(slots));
-    loaded_theme = -1;
+    current_theme = -1;
     crazypod_icons_load_theme(crazypod_appearance_get()->icon_theme);
+}
+
+static void icons_forget_all(void)
+{
+    int i;
+
+    for(i = 0; i < CRAZYPOD_ICON_COUNT; ++i) {
+        /* Drop any stale pixels from the old theme or
+         * from before a USB session. */
+        slots[i].valid = false;
+        slots[i].attempted = false;
+        memset(&slots[i].image, 0, sizeof(slots[i].image));
+    }
 }
 
 void crazypod_icons_load_theme(int theme)
 {
-    char path[MAX_PATH];
-    bool complete = true;
-    int i;
-
     if(theme < 0 || theme >= CRAZYPOD_ICON_THEME_COUNT)
         theme = 0;
-    if(theme == loaded_theme)
+    if(theme == current_theme)
         return;
-    for(i = 0; i < CRAZYPOD_ICON_COUNT; ++i) {
-        snprintf(path, sizeof(path),
-                 "/.rockbox/crazypod/icons/%s/%s.bmp",
-                 theme_paths[theme], app_paths[i]);
-        if(!load_icon(&slots[i], path))
-            complete = false;
-    }
-    if(complete)
-        loaded_theme = theme;
+    current_theme = theme;
+    icons_forget_all();
+}
+
+void crazypod_icons_invalidate(void)
+{
+    /* Host may have replaced icon files over USB; the
+     * next use of each icon re-reads the current theme. */
+    icons_forget_all();
 }
 
 const struct crazypod_icon *crazypod_icon_get(int index)
 {
-    if(index < 0 || index >= CRAZYPOD_ICON_COUNT || !slots[index].valid)
+    char path[MAX_PATH];
+    int canonical;
+    int i;
+
+    if(index < 0 || index >= CRAZYPOD_ICON_COUNT ||
+       current_theme < 0)
+        return NULL;
+    /* mini_apps appears twice in the table; share the
+     * first slot's pixels instead of decoding and
+     * storing the same bitmap again. */
+    canonical = index;
+    for(i = 0; i < index; ++i) {
+        if(strcmp(app_paths[i], app_paths[index]) == 0) {
+            canonical = i;
+            break;
+        }
+    }
+    if(!slots[canonical].attempted) {
+        slots[canonical].attempted = true;
+        snprintf(path, sizeof(path),
+                 "/.rockbox/crazypod/icons/%s/%s.bmp",
+                 theme_paths[current_theme],
+                 app_paths[canonical]);
+        if(!load_icon(&slots[canonical], path)) {
+            slots[canonical].valid = false;
+            memset(&slots[canonical].image, 0,
+                   sizeof(slots[canonical].image));
+        }
+        for(i = 0; i < CRAZYPOD_ICON_COUNT; ++i) {
+            if(i == canonical ||
+               strcmp(app_paths[i], app_paths[canonical]) != 0)
+                continue;
+            slots[i].image = slots[canonical].image;
+            slots[i].valid = slots[canonical].valid;
+            slots[i].attempted = true;
+        }
+    }
+    if(!slots[index].valid)
         return NULL;
     return &slots[index].image;
 }

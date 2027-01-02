@@ -30,6 +30,11 @@ struct music_library_state {
     bool artwork_preparing;
     unsigned scan_generation_seen;
     long scan_not_before;
+    long loading_since;
+    int loading_elapsed_shown;
+    int artwork_completed_shown;
+    int artwork_total_shown;
+    char loading_detail_base[64];
 };
 
 static struct music_library_state library;
@@ -45,6 +50,25 @@ static const char *scan_failure_detail(void)
     default:
         return CP_FMT("No background thread was available");
     }
+}
+
+static bool loading_failed(void)
+{
+    return library.artwork_cache_failed ||
+        library.scan_start_failed ||
+        library.scan_failure != CRAZYPOD_MUSIC_SCAN_OK;
+}
+
+static int loading_elapsed_seconds(void)
+{
+    long elapsed;
+
+    if(library.loading_since == 0)
+        return 0;
+    elapsed = (long)(current_tick - library.loading_since);
+    if(elapsed < 0)
+        return 0;
+    return (int)(elapsed / HZ);
 }
 
 static void render_loading(void)
@@ -79,10 +103,16 @@ static void render_loading(void)
     lv_obj_set_width(title, 260);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, 30, 132);
+    library.artwork_completed_shown = -1;
+    library.artwork_total_shown = -1;
     if(library.artwork_preparing) {
+        library.artwork_completed_shown =
+            crazypod_artwork_library_prime_completed();
+        library.artwork_total_shown =
+            crazypod_artwork_library_prime_total();
         snprintf(detail, sizeof(detail), CP_FMT("%d / %d albums"),
-                 crazypod_artwork_library_prime_completed(),
-                 crazypod_artwork_library_prime_total());
+                 library.artwork_completed_shown,
+                 library.artwork_total_shown);
     }
     else {
         snprintf(
@@ -97,19 +127,44 @@ static void render_loading(void)
                         ? CP_FMT("Checking local file names, sizes and dates")
                         : CP_FMT("Reading local files and metadata"));
     }
+    snprintf(library.loading_detail_base,
+             sizeof(library.loading_detail_base), "%s", detail);
+    library.loading_elapsed_shown = -1;
+    if(!library.artwork_preparing && !loading_failed()) {
+        int elapsed = loading_elapsed_seconds();
+        char timed[96];
+
+        library.loading_elapsed_shown = elapsed;
+        snprintf(timed, sizeof(timed), CP_FMT("%s · %ds"),
+                 detail, elapsed);
+        snprintf(detail, sizeof(detail), "%s", timed);
+    }
     detail_label = crazypod_ui_widget_label(
-        library.host.parent, detail, &lv_font_montserrat_8,
-        COLOR_WHITE, 110);
+        library.host.parent, detail, &lv_font_montserrat_10,
+        COLOR_WHITE, 185);
     library.loading_detail = detail_label;
     lv_obj_set_width(detail_label, 260);
     lv_obj_set_style_text_align(
         detail_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(detail_label, 30, 155);
+    if(loading_failed()) {
+        lv_obj_t *hint = crazypod_ui_widget_label(
+            library.host.parent,
+            CP_TR("Press MENU to go back. "
+                  "Re-entering will retry."),
+            &lv_font_montserrat_10, COLOR_WHITE, 185);
+
+        lv_obj_set_width(hint, 260);
+        lv_obj_set_style_text_align(
+            hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(hint, 30, 182);
+    }
 }
 
 static void finish_loading(void)
 {
     library.loading = false;
+    library.loading_since = 0;
     library.loading_detail = NULL;
     if(library.host.route_visible != NULL &&
        library.host.route_visible() &&
@@ -169,6 +224,15 @@ void crazypod_music_library_initialize(long now)
 
 void crazypod_music_library_begin(long now)
 {
+    /* The deferred boot catalog load may have completed
+     * after initialize recorded scan_pending against the
+     * not-yet-loaded catalog. A ready, current catalog
+     * needs no scan and no loading page. */
+    if(library.scan_pending &&
+       crazypod_music_catalog_ready() &&
+       crazypod_music_catalog_validation() ==
+           CRAZYPOD_MUSIC_VALIDATION_CURRENT)
+        library.scan_pending = false;
     if(crazypod_music_catalog_validation() ==
            CRAZYPOD_MUSIC_VALIDATION_RUNNING ||
        library.scan_pending ||
@@ -178,6 +242,8 @@ void crazypod_music_library_begin(long now)
            library.scan_generation_seen) {
         library.loaded = false;
         library.loading = true;
+        if(library.loading_since == 0)
+            library.loading_since = now;
         library.scan_start_failed = false;
         library.scan_failure = CRAZYPOD_MUSIC_SCAN_OK;
         render_loading();
@@ -191,6 +257,7 @@ void crazypod_music_library_begin(long now)
 
     library.loaded = false;
     library.loading = true;
+    library.loading_since = now;
     library.scan_start_failed = false;
     library.scan_failure = CRAZYPOD_MUSIC_SCAN_OK;
     library.artwork_cache_failed = false;
@@ -208,6 +275,7 @@ void crazypod_music_library_leave(long now)
     crazypod_music_cancel_scan();
     crazypod_artwork_cancel_library_prime();
     library.loading = false;
+    library.loading_since = 0;
     library.loading_detail = NULL;
     library.scan_start_failed = false;
     library.scan_failure = CRAZYPOD_MUSIC_SCAN_OK;
@@ -223,6 +291,11 @@ void crazypod_music_library_leave(long now)
 
 void crazypod_music_library_service(long now, bool storage_active)
 {
+    if(library.scan_pending && !library.loading &&
+       crazypod_music_catalog_ready() &&
+       crazypod_music_catalog_validation() ==
+           CRAZYPOD_MUSIC_VALIDATION_CURRENT)
+        library.scan_pending = false;
     if(!storage_active &&
        crazypod_music_take_catalog_stale()) {
         crazypod_artwork_invalidate_library_cache();
@@ -297,14 +370,44 @@ bool crazypod_music_library_update(void)
         validation == CRAZYPOD_MUSIC_VALIDATION_FAILED)) {
         begin_artwork_preparation();
     }
+    if(library.loading && !library.artwork_preparing &&
+       !loading_failed() && library.loading_detail != NULL) {
+        int elapsed = loading_elapsed_seconds();
+
+        if(elapsed != library.loading_elapsed_shown) {
+            char timed[96];
+
+            library.loading_elapsed_shown = elapsed;
+            snprintf(timed, sizeof(timed),
+                     CP_FMT("%s · %ds"),
+                     library.loading_detail_base, elapsed);
+            CP_LV_LABEL_SET_TEXT(
+                library.loading_detail, timed);
+        }
+    }
     if(library.artwork_preparing) {
         if(library.loading_detail != NULL) {
-            char progress[48];
+            int completed =
+                crazypod_artwork_library_prime_completed();
+            int total = crazypod_artwork_library_prime_total();
 
-            snprintf(progress, sizeof(progress), CP_FMT("%d / %d albums"),
-                     crazypod_artwork_library_prime_completed(),
-                     crazypod_artwork_library_prime_total());
-            CP_LV_LABEL_SET_TEXT(library.loading_detail, progress);
+            /* The 250 ms playback tick lands here while
+             * priming; an album takes far longer than one
+             * tick, and set_text reallocates and
+             * invalidates the label even when the counts
+             * have not moved. */
+            if(completed != library.artwork_completed_shown ||
+               total != library.artwork_total_shown) {
+                char progress[48];
+
+                library.artwork_completed_shown = completed;
+                library.artwork_total_shown = total;
+                snprintf(progress, sizeof(progress),
+                         CP_FMT("%d / %d albums"),
+                         completed, total);
+                CP_LV_LABEL_SET_TEXT(
+                    library.loading_detail, progress);
+            }
         }
         if(crazypod_artwork_library_prime_failed()) {
             library.artwork_preparing = false;
@@ -340,6 +443,7 @@ void crazypod_music_library_schedule_rescan(long not_before)
     if(library.host.route_visible != NULL &&
        library.host.route_visible()) {
         library.loading = true;
+        library.loading_since = current_tick;
         library.scan_start_failed = false;
         render_loading();
         lv_refr_now(NULL);

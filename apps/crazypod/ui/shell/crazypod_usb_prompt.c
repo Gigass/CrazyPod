@@ -22,7 +22,7 @@
 #include "crazypod_usb_prompt.h"
 
 #define COLOR_WHITE 0xFFFFFF
-#define COLOR_PANEL 0x1B1B22
+#define COLOR_INK 0x141418
 #define USB_PROMPT_TIMEOUT (5 * HZ)
 
 struct usb_prompt_state {
@@ -32,6 +32,7 @@ struct usb_prompt_state {
     lv_obj_t *rows[2];
     lv_obj_t *markers[2];
     int selected;
+    bool light;
     unsigned request;
     struct crazypod_usb_prompt_callbacks callbacks;
     struct semaphore response;
@@ -96,22 +97,28 @@ static void refresh_prompt(void)
     for(index = 0; index < 2; ++index) {
         bool selected = index == prompt.selected;
 
+        /* Floating panels carry no selection bar:
+         * the selected row is a subtle background
+         * tint plus the play marker. */
         lv_obj_set_style_bg_color(
             prompt.rows[index],
-            lv_color_hex(selected ? COLOR_WHITE : COLOR_PANEL), 0);
+            lv_color_hex(prompt.light ? COLOR_INK
+                                      : COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(
-            prompt.rows[index], selected ? 34 : LV_OPA_TRANSP, 0);
+            prompt.rows[index],
+            selected ? (prompt.light ? 40 : 58)
+                     : LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(
-            prompt.rows[index], selected ? 1 : 0, 0);
-        lv_obj_set_style_border_color(
-            prompt.rows[index], lv_color_hex(COLOR_WHITE), 0);
-        lv_obj_set_style_border_opa(
-            prompt.rows[index], selected ? 72 : 0, 0);
+            prompt.rows[index], 0, 0);
+        lv_obj_set_style_shadow_width(
+            prompt.rows[index], 0, 0);
+        lv_obj_set_style_shadow_opa(
+            prompt.rows[index], LV_OPA_TRANSP, 0);
         CP_LV_LABEL_SET_TEXT(
             prompt.markers[index],
             selected ? LV_SYMBOL_PLAY : LV_SYMBOL_BULLET);
         lv_obj_set_style_text_opa(
-            prompt.markers[index], selected ? 210 : 90, 0);
+            prompt.markers[index], selected ? 210 : 140, 0);
     }
 }
 
@@ -190,6 +197,7 @@ void crazypod_usb_prompt_show(unsigned request)
     int option_width;
     int maximum_label_width;
     int index;
+    uint32_t ink;
 
     if(prompt.parent == NULL || prompt.callbacks.create_panel == NULL) {
         prompt.result = USB_MODE_CHARGE;
@@ -206,14 +214,19 @@ void crazypod_usb_prompt_show(unsigned request)
         prompt.callbacks.before_show();
     prompt.request = request;
     prompt.selected = 0;
+    prompt.light = crazypod_ui_widget_light_mode();
+    ink = prompt.light ? COLOR_INK : COLOR_WHITE;
     prompt.data_blocking = false;
     prompt.root = make_box(
         prompt.parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
     lv_obj_remove_flag(prompt.root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(prompt.root);
-    (void)crazypod_desktop_native_create_modal_underlay(
-        prompt.root);
+    if(prompt.light)
+        crazypod_desktop_native_discard_modal_underlay();
+    else
+        (void)crazypod_desktop_native_create_modal_underlay(
+            prompt.root);
     content_width = crazypod_popup_text_width(
         CP_TR("Choose Mode"), &lv_font_montserrat_12) +
         2 * option_inset;
@@ -252,7 +265,20 @@ void crazypod_usb_prompt_show(unsigned request)
     geometry = crazypod_popup_centered_geometry(
         crazypod_popup_clamp_width(
             content_width, 0, 236, LCD_WIDTH - 32),
-        options_y + option_height + 11);
+        options_y + option_height + 27);
+    if(prompt.light) {
+        int offset = (LCD_HEIGHT - 32 - geometry.height) / 2;
+
+        if(offset < 0)
+            offset = 0;
+        title_y += offset;
+        detail_y += offset;
+        options_y += offset;
+        geometry.x = 0;
+        geometry.y = 32;
+        geometry.width = LCD_WIDTH;
+        geometry.height = LCD_HEIGHT - 32;
+    }
     prompt.panel = prompt.callbacks.create_panel(
         prompt.root, geometry.x, geometry.y,
         geometry.width, geometry.height);
@@ -265,13 +291,13 @@ void crazypod_usb_prompt_show(unsigned request)
         maximum_label_width = 1;
     title = make_label(
         prompt.panel, CP_TR("USB CONNECTED"), &lv_font_montserrat_10,
-        COLOR_WHITE, 110);
+        ink, 165);
     lv_obj_set_width(title, geometry.width - 2 * option_inset);
     lv_obj_set_style_text_align(title, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(title, option_inset, title_y);
     detail = make_label(
         prompt.panel, CP_TR("Choose Mode"), &lv_font_montserrat_12,
-        COLOR_WHITE, 235);
+        ink, 235);
     lv_obj_set_width(detail, geometry.width - 2 * option_inset);
     lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(detail, option_inset, detail_y);
@@ -294,10 +320,10 @@ void crazypod_usb_prompt_show(unsigned request)
         prompt.rows[index] = make_box(
             prompt.panel, x, options_y,
             option_width, option_height, 9,
-            COLOR_WHITE, LV_OPA_TRANSP);
+            ink, LV_OPA_TRANSP);
         symbol = make_label(
             prompt.rows[index], symbols[index],
-            &lv_font_montserrat_12, COLOR_WHITE, 220);
+            &lv_font_montserrat_12, ink, 220);
         lv_obj_set_width(symbol, symbol_column_width);
         lv_obj_set_style_text_align(
             symbol, LV_TEXT_ALIGN_CENTER, 0);
@@ -305,7 +331,7 @@ void crazypod_usb_prompt_show(unsigned request)
             symbol, group_x, CRAZYPOD_UI_ROW_LABEL_MARKER);
         label = make_label(
             prompt.rows[index], titles[index],
-            &lv_font_montserrat_10, COLOR_WHITE, 235);
+            &lv_font_montserrat_10, ink, 235);
         lv_obj_set_width(label, label_width);
         lv_obj_set_style_text_align(
             label, LV_TEXT_ALIGN_CENTER, 0);
@@ -315,7 +341,7 @@ void crazypod_usb_prompt_show(unsigned request)
         lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
         prompt.markers[index] = make_label(
             prompt.rows[index], LV_SYMBOL_BULLET,
-            &lv_font_montserrat_8, COLOR_WHITE, 90);
+            &lv_font_montserrat_8, ink, 140);
         lv_obj_set_width(prompt.markers[index], marker_width);
         lv_obj_set_style_text_align(
             prompt.markers[index], LV_TEXT_ALIGN_CENTER, 0);
@@ -324,6 +350,18 @@ void crazypod_usb_prompt_show(unsigned request)
             group_x + symbol_column_width + text_gap +
                 label_width + text_gap,
             CRAZYPOD_UI_ROW_LABEL_MARKER);
+    }
+    {
+        lv_obj_t *hint = make_label(
+            prompt.panel,
+            CP_TR("No choice in 5s: Charge"),
+            &lv_font_montserrat_8, ink, 150);
+
+        lv_obj_set_width(hint, geometry.width - 2 * option_inset);
+        lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(
+            hint, option_inset, options_y + option_height + 6);
     }
     refresh_prompt();
     if(prompt.callbacks.animate_panel != NULL)
@@ -345,20 +383,22 @@ static void show_data_blocker(void)
     memset(prompt.markers, 0, sizeof(prompt.markers));
     prompt.data_blocking = true;
 
-    lv_obj_set_style_bg_color(prompt.root, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_color(
+        prompt.root,
+        lv_color_hex(prompt.light ? 0xFFFFFF : 0x000000), 0);
     lv_obj_set_style_bg_opa(prompt.root, LV_OPA_COVER, 0);
     lv_obj_move_foreground(prompt.root);
 
     label = make_label(
         prompt.root, LV_SYMBOL_USB, &lv_font_montserrat_24,
-        COLOR_WHITE, 220);
+        prompt.light ? COLOR_INK : COLOR_WHITE, 220);
     lv_obj_set_size(label, LCD_WIDTH, 30);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(label, 0, 65);
 
     label = make_label(
         prompt.root, CP_TR("USB DATA MODE"), &lv_font_montserrat_16,
-        COLOR_WHITE, 235);
+        prompt.light ? COLOR_INK : COLOR_WHITE, 235);
     lv_obj_set_size(label, LCD_WIDTH, 20);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(label, LV_ALIGN_CENTER, 0, 0);
@@ -428,8 +468,6 @@ bool crazypod_usb_prompt_handle_button(
                 ? USB_MODE_CHARGE : USB_MODE_MASS_STORAGE);
     else if(base == BUTTON_MENU && !repeated)
         crazypod_usb_prompt_finish(USB_MODE_CHARGE);
-    else if(base == BUTTON_PLAY && !repeated)
-        crazypod_usb_prompt_finish(USB_MODE_MASS_STORAGE);
     return true;
 }
 

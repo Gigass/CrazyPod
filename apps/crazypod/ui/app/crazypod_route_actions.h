@@ -18,23 +18,19 @@ void crazypod_route_actions_configure(
     const struct crazypod_route_actions_host *host);
 void crazypod_route_actions_push(
     enum crazypod_route route, int group);
-void crazypod_route_actions_push_selected(
+bool crazypod_route_actions_push_selected(
     enum crazypod_route route, int group, int selected);
 void crazypod_route_actions_pop(void);
 void crazypod_route_actions_request_now_playing(void);
 void crazypod_route_actions_activate(long now);
 void crazypod_route_actions_activate_overlay_state(
     const struct route_state *state, long now);
-void crazypod_route_actions_move(int direction, long now);
+bool crazypod_route_actions_move(int direction, long now);
 bool crazypod_route_actions_alpha_jump(
     int direction, long now);
-void crazypod_route_actions_begin_note(
-    uint32_t id, bool resume_draft);
 void crazypod_route_actions_show_calendar_day(int date);
 bool crazypod_route_actions_confirm_photos(
     const struct route_state *state, long now);
-bool crazypod_route_actions_note_dirty(void);
-void crazypod_route_actions_service_notes(void);
 enum crazypod_app_id crazypod_route_actions_selected_app(void);
 void crazypod_route_actions_main_menu_changed(
     enum crazypod_app_id preferred,

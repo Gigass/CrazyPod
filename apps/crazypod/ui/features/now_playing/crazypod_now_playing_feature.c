@@ -17,6 +17,7 @@
 #include "../../../crazypod_music.h"
 #include "../../../crazypod_playlist.h"
 #include "crazypod_now_playing_feature.h"
+#include "../../presentation/crazypod_ui_text.h"
 
 #define NOW_ARTWORK_PLACEHOLDER_SIZE CRAZYPOD_ARTWORK_CACHE_SIZE
 #define NOW_ARTWORK_SLOT_COUNT 3
@@ -45,6 +46,16 @@ static struct {
     int target_slot;
     int committed_slot;
     int source_size;
+    /* Settled-sync signature: see artwork_sync. */
+    bool sync_valid;
+    unsigned sync_queue_generation;
+    int sync_queue_index;
+    int sync_queue_count;
+    int sync_repeat;
+    bool sync_shuffle;
+    int sync_source_size;
+    unsigned sync_scan_generation;
+    unsigned sync_artwork_generation;
 } navigation;
 
 static bool copy_current_track(struct crazypod_track *track)
@@ -262,8 +273,9 @@ bool crazypod_now_playing_feature_item_title(
         return false;
     have_track = crazypod_queue_copy_path(index, path, sizeof(path)) &&
         crazypod_music_copy_track(crazypod_music_find_track(path), &track);
-    snprintf(queue_title, sizeof(queue_title), "%s",
-             have_track ? track.title : "");
+    crazypod_ui_text_copy_truncated(
+        queue_title, sizeof(queue_title),
+        have_track ? track.title : "");
     *title = queue_title;
     return true;
 }
@@ -286,6 +298,7 @@ void crazypod_now_playing_navigation_initialize(void)
     navigation.committed_generation = 1;
     navigation.committed_generation_seen = 1;
     navigation.committed_source_generation = 0;
+    navigation.sync_valid = false;
     prepare_placeholder();
     navigation.committed_artwork = &placeholder_descriptor;
 }
@@ -300,35 +313,63 @@ void crazypod_now_playing_artwork_set_source_size(int source_size)
     navigation.source_size = source_size;
 }
 
-int crazypod_now_playing_artwork_slot(
-    const struct crazypod_track *track)
-{
-    int index = track != NULL
-        ? slot_index_for_path(track->path) : -1;
-
-    if(index < 0)
-        index = navigation.target_slot;
-    if(index < 0 || index >= NOW_ARTWORK_SLOT_COUNT)
-        index = 0;
-    return now_artwork_slots[index];
-}
-
 void crazypod_now_playing_artwork_sync(void)
 {
     struct crazypod_track track;
     struct crazypod_track first;
     struct crazypod_track second;
-    bool have_track = copy_current_track(&track);
+    bool have_track;
     bool have_first;
     bool have_second;
     const lv_image_dsc_t *descriptor;
     enum crazypod_artwork_state state;
     bool reserved[NOW_ARTWORK_SLOT_COUNT] = { false, false, false };
     int matched;
+    unsigned queue_generation = crazypod_queue_generation();
+    int queue_index = crazypod_queue_index();
+    int queue_count = crazypod_queue_count();
+    int repeat = crazypod_queue_repeat();
+    bool shuffle = crazypod_queue_shuffle();
+    unsigned scan_generation = crazypod_music_scan_generation();
+    unsigned artwork_generation = crazypod_artwork_generation();
 
+    /* Callers poll this every main-loop pass and on the
+     * 250 ms playback tick. Once the target artwork is
+     * committed (image, or placeholder for a track with
+     * none) and the prefetch slots are scheduled, the
+     * outcome cannot change until the queue, repeat or
+     * shuffle mode, catalog, artwork slots or source size
+     * do -- every one of those is in the signature, and
+     * artwork invalidation and slot publishes bump the
+     * artwork generation. Skipping the settled case avoids
+     * three track copies, three path lookups and three
+     * artwork load calls per poll. A pending decode is
+     * never settled, so completion is still picked up on
+     * the next poll. */
+    if(navigation.sync_valid &&
+       navigation.sync_queue_generation == queue_generation &&
+       navigation.sync_queue_index == queue_index &&
+       navigation.sync_queue_count == queue_count &&
+       navigation.sync_repeat == repeat &&
+       navigation.sync_shuffle == shuffle &&
+       navigation.sync_source_size == navigation.source_size &&
+       navigation.sync_scan_generation == scan_generation &&
+       navigation.sync_artwork_generation == artwork_generation)
+        return;
+    navigation.sync_valid = false;
+    have_track = copy_current_track(&track);
     if(!have_track) {
         navigation.target_path[0] = '\0';
         commit_placeholder("");
+        navigation.sync_queue_generation = queue_generation;
+        navigation.sync_queue_index = queue_index;
+        navigation.sync_queue_count = queue_count;
+        navigation.sync_repeat = repeat;
+        navigation.sync_shuffle = shuffle;
+        navigation.sync_source_size = navigation.source_size;
+        navigation.sync_scan_generation = scan_generation;
+        navigation.sync_artwork_generation = artwork_generation;
+        navigation.sync_valid = true;
         return;
     }
     if(strcmp(navigation.target_path, track.path) != 0) {
@@ -366,6 +407,21 @@ void crazypod_now_playing_artwork_sync(void)
     if(have_second &&
        (!have_first || strcmp(second.path, first.path) != 0))
         schedule_prefetch(&second, 20, reserved);
+    if(strcmp(navigation.committed_path, track.path) == 0 &&
+       ((state == CRAZYPOD_ARTWORK_IMAGE &&
+         descriptor != NULL) ||
+        state == CRAZYPOD_ARTWORK_EMPTY ||
+        state == CRAZYPOD_ARTWORK_ERROR)) {
+        navigation.sync_queue_generation = queue_generation;
+        navigation.sync_queue_index = queue_index;
+        navigation.sync_queue_count = queue_count;
+        navigation.sync_repeat = repeat;
+        navigation.sync_shuffle = shuffle;
+        navigation.sync_source_size = navigation.source_size;
+        navigation.sync_scan_generation = scan_generation;
+        navigation.sync_artwork_generation = artwork_generation;
+        navigation.sync_valid = true;
+    }
 }
 
 const lv_image_dsc_t *crazypod_now_playing_artwork_committed(

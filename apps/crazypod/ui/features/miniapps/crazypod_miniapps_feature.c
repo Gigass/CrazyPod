@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #ifdef SIMULATOR
 #include "button.h"
 #include <stdlib.h>
@@ -54,6 +55,37 @@ const char *crazypod_miniapps_feature_title(
         return name != NULL ? name : CP_TR("MINI APP");
     }
     return CP_TR("MINI APPS");
+}
+
+bool crazypod_miniapps_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    const struct crazypod_miniapp_metadata *metadata;
+
+    *detail = NULL;
+    if(state->route != UTILITIES_ROUTE_MENU ||
+       index == MINIAPP_GAMEBOY_ROW)
+        return true;
+    metadata = crazypod_miniapps_metadata(
+        index - MINIAPP_PACKAGE_ROW_OFFSET);
+    if(crazypod_miniapp_runtime_last_error() !=
+           CRAZYPOD_MINIAPP_OK &&
+       crazypod_miniapp_runtime_last_error_index() ==
+           index - MINIAPP_PACKAGE_ROW_OFFSET) {
+        /* The wide light list has no preview pane, so an
+         * open failure stored only in last_error was
+         * invisible. Show it on the row itself. */
+        static char error_detail[64];
+
+        snprintf(error_detail, sizeof(error_detail),
+                 CP_FMT("Package error %d"),
+                 crazypod_miniapp_runtime_last_error());
+        *detail = error_detail;
+        return true;
+    }
+    *detail = metadata != NULL ? metadata->summary : NULL;
+    return true;
 }
 
 bool crazypod_miniapps_feature_item_title(
@@ -154,12 +186,6 @@ void crazypod_miniapps_feature_note_opened(void)
     crazypod_miniapp_runtime_opened();
 }
 
-void crazypod_miniapps_feature_push_wheel(
-    const struct cp_input_event *event)
-{
-    crazypod_miniapp_runtime_push_wheel(event);
-}
-
 void crazypod_miniapps_feature_push_wheel_coalesced(
     const struct cp_input_event *event)
 {
@@ -255,6 +281,32 @@ int crazypod_miniapps_feature_service(
         events |= CRAZYPOD_MINIAPPS_SERVICE_CLOSE;
     if(active && crazypod_miniapp_runtime_take_render())
         events |= CRAZYPOD_MINIAPPS_SERVICE_RENDER;
+    if(active) {
+        /* Host overlays (text prompt, exit prompt, scene
+         * modal) are not scene mutations: opening one
+         * set no dirty flag, so it never drew and the
+         * user operated blind. Render on transitions,
+         * and honor the UI-refresh flag instead of
+         * discarding it. */
+        static bool prompt_was_visible;
+        static bool exit_was_visible;
+        static bool modal_was_visible;
+        bool prompt_visible =
+            crazypod_miniapp_text_prompt_visible();
+        bool exit_visible =
+            crazypod_miniapp_input_exit_prompt_visible();
+        bool modal_visible =
+            crazypod_miniapp_scene_modal_visible();
+
+        if(prompt_visible != prompt_was_visible ||
+           exit_visible != exit_was_visible ||
+           modal_visible != modal_was_visible ||
+           crazypod_miniapps_take_ui_refresh())
+            events |= CRAZYPOD_MINIAPPS_SERVICE_RENDER;
+        prompt_was_visible = prompt_visible;
+        exit_was_visible = exit_visible;
+        modal_was_visible = modal_visible;
+    }
     return events;
 }
 
@@ -270,6 +322,20 @@ bool crazypod_miniapps_feature_motion_active(void)
          crazypod_miniapp_input_motion_active());
 }
 
+int crazypod_miniapps_feature_wait_ticks(long ticks_per_second)
+{
+    long frame_wait;
+
+    if(!crazypod_miniapps_is_open() || ticks_per_second <= 0)
+        return ticks_per_second > 0
+            ? (int)ticks_per_second : 1;
+    if(crazypod_miniapp_input_motion_active()) {
+        frame_wait = ticks_per_second / 50;
+        return frame_wait > 0 ? (int)frame_wait : 1;
+    }
+    return crazypod_miniapp_runtime_wait_ticks(ticks_per_second);
+}
+
 void crazypod_miniapps_feature_close(void)
 {
     crazypod_miniapps_close();
@@ -282,11 +348,6 @@ void crazypod_miniapps_feature_reset_input(void)
     crazypod_miniapp_input_reset_state();
 }
 
-void crazypod_miniapps_feature_rescan(void)
-{
-    crazypod_miniapp_runtime_rescan();
-}
-
 void crazypod_miniapps_feature_request_rescan(void)
 {
     crazypod_miniapp_runtime_request_rescan();
@@ -295,6 +356,11 @@ void crazypod_miniapps_feature_request_rescan(void)
 void crazypod_miniapps_feature_service_rescan(void)
 {
     crazypod_miniapp_runtime_service_rescan();
+}
+
+void crazypod_miniapps_feature_finish_rescan(void)
+{
+    crazypod_miniapp_runtime_finish_rescan();
 }
 
 bool crazypod_miniapps_feature_rescan_pending(void)

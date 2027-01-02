@@ -18,6 +18,7 @@
 #include "crazypod_photo_screen.h"
 
 #define WHITE 0xFFFFFF
+#define INK 0x141418
 #define FAVORITE_PROGRESS_WIDTH 126
 #define PHOTO_GRID_MEDIA_SLOTS 8
 
@@ -73,11 +74,11 @@ void crazypod_photo_screen_render_favorite_status(
             crazypod_photo_is_favorite(photo_index)
                 ? CP_TR("Hold to Remove Favorite")
                 : CP_TR("Hold to Add Favorite"),
-            &lv_font_montserrat_8, white_color, 225);
+            &lv_font_montserrat_8, white_color, LV_OPA_COVER);
         lv_obj_set_pos(label, 35, 5);
         track = crazypod_ui_widget_box(
             panel, 35, 22, FAVORITE_PROGRESS_WIDTH,
-            3, LV_RADIUS_CIRCLE, white_color, 40);
+            3, LV_RADIUS_CIRCLE, white_color, 90);
         if(width < 1)
             width = 1;
         favorite_progress_fill = crazypod_ui_widget_box(
@@ -131,6 +132,18 @@ lv_obj_t *crazypod_photo_screen_render_image(
         scale = LV_SCALE_NONE;
     if(scale == 0)
         scale = 1;
+    /* Extreme aspect ratios scaled the short side below
+     * one pixel and vanished. Grow until the short side
+     * is at least 2 px; the cell clips the long side. */
+    {
+        int short_side = descriptor->header.w < descriptor->header.h
+            ? descriptor->header.w : descriptor->header.h;
+        uint32_t minimum = (uint32_t)(
+            (2 * LV_SCALE_NONE + short_side - 1) / short_side);
+
+        if(scale < minimum)
+            scale = minimum;
+    }
     display_width = descriptor->header.w * scale / LV_SCALE_NONE;
     display_height = descriptor->header.h * scale / LV_SCALE_NONE;
     image = lv_image_create(parent);
@@ -153,8 +166,8 @@ void crazypod_photo_screen_render_delete_confirmation(
     lv_obj_t *label;
 
     label = crazypod_ui_widget_label(
-        parent, CP_TR("Delete"),
-        &lv_font_montserrat_12, white_color, 170);
+        parent, CP_TR("DELETE"),
+        &lv_font_montserrat_12, INK, LV_OPA_COVER);
     lv_obj_set_pos(label, 16, 41);
     card = crazypod_ui_widget_box(
         parent, 18, 64, 284, 94, 12,
@@ -162,7 +175,7 @@ void crazypod_photo_screen_render_delete_confirmation(
     lv_obj_set_style_border_width(card, 1, 0);
     lv_obj_set_style_border_color(
         card, lv_color_hex(0xFF453A), 0);
-    lv_obj_set_style_border_opa(card, 125, 0);
+    lv_obj_set_style_border_opa(card, 180, 0);
     {
         lv_obj_t *media = crazypod_ui_widget_box(
             card, 10, 10, 88, 74, 7,
@@ -176,13 +189,13 @@ void crazypod_photo_screen_render_delete_confirmation(
             label = crazypod_ui_widget_label(
                 media, video ? LV_SYMBOL_PLAY : LV_SYMBOL_IMAGE,
                 &lv_font_montserrat_24,
-                white_color, 85);
+                white_color, 150);
             lv_obj_center(label);
         }
     }
     label = crazypod_ui_widget_label(
         card, video ? CP_TR("Videos") : CP_TR("Photos"),
-        &lv_font_montserrat_8, muted_color, 180);
+        &lv_font_montserrat_8, muted_color, LV_OPA_COVER);
     lv_obj_set_pos(label, 111, 11);
     label = crazypod_ui_widget_label(
         card, name != NULL ? name : "",
@@ -192,13 +205,13 @@ void crazypod_photo_screen_render_delete_confirmation(
     lv_obj_set_pos(label, 111, 31);
     label = crazypod_ui_widget_label(
         card, CP_TR("Hold center to delete permanently"),
-        &lv_font_montserrat_8, 0xFF6B63, 220);
+        &lv_font_montserrat_8, 0xFF6B63, LV_OPA_COVER);
     lv_obj_set_width(label, 158);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_pos(label, 111, 55);
     card = crazypod_ui_widget_box(
         parent, 54, 174, 212, 38, 12,
-        0xFF453A, 210);
+        0xD70015, LV_OPA_COVER);
     label = crazypod_ui_widget_label(
         card, LV_SYMBOL_TRASH, &lv_font_montserrat_12,
         white_color, LV_OPA_COVER);
@@ -249,8 +262,8 @@ void crazypod_photo_screen_render_grid(
         start_row = 0;
     label = crazypod_ui_widget_label(
         parent, title != NULL ? title : "",
-        title_font, WHITE, 150);
-    lv_obj_set_pos(label, 14, 40);
+        title_font, INK, LV_OPA_COVER);
+    lv_obj_set_pos(label, 16, 34);
     if(count <= 0) {
         render_empty(parent, mode);
         return;
@@ -290,7 +303,7 @@ void crazypod_photo_screen_render_grid(
         else {
             lv_obj_t *refresh = crazypod_ui_widget_label(
                 cell, LV_SYMBOL_REFRESH, &lv_font_montserrat_16,
-                WHITE, 65);
+                WHITE, 150);
 
             grid_media_slots[visible].placeholder = refresh;
             lv_obj_center(refresh);
@@ -307,10 +320,23 @@ void crazypod_photo_screen_render_grid(
                 ring, is_selected ? 3 : 1, 0);
             lv_obj_set_style_border_color(
                 ring, lv_color_hex(
-                    is_selected ? WHITE : panel_color), 0);
+                    is_selected ? INK : panel_color), 0);
             lv_obj_set_style_border_opa(
-                ring, is_selected ? 235 : 90, 0);
+                ring, is_selected ? LV_OPA_COVER : 90, 0);
             lv_obj_remove_flag(ring, LV_OBJ_FLAG_CLICKABLE);
+            if(is_selected) {
+                lv_obj_t *inner = crazypod_ui_widget_box(
+                    cell, 3, 3, cell_size - 6, cell_size - 6, 5,
+                    WHITE, LV_OPA_TRANSP);
+
+                lv_obj_set_style_border_width(inner, 2, 0);
+                lv_obj_set_style_border_color(
+                    inner, lv_color_hex(WHITE), 0);
+                lv_obj_set_style_border_opa(
+                    inner, LV_OPA_COVER, 0);
+                lv_obj_remove_flag(
+                    inner, LV_OBJ_FLAG_CLICKABLE);
+            }
         }
     }
     snprintf(
@@ -319,7 +345,7 @@ void crazypod_photo_screen_render_grid(
         crazypod_photo_name(
             crazypod_photo_screen_grid_index(mode, selected)));
     label = crazypod_ui_widget_label(
-        parent, position, &lv_font_montserrat_8, WHITE, 145);
+        parent, position, &lv_font_montserrat_8, INK, 205);
     lv_obj_set_width(label, 292);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
@@ -335,11 +361,30 @@ void crazypod_photo_screen_refresh_grid_media(void)
             &grid_media_slots[visible];
         const lv_image_dsc_t *descriptor;
 
-        if(slot->cell == NULL || slot->image != NULL ||
-           !lv_obj_is_valid(slot->cell))
+        if(slot->cell == NULL || !lv_obj_is_valid(slot->cell))
             continue;
         descriptor = crazypod_photo_thumbnail(
             visible, slot->photo_index);
+        if(slot->image != NULL) {
+            /* The thumbnail slot may have been reused for
+             * another photo; never keep showing its pixels
+             * in this cell. */
+            if(descriptor != NULL &&
+               lv_image_get_src(slot->image) == descriptor)
+                continue;
+            if(lv_obj_is_valid(slot->image))
+                lv_obj_delete(slot->image);
+            slot->image = NULL;
+            if(descriptor == NULL) {
+                lv_obj_t *refresh = crazypod_ui_widget_label(
+                    slot->cell, LV_SYMBOL_REFRESH,
+                    &lv_font_montserrat_16, WHITE, 150);
+
+                slot->placeholder = refresh;
+                lv_obj_center(refresh);
+                continue;
+            }
+        }
         if(descriptor == NULL)
             continue;
         if(slot->placeholder != NULL &&
@@ -384,11 +429,11 @@ void crazypod_photo_screen_render_detail(
     else {
         label = crazypod_ui_widget_label(
             viewport, LV_SYMBOL_REFRESH, &lv_font_montserrat_24,
-            white_color, 130);
+            white_color, 185);
         lv_obj_set_pos(label, 148, 89);
         label = crazypod_ui_widget_label(
             viewport, CP_TR("Loading photo"), &lv_font_montserrat_10,
-            white_color, 160);
+            white_color, LV_OPA_COVER);
         lv_obj_set_width(label, 200);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_set_pos(label, 60, 124);
@@ -399,7 +444,7 @@ void crazypod_photo_screen_render_detail(
             12, factory_context);
     label = crazypod_ui_widget_label(
         viewport, crazypod_photo_name(photo_index),
-        &lv_font_montserrat_8, white_color, 225);
+        &lv_font_montserrat_8, white_color, LV_OPA_COVER);
     lv_obj_set_width(label, 204);
     lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(label, info_x + 12, info_y + 11);
@@ -414,9 +459,17 @@ void crazypod_photo_screen_render_detail(
         crazypod_ui_widget_pixel_heart(
             viewport, info_x + 216, info_y + 13, 1,
             0xFF375F, LV_OPA_COVER);
+    if(model->zoom_percent > 100) {
+        label = crazypod_ui_widget_label(
+            viewport, CP_TR("MENU"), &lv_font_montserrat_8,
+            white_color, 200);
+        lv_obj_set_width(label, 120);
+        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(label, 100, 8);
+    }
     label = crazypod_ui_widget_label(
         viewport, zoom_label, &lv_font_montserrat_8,
-        white_color, 210);
+        white_color, LV_OPA_COVER);
     lv_obj_set_width(label, 54);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_pos(label, info_x + 234, info_y + 11);

@@ -35,6 +35,9 @@ static int today_date(void)
 
 static void open_music(void)
 {
+    /* Complete the deferred boot catalog load before
+     * deciding the library is empty and scanning. */
+    (void)crazypod_music_ensure_catalog_loaded();
     (void)crazypod_music_validate_catalog_async();
     crazypod_shell_open_product();
     host.boost(true);
@@ -49,6 +52,7 @@ static void open_music(void)
 void crazypod_app_launcher_open_now_playing(void)
 {
     shuffle_pending = false;
+    (void)crazypod_music_ensure_catalog_loaded();
     (void)crazypod_music_validate_catalog_async();
     crazypod_shell_open_product();
     host.boost(true);
@@ -79,6 +83,7 @@ static void start_shuffle(void)
 static void request_shuffle(void)
 {
     shuffle_pending = true;
+    (void)crazypod_music_ensure_catalog_loaded();
     open_shuffle_screen();
     (void)crazypod_music_validate_catalog_async();
     if(!crazypod_music_library_loaded())
@@ -147,13 +152,19 @@ void crazypod_app_launcher_open(enum crazypod_app_id id)
         open_route(EXTRAS_ROUTE_MENU);
         break;
     case CRAZYPOD_APP_NOTES:
-        crazypod_notes_feature_refresh_draft();
-        open_route(NOTES_ROUTE_MENU);
+        crazypod_shell_open_product();
+        host.boost(true);
+        /* Scan (and one-time legacy migration) only on
+         * entry; the list then uses the cached catalog. */
+        crazypod_notes_feature_enter();
+        crazypod_ui_routes_reset(NOTES_ROUTE_MENU, -1, 0);
+        host.render(true);
         break;
     case CRAZYPOD_APP_BOOKS:
         crazypod_app_launcher_open_books();
         break;
     case CRAZYPOD_APP_PODCASTS:
+        (void)crazypod_music_ensure_catalog_loaded();
         (void)crazypod_music_validate_catalog_async();
         open_route(PODCASTS_ROUTE_MENU);
         if(!crazypod_music_library_loaded())
@@ -161,6 +172,11 @@ void crazypod_app_launcher_open(enum crazypod_app_id id)
         break;
     case CRAZYPOD_APP_MINI_APPS:
         host.boost(true);
+        /* The boot package scan is stepped in idle time;
+         * entering the list completes it so a package
+         * dropped in before boot is not missing (or the
+         * list empty) on first entry. */
+        crazypod_miniapps_feature_finish_rescan();
         (void)crazypod_miniapps_feature_prepare();
         open_route(UTILITIES_ROUTE_MENU);
         break;
@@ -168,11 +184,11 @@ void crazypod_app_launcher_open(enum crazypod_app_id id)
         open_route(CLOCK_ROUTE_MENU);
         break;
     case CRAZYPOD_APP_CONTACTS:
-        crazypod_organizer_ensure_loaded();
+        crazypod_contacts_ensure_loaded();
         open_route(CONTACTS_ROUTE_LIST);
         break;
     case CRAZYPOD_APP_CALENDAR:
-        crazypod_organizer_ensure_loaded();
+        crazypod_calendar_ensure_loaded();
         crazypod_organizer_feature_set_focus_date(
             today_date());
         open_route(CALENDAR_ROUTE_MENU);

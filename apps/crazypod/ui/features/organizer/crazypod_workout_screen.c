@@ -77,13 +77,17 @@ void crazypod_workout_screen_render_active(
         ring, lv_color_hex(running ? 0xA8F12D : 0xFFB340), 0);
     lv_obj_set_style_border_opa(ring, 235, 0);
     label = crazypod_ui_widget_label(
-        ring, running ? LV_SYMBOL_PLAY : CP_TR("II"),
+        ring, running ? CP_TR("II") : LV_SYMBOL_PLAY,
         &lv_font_montserrat_24,
         running ? 0xA8F12D : 0xFFB340, LV_OPA_COVER);
     lv_obj_center(label);
     label = crazypod_ui_widget_label(
         content, crazypod_workout_activity_title(activity),
         &lv_font_montserrat_10, CRAZYPOD_WORKOUT_WHITE, 165);
+    /* Long titles ("Functional Strength") ran off the
+     * right edge; truncate inside the text column. */
+    lv_obj_set_width(label, 126);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_pos(label, 174, 56);
     format_duration(elapsed, sizeof(elapsed), seconds);
     label = crazypod_ui_widget_label(
@@ -133,6 +137,8 @@ void crazypod_workout_screen_render_summary(lv_obj_t *content)
         CRAZYPOD_WORKOUT_WHITE, 230);
     lv_obj_set_pos(label, 16, 14);
     lv_obj_set_width(label, 252);
+    lv_obj_set_height(label, 122);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
 }
 
 void crazypod_workout_screen_render_detail(
@@ -165,6 +171,8 @@ void crazypod_workout_screen_render_detail(
         CRAZYPOD_WORKOUT_WHITE, 230);
     lv_obj_set_pos(label, 16, 14);
     lv_obj_set_width(label, 252);
+    lv_obj_set_height(label, 122);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
 }
 
 #endif

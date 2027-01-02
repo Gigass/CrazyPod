@@ -32,7 +32,12 @@
     (CRAZYPOD_NOW_COVER_Y + CRAZYPOD_NOW_LYRICS_COVER_SIZE - \
      CRAZYPOD_NOW_COVER_CAPTION_HEIGHT)
 #define CRAZYPOD_NOW_SHADE_COLOR 0x05070A
-#define CRAZYPOD_NOW_SHADE_OPA 96
+/* Must match SHADE_OPA in crazypod_now_presentation.c and
+ * NOW_SHADE_OPA in crazypod_now_playing_render.c: the text
+ * contrast color is computed for exactly this shade. At 96
+ * the backdrop was brighter than calculated and white text
+ * could land on a too-light background. */
+#define CRAZYPOD_NOW_SHADE_OPA 118
 #define CRAZYPOD_NOW_LYRICS_X 144
 #define CRAZYPOD_NOW_LYRICS_Y 61
 #define CRAZYPOD_NOW_LYRICS_WIDTH 158
@@ -53,8 +58,12 @@
     ((HZ / 12) > 0 ? (HZ / 12) : 1)
 #define CRAZYPOD_NOW_LYRICS_SCROLL_HOLD \
     ((HZ * 2) > 0 ? (HZ * 2) : 1)
+/* 5 fps: the wave is a decorative fake waveform, and
+ * halving its full-surface repaint is the cheapest
+ * sustained saving on this page. The phase advances by
+ * two steps per frame so the motion speed is unchanged. */
 #define CRAZYPOD_NOW_WAVE_FRAME_TICKS \
-    ((HZ / 10) > 0 ? (HZ / 10) : 1)
+    ((HZ / 5) > 0 ? (HZ / 5) : 1)
 
 static struct crazypod_now_screen_view now_view;
 static char rendered_track_path[MAX_PATH];
@@ -78,7 +87,8 @@ static lv_obj_t *make_label(
 
 static void hide_label(lv_obj_t *label)
 {
-    if(label != NULL)
+    if(label != NULL &&
+       !lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN))
         lv_obj_add_flag(label, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -86,9 +96,13 @@ static void set_context_label_text(lv_obj_t *label, const char *text)
 {
     if(label == NULL)
         return;
-    CP_LV_LABEL_SET_TEXT(label, text != NULL ? text : "");
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_CLIP);
-    lv_obj_set_style_text_line_space(label, 0, 0);
+    /* Long mode and line space are set once at creation;
+     * re-setting them (and identical text) on every lyric
+     * line only invalidates the label again. */
+    if(text == NULL)
+        text = "";
+    if(strcmp(lv_label_get_text(label), text) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
 }
 
 static int set_current_label_text(lv_obj_t *label, const char *text)
@@ -98,10 +112,10 @@ static int set_current_label_text(lv_obj_t *label, const char *text)
 
     if(label == NULL)
         return 0;
-    CP_LV_LABEL_SET_TEXT(label, text != NULL ? text : "");
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
-    lv_obj_set_style_text_line_space(
-        label, CRAZYPOD_NOW_LYRICS_CURRENT_LINE_SPACE, 0);
+    if(text == NULL)
+        text = "";
+    if(strcmp(lv_label_get_text(label), text) != 0)
+        CP_LV_LABEL_SET_TEXT(label, text);
     font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
     lv_text_get_size(
         &size, lv_label_get_text(label), font, 0,
@@ -117,9 +131,16 @@ static void show_wrapped_label(
 {
     if(label == NULL)
         return;
-    lv_obj_set_pos(label, 0, y);
-    lv_obj_set_size(label, CRAZYPOD_NOW_LYRICS_WIDTH, height);
-    lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
+    /* Consecutive lines usually keep the same height
+     * class, so geometry is already correct; pos/size
+     * setters invalidate old and new rects regardless. */
+    if(lv_obj_get_x(label) != 0 || lv_obj_get_y(label) != y)
+        lv_obj_set_pos(label, 0, y);
+    if(lv_obj_get_width(label) != CRAZYPOD_NOW_LYRICS_WIDTH ||
+       lv_obj_get_height(label) != height)
+        lv_obj_set_size(label, CRAZYPOD_NOW_LYRICS_WIDTH, height);
+    if(lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN))
+        lv_obj_remove_flag(label, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void layout_lyrics(
@@ -274,7 +295,6 @@ void crazypod_now_screen_render(
     const lv_image_dsc_t *presentation_backdrop = NULL;
     uint32_t content_color = COLOR_WHITE;
     lv_obj_t *backdrop;
-    lv_obj_t *shade;
     lv_obj_t *title;
     lv_obj_t *artist;
     enum crazypod_ui_icon mode_icon;
@@ -323,10 +343,9 @@ void crazypod_now_screen_render(
         lv_obj_set_style_bg_grad_dir(
             backdrop, LV_GRAD_DIR_VER, 0);
     }
-    shade = make_box(
+    (void)make_box(
         context->parent, 0, 0, 320, 240, 0,
         CRAZYPOD_NOW_SHADE_COLOR, CRAZYPOD_NOW_SHADE_OPA);
-    (void)shade;
 
     {
         const char *previous = "";
@@ -337,14 +356,22 @@ void crazypod_now_screen_render(
 
         if(context->lyrics_mode && track != NULL)
             lyrics_available = crazypod_lyrics_load(track->path);
-        if(lyrics_available)
-            crazypod_lyrics_window(0, &previous, &current, &next);
+        if(lyrics_available) {
+            const struct mp3entry *id3 = audio_current_track();
+            uint32_t elapsed = id3 != NULL && id3->elapsed > 0
+                ? (uint32_t)id3->elapsed : 0;
+
+            /* First frame at the real position, not 0. */
+            crazypod_lyrics_window(
+                elapsed, &previous, &current, &next);
+        }
         context->render_artwork(
             context->parent, track,
             CRAZYPOD_NOW_COVER_X, CRAZYPOD_NOW_COVER_Y,
             CRAZYPOD_NOW_LYRICS_COVER_SIZE,
             lyrics_artwork, false);
-        make_box(context->parent, 134, 55, 1, 106, 0,
+        make_box(context->parent, 134, 55, 1,
+                 CRAZYPOD_NOW_LYRICS_COVER_SIZE, 0,
                  content_color, 38);
         if(lyrics_available) {
             if(cover_caption != NULL) {
@@ -365,6 +392,16 @@ void crazypod_now_screen_render(
                     CRAZYPOD_NOW_COVER_CAPTION_HEIGHT,
                     0, COLOR_WHITE, 34);
             }
+            /* The caption glass tint is only ~19% dark, so
+             * white title/artist text vanished on bright cover
+             * bottoms. One static scrim guarantees contrast. */
+            make_box(
+                context->parent,
+                CRAZYPOD_NOW_COVER_X,
+                CRAZYPOD_NOW_COVER_CAPTION_Y,
+                CRAZYPOD_NOW_LYRICS_COVER_SIZE,
+                CRAZYPOD_NOW_COVER_CAPTION_HEIGHT,
+                0, CRAZYPOD_NOW_SHADE_COLOR, 118);
             make_box(
                 context->parent,
                 CRAZYPOD_NOW_COVER_X,
@@ -389,7 +426,7 @@ void crazypod_now_screen_render(
                 context->parent,
                 track != NULL ? track->artist : CP_TR("Local Music"),
                 context->lyrics_context_font,
-                COLOR_WHITE, 180);
+                COLOR_WHITE, 225);
             lv_obj_set_size(artist, 96, 16);
             lv_obj_set_style_text_align(
                 artist, LV_TEXT_ALIGN_CENTER, 0);
@@ -410,7 +447,7 @@ void crazypod_now_screen_render(
             view->lyrics_previous = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_context_font,
-                content_color, 96);
+                content_color, 165);
             view->lyrics_current = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_current_font,
@@ -418,7 +455,22 @@ void crazypod_now_screen_render(
             view->lyrics_next = make_label(
                 view->lyrics_viewport, "",
                 context->lyrics_context_font,
-                content_color, 150);
+                content_color, 195);
+            /* DOTS, not CLIP: an over-long context line
+             * ends in an ellipsis instead of a hard cut. */
+            lv_label_set_long_mode(
+                view->lyrics_previous, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_previous, 0, 0);
+            lv_label_set_long_mode(
+                view->lyrics_current, LV_LABEL_LONG_MODE_WRAP);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_current,
+                CRAZYPOD_NOW_LYRICS_CURRENT_LINE_SPACE, 0);
+            lv_label_set_long_mode(
+                view->lyrics_next, LV_LABEL_LONG_MODE_DOTS);
+            lv_obj_set_style_text_line_space(
+                view->lyrics_next, 0, 0);
             hide_label(view->lyrics_previous);
             hide_label(view->lyrics_current);
             hide_label(view->lyrics_next);
@@ -465,10 +517,10 @@ void crazypod_now_screen_render(
             lv_obj_set_pos(album, 144, 119);
 
             crazypod_ui_widget_icon(
-                context->parent, 190, 143,
+                context->parent, 202, 143,
                 CRAZYPOD_UI_ICON_HEART,
                 favorite ? COLOR_FAVORITE : content_color,
-                favorite ? LV_OPA_COVER : 120);
+                favorite ? LV_OPA_COVER : 165);
             if(crazypod_queue_repeat() == REPEAT_ONE)
                 mode_icon = CRAZYPOD_UI_ICON_REPEAT_ONE;
             else if(crazypod_queue_repeat() == REPEAT_ALL)
@@ -478,7 +530,7 @@ void crazypod_now_screen_render(
             else
                 mode_icon = CRAZYPOD_UI_ICON_PLAY;
             crazypod_ui_widget_icon(
-                context->parent, 215, 143, mode_icon,
+                context->parent, 227, 143, mode_icon,
                 crazypod_queue_repeat() != REPEAT_OFF ||
                 crazypod_queue_shuffle() ? COLOR_CYAN : content_color,
                 220);
@@ -499,22 +551,31 @@ void crazypod_now_screen_render(
     view->wave_tick = current_tick;
     view->progress_marker = make_box(
         view->wave_surface, 0, 14, 7, 7,
-        LV_RADIUS_CIRCLE, COLOR_WHITE, LV_OPA_COVER);
+        LV_RADIUS_CIRCLE, content_color, LV_OPA_COVER);
     lv_obj_set_style_shadow_width(view->progress_marker, 6, 0);
     lv_obj_set_style_shadow_color(
         view->progress_marker, lv_color_hex(context->primary_color), 0);
     lv_obj_set_style_shadow_opa(view->progress_marker, 190, 0);
     lv_obj_remove_flag(view->progress_marker, LV_OBJ_FLAG_CLICKABLE);
     view->elapsed = make_label(context->parent, "0:00",
-                             &lv_font_montserrat_8,
-                             COLOR_WHITE, 180);
-    lv_obj_set_pos(view->elapsed, 30, 218);
+                             &lv_font_montserrat_10,
+                             content_color, 215);
+    lv_obj_set_pos(view->elapsed, 16, 218);
     view->remaining = make_label(context->parent, "-0:00",
-                               &lv_font_montserrat_8,
-                               COLOR_WHITE, 180);
+                               &lv_font_montserrat_10,
+                               content_color, 215);
     lv_obj_set_width(view->remaining, 60);
     lv_obj_set_style_text_align(view->remaining, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(view->remaining, 230, 218);
+    lv_obj_set_pos(view->remaining, 244, 218);
+    {
+        const struct mp3entry *id3 = audio_current_track();
+
+        /* First frame at the real position, not 0:00. */
+        if(id3 != NULL && id3->length > 0)
+            crazypod_now_screen_update_playback(
+                id3->elapsed > 0 ? (uint32_t)id3->elapsed : 0,
+                (uint32_t)id3->length);
+    }
 }
 
 void crazypod_now_screen_reset(void)
@@ -553,7 +614,7 @@ void crazypod_now_screen_tick_wave(long now, bool active, bool blocked)
         return;
     now_view.wave_tick = now;
     now_view.wave_playing = true;
-    wave_phase = (wave_phase + 1) & 0x7fff;
+    wave_phase = (wave_phase + 2) & 0x7fff;
     lv_obj_invalidate(now_view.wave_surface);
 }
 
@@ -593,7 +654,7 @@ void crazypod_now_screen_update_playback(
                 previous, current, next, current_changed);
     }
     if(length_ms > 0 && now_view.progress_marker != NULL) {
-        int x = 281 * elapsed_ms / length_ms;
+        int x = (int)(281u * (uint64_t)elapsed_ms / length_ms);
         char elapsed[16];
         char remaining[16];
         uint32_t left =
@@ -603,12 +664,18 @@ void crazypod_now_screen_update_playback(
             x = 0;
         if(x > 281)
             x = 281;
-        lv_obj_set_x(now_view.progress_marker, x);
+        if(lv_obj_get_x(now_view.progress_marker) != x)
+            lv_obj_set_x(now_view.progress_marker, x);
         format_time_ms(elapsed_ms, elapsed, sizeof(elapsed));
         format_time_ms(left, remaining + 1, sizeof(remaining) - 1);
         remaining[0] = '-';
-        CP_LV_LABEL_SET_TEXT(now_view.elapsed, elapsed);
-        CP_LV_LABEL_SET_TEXT(now_view.remaining, remaining);
+        /* Called every 250 ms, but the text changes only
+         * once a second; set_text reallocates and
+         * invalidates even for an identical string. */
+        if(label_text_changed(now_view.elapsed, elapsed))
+            CP_LV_LABEL_SET_TEXT(now_view.elapsed, elapsed);
+        if(label_text_changed(now_view.remaining, remaining))
+            CP_LV_LABEL_SET_TEXT(now_view.remaining, remaining);
     }
 }
 

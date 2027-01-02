@@ -7,6 +7,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "dir.h"
 #include "file.h"
@@ -45,8 +46,13 @@ static struct calendar_disk calendar_save_buffer;
 static int contact_count;
 static int event_count;
 static uint32_t next_event_id = 1;
-static bool organizer_loaded;
-static bool organizer_dirty = true;
+/* Contacts and events load independently: opening
+ * Contacts must not parse every calendar file and
+ * vice versa. USB invalidation dirties both. */
+static bool contacts_loaded;
+static bool contacts_dirty = true;
+static bool events_loaded;
+static bool events_dirty = true;
 
 static uint32_t hash_bytes(uint32_t hash, const void *data, size_t size)
 {
@@ -115,12 +121,64 @@ static bool ends_with_ignore_case(const char *text, const char *suffix)
     return true;
 }
 
+/*
+ * Buffered line reader: vCard/iCalendar files were read
+ * one byte per read() call. One file is parsed at a
+ * time, so a single static buffer keyed by fd is safe;
+ * a new fd (or a reused fd number after close, which
+ * the parser always follows with a fresh open at
+ * offset 0 while the buffer is drained or reset by
+ * the fd change) refills from the current position.
+ */
+static char read_buffer[4096];
+static size_t read_buffer_pos;
+static size_t read_buffer_len;
+static int read_buffer_fd = -1;
+
+static void read_buffer_reset(void)
+{
+    read_buffer_fd = -1;
+    read_buffer_pos = 0;
+    read_buffer_len = 0;
+}
+
+static void read_buffer_discard_line(int fd);
+
 static int read_line(int fd, char *line, size_t size)
 {
     size_t length = 0;
-    char value;
-    int result;
-    while((result = read(fd, &value, 1)) == 1) {
+    bool any = false;
+
+    if(fd != read_buffer_fd) {
+        read_buffer_fd = fd;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+    }
+    for(;;) {
+        char value;
+
+        if(length + 1 >= size) {
+            /* Overlong line (embedded photo data): the
+             * tail is truncated anyway, so skip it by
+             * buffer scan instead of byte by byte. */
+            read_buffer_discard_line(fd);
+            break;
+        }
+        if(read_buffer_pos >= read_buffer_len) {
+            ssize_t count = read(
+                fd, read_buffer, sizeof(read_buffer));
+
+            if(count <= 0) {
+                read_buffer_fd = -1;
+                read_buffer_pos = 0;
+                read_buffer_len = 0;
+                break;
+            }
+            read_buffer_pos = 0;
+            read_buffer_len = (size_t)count;
+        }
+        value = read_buffer[read_buffer_pos++];
+        any = true;
         if(value == '\n')
             break;
         if(value == '\r')
@@ -129,7 +187,71 @@ static int read_line(int fd, char *line, size_t size)
             line[length++] = value;
     }
     line[length] = '\0';
-    return result == 1 || length > 0 ? (int)length : -1;
+    return any || length > 0 ? (int)length : -1;
+}
+
+static bool read_buffer_fill(int fd)
+{
+    ssize_t count;
+
+    if(fd != read_buffer_fd) {
+        read_buffer_fd = fd;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+    }
+    if(read_buffer_pos < read_buffer_len)
+        return true;
+    count = read(fd, read_buffer, sizeof(read_buffer));
+    if(count <= 0) {
+        read_buffer_fd = -1;
+        read_buffer_pos = 0;
+        read_buffer_len = 0;
+        return false;
+    }
+    read_buffer_pos = 0;
+    read_buffer_len = (size_t)count;
+    return true;
+}
+
+static int read_buffer_peek(int fd)
+{
+    if(!read_buffer_fill(fd))
+        return -1;
+    return (unsigned char)read_buffer[read_buffer_pos];
+}
+
+/* Discard one physical line by scanning the read buffer
+ * for the newline instead of copying byte by byte. */
+static void read_buffer_discard_line(int fd)
+{
+    while(read_buffer_fill(fd)) {
+        const char *newline = memchr(
+            read_buffer + read_buffer_pos, '\n',
+            read_buffer_len - read_buffer_pos);
+
+        if(newline != NULL) {
+            read_buffer_pos =
+                (size_t)(newline - read_buffer) + 1;
+            return;
+        }
+        read_buffer_pos = read_buffer_len;
+    }
+}
+
+static bool is_photo_property(const char *line)
+{
+    static const char name[] = "PHOTO";
+    int i;
+
+    for(i = 0; i < 5; ++i) {
+        char value = line[i];
+
+        if(value >= 'a' && value <= 'z')
+            value = (char)(value - 'a' + 'A');
+        if(value != name[i])
+            return false;
+    }
+    return line[5] == ':' || line[5] == ';';
 }
 
 static int read_unfolded_line(int fd, char *line, size_t size,
@@ -145,6 +267,20 @@ static int read_unfolded_line(int fd, char *line, size_t size,
     else if(read_line(fd, line, size) < 0)
         return -1;
 
+    if(is_photo_property(line)) {
+        /* Embedded photos are base64 blobs the parser
+         * ignores; skip the value and its folded
+         * continuation lines without copying them. No
+         * size cap: the whole property is consumed, so
+         * following fields still parse. */
+        int next;
+
+        line[5] = '\0';
+        while((next = read_buffer_peek(fd)) == ' ' ||
+              next == '\t')
+            read_buffer_discard_line(fd);
+        return 5;
+    }
     length = strlen(line);
     while(read_line(fd, next, sizeof(next)) >= 0) {
         if(next[0] == ' ' || next[0] == '\t') {
@@ -167,18 +303,98 @@ static int read_unfolded_line(int fd, char *line, size_t size,
 static const char *property_value(const char *line, const char *name)
 {
     const char *colon;
+    const char *dot;
     size_t length = strlen(name);
-    if(strncmp(line, name, length) != 0)
-        return NULL;
+    size_t i;
+
+    /* Grouped properties (item1.TEL) and lowercase
+     * names are common in exported vCards. */
+    dot = strchr(line, '.');
+    colon = strchr(line, ':');
+    if(dot != NULL && (colon == NULL || dot < colon) &&
+       strchr(line, ';') == NULL)
+        line = dot + 1;
+    for(i = 0; i < length; ++i) {
+        char left = line[i];
+        char right = name[i];
+
+        if(left >= 'a' && left <= 'z')
+            left = (char)(left - 'a' + 'A');
+        if(right >= 'a' && right <= 'z')
+            right = (char)(right - 'a' + 'A');
+        if(left != right)
+            return NULL;
+    }
     if(line[length] != ':' && line[length] != ';')
         return NULL;
     colon = strchr(line + length, ':');
     return colon != NULL ? colon + 1 : NULL;
 }
 
+static bool property_is_quoted_printable(const char *line)
+{
+    const char *colon = strchr(line, ':');
+    const char *cursor;
+
+    if(colon == NULL)
+        return false;
+    for(cursor = line; cursor < colon; ++cursor) {
+        if((cursor[0] == 'Q' || cursor[0] == 'q') &&
+           strncasecmp(cursor, "QUOTED-PRINTABLE", 16) == 0)
+            return true;
+    }
+    return false;
+}
+
+static int hex_value(char value)
+{
+    if(value >= '0' && value <= '9')
+        return value - '0';
+    if(value >= 'a' && value <= 'f')
+        return value - 'a' + 10;
+    if(value >= 'A' && value <= 'F')
+        return value - 'A' + 10;
+    return -1;
+}
+
 static void copy_text(char *destination, size_t size, const char *source)
 {
-    snprintf(destination, size, "%s", source != NULL ? source : "");
+    size_t used = 0;
+
+    if(size == 0)
+        return;
+    if(source == NULL)
+        source = "";
+    while(source[used] != '\0') {
+        unsigned char lead = (unsigned char)source[used];
+        size_t bytes = lead < 0x80 ? 1 :
+            (lead & 0xe0) == 0xc0 ? 2 :
+            (lead & 0xf0) == 0xe0 ? 3 :
+            (lead & 0xf8) == 0xf0 ? 4 : 1;
+
+        if(used + bytes >= size)
+            break;
+        memcpy(destination + used, source + used, bytes);
+        used += bytes;
+    }
+    destination[used] = '\0';
+}
+
+static bool valid_time_text(const char *time)
+{
+    int hour;
+    int minute;
+
+    if(time == NULL || strlen(time) != 5 || time[2] != ':')
+        return false;
+    if(time[0] < '0' || time[0] > '9' ||
+       time[1] < '0' || time[1] > '9' ||
+       time[3] < '0' || time[3] > '9' ||
+       time[4] < '0' || time[4] > '9')
+        return false;
+    hour = (time[0] - '0') * 10 + time[1] - '0';
+    minute = (time[3] - '0') * 10 + time[4] - '0';
+    return hour <= 23 && minute <= 59;
 }
 
 static void copy_unescaped_text(char *destination, size_t size,
@@ -197,7 +413,41 @@ static void copy_unescaped_text(char *destination, size_t size,
         }
         destination[output++] = value;
     }
+    while(output > 0 &&
+          ((unsigned char)destination[output] & 0xc0) == 0x80)
+        --output;
     destination[output] = '\0';
+}
+
+static void copy_property_text(
+    char *destination, size_t size, const char *line,
+    const char *value)
+{
+    char decoded[ORGANIZER_LINE_SIZE];
+    size_t output = 0;
+
+    if(value == NULL) {
+        if(size > 0)
+            destination[0] = '\0';
+        return;
+    }
+    if(!property_is_quoted_printable(line)) {
+        copy_unescaped_text(destination, size, value);
+        return;
+    }
+    while(*value != '\0' && output + 1 < sizeof(decoded)) {
+        if(value[0] == '=' &&
+            hex_value(value[1]) >= 0 &&
+            hex_value(value[2]) >= 0) {
+            decoded[output++] = (char)(
+                hex_value(value[1]) * 16 + hex_value(value[2]));
+            value += 3;
+        }
+        else
+            decoded[output++] = *value++;
+    }
+    decoded[output] = '\0';
+    copy_unescaped_text(destination, size, decoded);
 }
 
 static bool valid_date(int date)
@@ -280,7 +530,9 @@ static void load_local_events(void)
         memset(event, 0, sizeof(*event));
         event->id = stored->id;
         event->date = stored->date;
-        copy_text(event->time, sizeof(event->time), stored->time);
+        copy_text(event->time, sizeof(event->time),
+                  valid_time_text(stored->time)
+                      ? stored->time : "");
         copy_text(event->summary, sizeof(event->summary),
                   stored->summary[0] != '\0'
                       ? stored->summary : CP_TR("Calendar Event"));
@@ -338,6 +590,7 @@ static void parse_vcard(const char *path)
 
     if(fd < 0)
         return;
+    read_buffer_reset();
     memset(&current, 0, sizeof(current));
     while(read_unfolded_line(fd, line, sizeof(line),
                              pending, &has_pending) >= 0 &&
@@ -362,13 +615,44 @@ static void parse_vcard(const char *path)
         }
         else if(active &&
                 (value = property_value(line, "FN")) != NULL)
-            copy_unescaped_text(current.name, sizeof(current.name), value);
+            copy_property_text(
+                current.name, sizeof(current.name), line, value);
+        else if(active && current.name[0] == '\0' &&
+                (value = property_value(line, "N")) != NULL) {
+            /* N is Family;Given;... when FN is absent. */
+            char structured[128];
+            char *separator;
+
+            copy_property_text(
+                structured, sizeof(structured), line, value);
+            separator = strchr(structured, ';');
+            if(separator != NULL && separator[1] != '\0') {
+                char given[64];
+                char *end;
+
+                copy_text(given, sizeof(given), separator + 1);
+                end = strchr(given, ';');
+                if(end != NULL)
+                    *end = '\0';
+                *separator = '\0';
+                snprintf(current.name, sizeof(current.name),
+                         "%s %s", given, structured);
+            }
+            else
+                copy_text(current.name, sizeof(current.name),
+                          structured);
+        }
         else if(active && current.phone[0] == '\0' &&
-                (value = property_value(line, "TEL")) != NULL)
-            copy_unescaped_text(current.phone, sizeof(current.phone), value);
+                (value = property_value(line, "TEL")) != NULL) {
+            if(strncasecmp(value, "tel:", 4) == 0)
+                value += 4;
+            copy_property_text(
+                current.phone, sizeof(current.phone), line, value);
+        }
         else if(active && current.email[0] == '\0' &&
                 (value = property_value(line, "EMAIL")) != NULL)
-            copy_unescaped_text(current.email, sizeof(current.email), value);
+            copy_property_text(
+                current.email, sizeof(current.email), line, value);
     }
     close(fd);
 }
@@ -378,16 +662,28 @@ static int parse_date(const char *value, char *time, size_t time_size)
     int year;
     int month;
     int day;
-    if(value == NULL || strlen(value) < 8)
+    int i;
+
+    if(value == NULL || strlen(value) < 8 || time_size == 0)
         return 0;
+    for(i = 0; i < 8; ++i) {
+        if(value[i] < '0' || value[i] > '9')
+            return 0;
+    }
     year = (value[0] - '0') * 1000 + (value[1] - '0') * 100 +
            (value[2] - '0') * 10 + value[3] - '0';
     month = (value[4] - '0') * 10 + value[5] - '0';
     day = (value[6] - '0') * 10 + value[7] - '0';
     time[0] = '\0';
     if(strlen(value) >= 13 && value[8] == 'T') {
-        snprintf(time, time_size, "%c%c:%c%c",
+        char candidate[6];
+
+        snprintf(candidate, sizeof(candidate), "%c%c:%c%c",
                  value[9], value[10], value[11], value[12]);
+        /* Invalid imported times become all-day instead
+         * of displaying/sorting as 25:99. */
+        if(valid_time_text(candidate))
+            copy_text(time, time_size, candidate);
     }
     return year * 10000 + month * 100 + day;
 }
@@ -403,6 +699,7 @@ static void parse_ics(const char *path)
 
     if(fd < 0)
         return;
+    read_buffer_reset();
     memset(&current, 0, sizeof(current));
     while(read_unfolded_line(fd, line, sizeof(line),
                              pending, &has_pending) >= 0 &&
@@ -434,85 +731,116 @@ static void parse_ics(const char *path)
                                       sizeof(current.time));
         else if(active &&
                 (value = property_value(line, "SUMMARY")) != NULL)
-            copy_unescaped_text(current.summary,
-                                sizeof(current.summary), value);
+            copy_property_text(current.summary,
+                               sizeof(current.summary), line, value);
     }
     close(fd);
 }
 
 static void scan_directory(const char *path, const char *suffix,
-                           void (*parse)(const char *))
+                           void (*parse)(const char *),
+                           const int *count, int maximum)
 {
-    DIR *directory = opendir(path);
+    DIR *directory;
     struct DIRENT *entry;
+
+    if(*count >= maximum)
+        return;
+    directory = opendir(path);
     if(directory == NULL)
         return;
     while((entry = readdir(directory)) != NULL) {
+        /* Domain full: later files cannot contribute,
+         * so stop opening them. */
+        if(*count >= maximum)
+            break;
         char child[MAX_PATH];
         struct dirinfo info;
         int result;
         if(entry->d_name[0] == '.')
+            continue;
+        /* Suffix first: unrelated files in these folders
+         * should not cost a FAT directory query each. */
+        if(!ends_with_ignore_case(entry->d_name, suffix))
             continue;
         result = snprintf(child, sizeof(child), "%s/%s",
                           path, entry->d_name);
         if(result <= 0 || result >= (int)sizeof(child))
             continue;
         info = dir_get_info(directory, entry);
-        if(!(info.attribute & ATTR_DIRECTORY) &&
-           ends_with_ignore_case(child, suffix))
+        if(!(info.attribute & ATTR_DIRECTORY))
             parse(child);
     }
     closedir(directory);
 }
 
-void crazypod_organizer_scan(void)
+static void scan_contacts(void)
 {
     contact_count = 0;
-    event_count = 0;
-    next_event_id = 1;
     memset(contacts, 0, sizeof(contacts));
-    memset(events, 0, sizeof(events));
-    load_local_events();
-    scan_directory("/Contacts", ".vcf", parse_vcard);
-    scan_directory("/Calendars", ".ics", parse_ics);
-    scan_directory("/Calendar", ".ics", parse_ics);
-    sort_events();
-    organizer_loaded = true;
-    organizer_dirty = false;
+    scan_directory(
+        "/Contacts", ".vcf", parse_vcard,
+        &contact_count, CONTACTS_MAX);
+    contacts_loaded = true;
+    contacts_dirty = false;
 }
 
-void crazypod_organizer_ensure_loaded(void)
+static void scan_events(void)
 {
-    if(!organizer_loaded || organizer_dirty)
-        crazypod_organizer_scan();
+    event_count = 0;
+    next_event_id = 1;
+    memset(events, 0, sizeof(events));
+    load_local_events();
+    scan_directory(
+        "/Calendars", ".ics", parse_ics,
+        &event_count, EVENTS_MAX);
+    scan_directory(
+        "/Calendar", ".ics", parse_ics,
+        &event_count, EVENTS_MAX);
+    sort_events();
+    events_loaded = true;
+    events_dirty = false;
+}
+
+void crazypod_contacts_ensure_loaded(void)
+{
+    if(!contacts_loaded || contacts_dirty)
+        scan_contacts();
+}
+
+void crazypod_calendar_ensure_loaded(void)
+{
+    if(!events_loaded || events_dirty)
+        scan_events();
 }
 
 void crazypod_organizer_invalidate(void)
 {
-    organizer_dirty = true;
+    contacts_dirty = true;
+    events_dirty = true;
 }
 
 int crazypod_contacts_count(void)
 {
-    crazypod_organizer_ensure_loaded();
+    crazypod_contacts_ensure_loaded();
     return contact_count;
 }
 
 const struct crazypod_contact *crazypod_contact_get(int index)
 {
-    crazypod_organizer_ensure_loaded();
+    crazypod_contacts_ensure_loaded();
     return index >= 0 && index < contact_count ? &contacts[index] : NULL;
 }
 
 int crazypod_calendar_event_count(void)
 {
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     return event_count;
 }
 
 const struct crazypod_calendar_event *crazypod_calendar_event_get(int index)
 {
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     return index >= 0 && index < event_count ? &events[index] : NULL;
 }
 
@@ -521,7 +849,7 @@ const struct crazypod_calendar_event *crazypod_calendar_event_find(
 {
     int i;
 
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     if(id == 0)
         return NULL;
     for(i = 0; i < event_count; ++i)
@@ -538,7 +866,7 @@ uint32_t crazypod_calendar_event_add(int date, const char *time,
     int local_count = 0;
     int i;
 
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     if(!valid_date(date) || summary == NULL || summary[0] == '\0' ||
        event_count >= EVENTS_MAX)
         return 0;
@@ -580,7 +908,7 @@ bool crazypod_calendar_event_update(uint32_t id, int date,
 {
     int i;
 
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     if(id == 0 || !valid_date(date) ||
        summary == NULL || summary[0] == '\0')
         return false;
@@ -611,7 +939,7 @@ bool crazypod_calendar_event_delete(uint32_t id)
 {
     int i;
 
-    crazypod_organizer_ensure_loaded();
+    crazypod_calendar_ensure_loaded();
     if(id == 0)
         return false;
     for(i = 0; i < event_count; ++i) {

@@ -26,6 +26,8 @@
 #define COLOR_CABLE 0xD5D8DF
 #define COLOR_GOLD 0xD9B45B
 #define COLOR_GREEN 0x5CCA6B
+#define COLOR_INK 0x141418
+#define COLOR_GREEN_LIGHT 0x1E9E4A
 
 #define PANEL_WIDTH 184
 #define PANEL_HEIGHT 158
@@ -39,7 +41,16 @@
 #define DEVICE_ENTRANCE_MS 360
 #define CONNECTION_MS 850
 #define CONNECTION_REVEAL_MS 320
-#define MOTION_END_MS \
+/* Last moving element per style. Over-ear settles when
+ * the reveal ends; AirPods keep the connection ripple
+ * (850 + 750); wired also runs the cable draw and a
+ * ripple shifted by the reveal, ending at 1920. Ending
+ * the timeline animation there stops per-frame surface
+ * invalidations for the rest of the hold. */
+#define OVER_EAR_MOTION_END_MS \
+    (CONNECTION_MS + CONNECTION_REVEAL_MS)
+#define AIRPODS_MOTION_END_MS (CONNECTION_MS + 750)
+#define WIRED_MOTION_END_MS \
     (CONNECTION_MS + CONNECTION_REVEAL_MS + 750)
 #define HOLD_END_MS 4000
 #define EXIT_MS 180
@@ -64,6 +75,7 @@ struct headphone_popup_state {
     bool connected_copy;
     bool dismissing;
     bool teardown_pending;
+    bool light;
 };
 
 static struct headphone_popup_state popup;
@@ -656,7 +668,9 @@ static void update_copy(bool connected)
         connected ? CP_TR("Connected") : CP_TR("Connecting..."));
     lv_obj_set_style_text_color(
         popup.status,
-        lv_color_hex(connected ? COLOR_GREEN : COLOR_WHITE), 0);
+        lv_color_hex(connected
+            ? (popup.light ? COLOR_GREEN_LIGHT : COLOR_GREEN)
+            : (popup.light ? COLOR_INK : COLOR_WHITE)), 0);
 }
 
 static void apply_timeline(int timeline_ms)
@@ -679,7 +693,7 @@ static void apply_timeline(int timeline_ms)
             popup.status,
             connected
                 ? (lv_opa_t)lerp(110, 255, smooth_step(reveal))
-                : 110,
+                : (popup.light ? 195 : 165),
             0);
     if(popup.surface != NULL)
         lv_obj_invalidate(popup.surface);
@@ -804,12 +818,23 @@ void crazypod_headphone_popup_dismiss(bool animated)
     lv_anim_start(&animation);
 }
 
+static int motion_end_ms(void)
+{
+    if(popup.style == CRAZYPOD_HEADPHONE_POPUP_OVER_EAR)
+        return OVER_EAR_MOTION_END_MS;
+    if(popup.style == CRAZYPOD_HEADPHONE_POPUP_AIRPODS)
+        return AIRPODS_MOTION_END_MS;
+    return WIRED_MOTION_END_MS;
+}
+
 static void timeline_completed(lv_anim_t *animation)
 {
     if(animation->var != popup.panel || popup.dismissing)
         return;
+    /* The hide timer absorbs the trimmed tail so the
+     * total on-screen hold stays HOLD_END_MS. */
     popup.hide_timer = lv_timer_create(
-        hide_timer_cb, HOLD_END_MS - MOTION_END_MS, NULL);
+        hide_timer_cb, HOLD_END_MS - motion_end_ms(), NULL);
     lv_timer_set_repeat_count(popup.hide_timer, 1);
 }
 
@@ -837,8 +862,8 @@ static void start_motion(void)
     lv_anim_init(&animation);
     lv_anim_set_var(&animation, popup.panel);
     lv_anim_set_exec_cb(&animation, timeline_anim);
-    lv_anim_set_values(&animation, 0, MOTION_END_MS);
-    lv_anim_set_duration(&animation, MOTION_END_MS);
+    lv_anim_set_values(&animation, 0, motion_end_ms());
+    lv_anim_set_duration(&animation, motion_end_ms());
     lv_anim_set_path_cb(&animation, lv_anim_path_linear);
     lv_anim_set_completed_cb(&animation, timeline_completed);
     lv_anim_set_early_apply(&animation, true);
@@ -848,6 +873,13 @@ static void start_motion(void)
 static void show_popup(enum crazypod_headphone_popup_style style)
 {
     const char *title_text;
+    int panel_x = PANEL_X;
+    int panel_y = PANEL_Y;
+    int panel_width = PANEL_WIDTH;
+    int panel_height = PANEL_HEIGHT;
+    int content_x = 0;
+    int content_y = 0;
+    uint32_t ink;
 
     if(crazypod_headphone_popup_visible() || popup.parent == NULL ||
        popup.callbacks.create_panel == NULL ||
@@ -857,16 +889,29 @@ static void show_popup(enum crazypod_headphone_popup_style style)
     if(popup.callbacks.before_show != NULL)
         popup.callbacks.before_show();
     popup.style = style;
+    popup.light = crazypod_ui_widget_light_mode();
+    ink = popup.light ? COLOR_INK : COLOR_WHITE;
+    if(popup.light) {
+        panel_x = 0;
+        panel_y = 32;
+        panel_width = LCD_WIDTH;
+        panel_height = LCD_HEIGHT - 32;
+        content_x = (LCD_WIDTH - PANEL_WIDTH) / 2;
+        content_y = (panel_height - PANEL_HEIGHT) / 2;
+    }
     popup.root = crazypod_ui_widget_box(
         popup.parent, 0, 0, LCD_WIDTH, LCD_HEIGHT,
         0, 0x000000, LV_OPA_TRANSP);
     lv_obj_remove_flag(popup.root, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_move_foreground(popup.root);
-    (void)crazypod_desktop_native_create_modal_underlay(
-        popup.root);
+    if(popup.light)
+        crazypod_desktop_native_discard_modal_underlay();
+    else
+        (void)crazypod_desktop_native_create_modal_underlay(
+            popup.root);
     popup.panel = popup.callbacks.create_panel(
-        popup.root, PANEL_X, PANEL_Y,
-        PANEL_WIDTH, PANEL_HEIGHT);
+        popup.root, panel_x, panel_y,
+        panel_width, panel_height);
     if(popup.panel == NULL) {
         destroy_popup();
         return;
@@ -880,16 +925,16 @@ static void show_popup(enum crazypod_headphone_popup_style style)
             : CP_TR("Wired Earphones");
     popup.title = crazypod_ui_widget_label(
         popup.panel, title_text, &lv_font_montserrat_12,
-        COLOR_WHITE, 245);
+        ink, 245);
     lv_obj_set_size(popup.title, PANEL_WIDTH - 20, 20);
-    lv_obj_set_pos(popup.title, 10, 7);
+    lv_obj_set_pos(popup.title, content_x + 10, content_y + 7);
     lv_obj_set_style_text_align(
         popup.title, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(
         popup.title, LV_LABEL_LONG_MODE_DOTS);
 
     popup.surface = crazypod_ui_widget_box(
-        popup.panel, DEVICE_X, DEVICE_Y,
+        popup.panel, content_x + DEVICE_X, content_y + DEVICE_Y,
         DEVICE_WIDTH, DEVICE_HEIGHT, 0,
         0x000000, LV_OPA_TRANSP);
     lv_obj_remove_flag(popup.surface, LV_OBJ_FLAG_CLICKABLE);
@@ -898,9 +943,9 @@ static void show_popup(enum crazypod_headphone_popup_style style)
 
     popup.status = crazypod_ui_widget_label(
         popup.panel, CP_TR("Connecting..."),
-        &lv_font_montserrat_10, COLOR_WHITE, 110);
+        &lv_font_montserrat_10, ink, popup.light ? 195 : 165);
     lv_obj_set_size(popup.status, PANEL_WIDTH - 20, 18);
-    lv_obj_set_pos(popup.status, 10, 133);
+    lv_obj_set_pos(popup.status, content_x + 10, content_y + 133);
     lv_obj_set_style_text_align(
         popup.status, LV_TEXT_ALIGN_CENTER, 0);
     lv_label_set_long_mode(

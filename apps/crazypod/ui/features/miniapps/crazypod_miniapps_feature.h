@@ -16,6 +16,9 @@ const char *crazypod_miniapps_feature_title(
 bool crazypod_miniapps_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
+bool crazypod_miniapps_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 enum crazypod_menu_icon crazypod_miniapps_feature_item_icon(
     const struct route_state *state, int index);
 bool crazypod_miniapps_feature_render(
@@ -26,8 +29,6 @@ bool crazypod_miniapps_feature_render_gameboy_preview(
 void crazypod_miniapps_feature_render_active(
     lv_obj_t *parent, uint32_t primary_color);
 void crazypod_miniapps_feature_note_opened(void);
-void crazypod_miniapps_feature_push_wheel(
-    const struct cp_input_event *event);
 void crazypod_miniapps_feature_push_wheel_coalesced(
     const struct cp_input_event *event);
 bool crazypod_miniapps_feature_modal_visible(void);
@@ -47,11 +48,12 @@ int crazypod_miniapps_feature_service(
     long ticks_per_second);
 bool crazypod_miniapps_feature_is_open(void);
 bool crazypod_miniapps_feature_motion_active(void);
+int crazypod_miniapps_feature_wait_ticks(long ticks_per_second);
 void crazypod_miniapps_feature_close(void);
 void crazypod_miniapps_feature_reset_input(void);
-void crazypod_miniapps_feature_rescan(void);
 void crazypod_miniapps_feature_request_rescan(void);
 void crazypod_miniapps_feature_service_rescan(void);
+void crazypod_miniapps_feature_finish_rescan(void);
 bool crazypod_miniapps_feature_rescan_pending(void);
 int crazypod_miniapps_feature_last_error(void);
 void crazypod_miniapps_feature_initialize_runtime(void);

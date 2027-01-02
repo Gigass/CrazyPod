@@ -54,6 +54,54 @@ int crazypod_route_query_item_count(
     return 0;
 }
 
+const char *crazypod_route_query_item_detail(
+    const struct route_state *state, int index)
+{
+    const struct crazypod_feature *feature =
+        crazypod_route_registry_feature(state->route);
+    const char *detail = NULL;
+
+    if(feature == NULL)
+        /* Extras rows: every row repeated the same
+         * "hidden" subtitle, which said nothing about
+         * the app itself. No detail; the row title and
+         * the page title already say where you are. */
+        return NULL;
+    switch(feature->id) {
+    case CRAZYPOD_FEATURE_BOOKS:
+        (void)crazypod_books_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_SETTINGS:
+        (void)crazypod_settings_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_NOTES:
+        (void)crazypod_notes_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_ORGANIZER:
+        (void)crazypod_organizer_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_CUSTOMIZE:
+        (void)crazypod_customize_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_PHOTOS:
+        (void)crazypod_photos_feature_item_detail(
+            state, index, &detail);
+        break;
+    case CRAZYPOD_FEATURE_MINIAPPS:
+        (void)crazypod_miniapps_feature_item_detail(
+            state, index, &detail);
+        break;
+    default:
+        return NULL;
+    }
+    return detail;
+}
+
 const char *crazypod_route_query_item_title(
     const struct route_state *state, int index,
     const char *music_search_query,
@@ -212,6 +260,13 @@ bool crazypod_route_query_item_is_current(
             state, index);
     if(feature->id == CRAZYPOD_FEATURE_CUSTOMIZE)
         return crazypod_customize_feature_item_is_current(
+            state, index);
+    if(feature->id == CRAZYPOD_FEATURE_BOOKS)
+        return crazypod_books_feature_item_is_current(
+            state, index);
+    if(feature->id == CRAZYPOD_FEATURE_MUSIC ||
+       feature->id == CRAZYPOD_FEATURE_NOW_PLAYING)
+        return crazypod_music_feature_item_is_current(
             state, index);
     return false;
 }

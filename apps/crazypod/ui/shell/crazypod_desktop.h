@@ -20,6 +20,9 @@ void crazypod_desktop_set_selected(int selected, bool animated);
 void crazypod_desktop_move_selection(int direction);
 void crazypod_desktop_set_active(bool active, long now);
 void crazypod_desktop_tick(long now);
+/* Advance the selection spring without sampling the
+ * wheel (scene transitions drop wheel input). */
+void crazypod_desktop_tick_motion(long now);
 bool crazypod_desktop_motion_active(void);
 bool crazypod_desktop_wheel_touch_active(void);
 int crazypod_desktop_take_wheel_feedback(void);
@@ -29,8 +32,17 @@ void crazypod_desktop_hold_feedback_dismiss(
     bool preserve_underlay);
 bool crazypod_desktop_hold_feedback_visible(void);
 void crazypod_desktop_refresh_appearance(void);
+/* Load the home wallpaper deferred at create time;
+ * idempotent, and refresh_appearance supersedes it. */
+void crazypod_desktop_ensure_wallpaper(void);
 void crazypod_desktop_render_icon(
     int tile_size, bool blocked);
 void crazypod_desktop_render_icon_snapshot(int tile_size);
+/* Prewarm one desktop icon (nearest to the selection
+ * first); returns true while more remain. Reset when
+ * the lock screen shows so a selection change since
+ * the last lock re-checks centred/neighbour sizes. */
+bool crazypod_desktop_prewarm_step(int tile_size);
+void crazypod_desktop_prewarm_reset(void);
 
 #endif

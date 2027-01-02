@@ -444,6 +444,30 @@ lv_anim_t * lv_anim_custom_get(lv_anim_t * a, lv_anim_custom_exec_cb_t exec_cb);
  */
 uint16_t lv_anim_count_running(void);
 
+/** No delayed or timed-paused animation will wake up. */
+#define LV_ANIM_NO_WAKE 0xFFFFFFFF
+
+/**
+ * Query animation activity without changing any state.
+ * An animation is advancing only while it is neither
+ * paused nor still in its start, repeat or reverse
+ * delay, so a main loop need not stay at frame rate (or
+ * keep a CPU boosted) for animations that cannot move.
+ * A linear animation whose integer value moves at most
+ * 50 units a second (a label marquee) likewise reports
+ * its next value step as a wake instead of advancing.
+ * @param next_wake_ms  if not NULL, set to the time in
+ *                      milliseconds until the next delayed
+ *                      or timed-paused animation starts
+ *                      advancing, or a slow animation's
+ *                      value next changes, 0 if one is
+ *                      already due, or LV_ANIM_NO_WAKE if
+ *                      there is none
+ * @return              true if at least one animation is
+ *                      advancing now
+ */
+bool lv_anim_activity(uint32_t * next_wake_ms);
+
 /**
  * Store the speed as a special value which can be used as time in animations.
  * It will be converted to time internally based on the start and end values.

@@ -13,6 +13,8 @@ struct crazypod_composition_host {
     int (*item_count)(const struct route_state *state);
     const char *(*item_title)(
         const struct route_state *state, int index);
+    const char *(*item_detail)(
+        const struct route_state *state, int index);
     bool (*item_is_current)(
         const struct route_state *state, int index);
     lv_obj_t *(*render_artwork)(
@@ -23,7 +25,7 @@ struct crazypod_composition_host {
     void (*boost)(int ticks);
     void (*set_boost)(bool enabled);
     void (*close_product)(void);
-    void (*refresh_menu_rows)(
+    bool (*refresh_menu_rows)(
         const struct route_state *state);
     void (*begin_music_scan)(void);
     void (*show_lock)(bool turn_display_off);

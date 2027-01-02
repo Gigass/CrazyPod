@@ -150,6 +150,14 @@
 
 #define CONFIG_BATTERY_MEASURE VOLTAGE_MEASURE
 
+/* Voltage EMA length: 32 samples at the 2 Hz power-thread rate is
+ * a time constant of about 16 seconds.  The default 128 samples
+ * (tau about 64 seconds) lagged real voltage changes by minutes
+ * in the flat part of the curve, so the displayed percentage and
+ * the shutdown decision both trailed a collapsing battery.  The
+ * simulator config still overrides this to 1. */
+#define BATT_AVE_SAMPLES 32
+
 /* Hardware controlled charging with monitoring */
 #define CONFIG_CHARGING CHARGING_MONITOR
 

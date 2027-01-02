@@ -578,7 +578,8 @@ static void displaylcd_te_probe_add_candidate(
         lcd_frame_sync_diagnostics.te_probe_candidate_count = count + 1;
 }
 
-static void displaylcd_validate_gpio_te(void)
+static bool displaylcd_te_input_passes(
+    uint32_t min_periods, uint32_t min_transitions, bool *active_high)
 {
     unsigned index = displaylcd_te_probe_index(
         LCD_TE_GPIO_SOURCE, LCD_TE_GPIO_BIT);
@@ -595,15 +596,27 @@ static void displaylcd_validate_gpio_te(void)
     bool narrow_low = high_samples > (samples * 2) / 3 &&
         high_samples < samples;
 
-    lcd_te_input_valid = period_count >= 2 &&
-        lcd_te_probe_transitions[index] >= 6 &&
+    *active_high = narrow_high;
+    return period_count >= min_periods &&
+        lcd_te_probe_transitions[index] >= min_transitions &&
         average_period >= LCD_TE_MIN_PERIOD_US &&
         average_period <= LCD_TE_MAX_PERIOD_US &&
         period_spread <= LCD_TE_MAX_PERIOD_SPREAD_US &&
         lcd_te_probe_min_edge[index] >= LCD_TE_MIN_PULSE_US &&
         lcd_te_probe_min_edge[index] <= LCD_TE_MAX_PULSE_US &&
         (narrow_high || narrow_low);
-    lcd_te_active_high = narrow_high;
+}
+
+static void displaylcd_validate_gpio_te(void)
+{
+    unsigned index = displaylcd_te_probe_index(
+        LCD_TE_GPIO_SOURCE, LCD_TE_GPIO_BIT);
+    uint32_t period_count = lcd_te_probe_period_count[index];
+    uint32_t average_period = period_count == 0 ? 0
+        : lcd_te_probe_period_sum[index] / period_count;
+
+    lcd_te_input_valid = displaylcd_te_input_passes(
+        2, 6, &lcd_te_active_high);
     lcd_frame_sync_diagnostics.te_sync_input_valid =
         lcd_te_input_valid ? 1 : 0;
     lcd_frame_sync_diagnostics.te_sync_active_high =
@@ -741,6 +754,22 @@ static void displaylcd_probe_te_inputs(void)
                 }
             }
             previous[source] = current;
+        }
+
+        /*
+         * This probe runs in both the bootloader and the firmware
+         * lcd_init(), busy-waiting the full 120 ms each time. Once
+         * the known TE input already passes validation with margin
+         * (3 periods / 8 transitions, vs the 2 / 6 required), the
+         * remaining samples only refine diagnostics, so stop early
+         * (~45-60 ms at the expected 14.7 ms period). Inputs that
+         * never pass keep the full probe and the old fallback.
+         */
+        {
+            bool active_high;
+
+            if (displaylcd_te_input_passes(3, 8, &active_high))
+                break;
         }
     }
 

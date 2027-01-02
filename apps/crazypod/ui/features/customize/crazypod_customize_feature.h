@@ -15,7 +15,7 @@ struct crazypod_customize_activation_host {
     void (*render)(bool transition);
     void (*operation_failed)(void);
     void (*push)(enum crazypod_route route, int group);
-    void (*push_selected)(
+    bool (*push_selected)(
         enum crazypod_route route, int group, int selected);
     void (*pop)(void);
     void (*appearance_changed)(void);
@@ -42,6 +42,9 @@ const char *crazypod_customize_feature_title(
 bool crazypod_customize_feature_item_title(
     const struct route_state *state, int index,
     const char **title);
+bool crazypod_customize_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail);
 enum crazypod_menu_icon crazypod_customize_feature_item_icon(
     const struct route_state *state, int index);
 bool crazypod_customize_feature_item_is_current(
@@ -68,7 +71,6 @@ void crazypod_wallpaper_crop_runtime_configure(
 bool crazypod_wallpaper_crop_runtime_handle_input(
     const struct crazypod_input_event *event, long now);
 void crazypod_wallpaper_crop_runtime_service(long now);
-const char *crazypod_customize_feature_menu_symbol(int index);
 int crazypod_customize_feature_choice_count(int field);
 int crazypod_customize_feature_choice_index(int field);
 const char *crazypod_customize_feature_choice_title(

@@ -4,6 +4,7 @@
 
 #ifdef IPOD_6G
 
+#include <stdio.h>
 #include <string.h>
 
 #include "../../../crazypod_appearance.h"
@@ -26,17 +27,35 @@ static unsigned photo_generation_seen;
 static unsigned photo_thumbnail_generation_seen;
 static unsigned photo_view_generation_seen;
 
-static const char *const editor_characters[EDITOR_CHARACTER_COUNT] = {
+/* Labels keep CP_TR for display; input is plain ASCII,
+ * never CP_TR: the tagged form carries a leading
+ * localization marker byte, and appending it put that
+ * marker into the preset name itself, so the saved name
+ * carried an invisible marker before every typed letter
+ * (only X and the digits, which were untagged, stayed
+ * clean) and backspace removed the letter but left the
+ * marker behind. Every locale maps these letters to
+ * themselves. */
+static const char *const
+editor_character_labels[EDITOR_CHARACTER_COUNT] = {
     CP_TR("A"), CP_TR("B"), CP_TR("C"), CP_TR("D"), CP_TR("E"), CP_TR("F"), CP_TR("G"), CP_TR("H"), CP_TR("I"), CP_TR("J"),
     CP_TR("K"), CP_TR("L"), CP_TR("M"), CP_TR("N"), CP_TR("O"), CP_TR("P"), CP_TR("Q"), CP_TR("R"), CP_TR("S"), CP_TR("T"),
     CP_TR("U"), CP_TR("V"), CP_TR("W"), "X", CP_TR("Y"), CP_TR("Z"),
     "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
 };
 
+static const char *const
+editor_character_inputs[EDITOR_CHARACTER_COUNT] = {
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J",
+    "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T",
+    "U", "V", "W", "X", "Y", "Z",
+    "0", "1", "2", "3", "4", "5", "6", "7", "8", "9"
+};
+
 static const char *editor_title(int index)
 {
     if(index >= 0 && index < EDITOR_CHARACTER_COUNT)
-        return editor_characters[index];
+        return editor_character_labels[index];
     if(index == EDITOR_CHARACTER_COUNT)
         return CP_TR("Space");
     if(index == EDITOR_CHARACTER_COUNT + 1)
@@ -110,8 +129,15 @@ const char *crazypod_customize_feature_title(
     }
     case DIY_ROUTE_PRESET_EDIT:
         return CP_TR("EDIT");
-    case DIY_ROUTE_PRESET_RENAME:
-        return CP_TR("RENAME");
+    case DIY_ROUTE_PRESET_RENAME: {
+        /* The composed name used to live on the preview
+         * card, which light pages no longer render; show
+         * it in the header so typing stays visible. */
+        const char *value = crazypod_preset_editor_value();
+
+        return value != NULL && value[0] != '\0'
+            ? value : CP_TR("RENAME");
+    }
     case DIY_ROUTE_ICONS:
         return CP_TR("ICONS");
     case DIY_ROUTE_DETAILS:
@@ -141,7 +167,7 @@ const char *crazypod_customize_feature_title(
     case DIY_ROUTE_LAYOUT:
         return CP_TR("LAYOUT");
     case DIY_ROUTE_NOW_PLAYING_THEMES:
-        return CP_TR("Themes");
+        return CP_TR("THEMES");
     case DIY_ROUTE_HEADPHONE_POPUP:
         return CP_TR("HEADPHONES");
     default:
@@ -192,6 +218,77 @@ bool crazypod_customize_feature_item_is_current(
     default:
         return false;
     }
+}
+
+bool crazypod_customize_feature_item_detail(
+    const struct route_state *state, int index,
+    const char **detail)
+{
+    *detail = NULL;
+    if(state->route == DIY_ROUTE_MENU)
+        *detail = index == 0
+            ? CP_TR("Save and reuse appearances")
+            : index == 1
+            ? CP_TR("16 complete icon themes")
+            : index == 2
+            ? CP_TR("Wave, size, glow and colors")
+            : index == 3
+            ? CP_TR("Home, menu and lock pictures")
+            : index == 4 ? CP_TR("Themes")
+            : index == 5
+            ? CP_TR("Choose the insert animation")
+            : CP_TR("Screen corner radius");
+    else if(state->route == DIY_ROUTE_PRESETS)
+        *detail = index == 0
+            ? CP_TR("Store the complete current appearance")
+            : index == 1
+            ? CP_TR("Apply, export or edit saved appearances")
+            : CP_TR("Copy import.upodtheme to /.crazypod");
+    else if(state->route == DIY_ROUTE_PRESET_LIBRARY) {
+        const struct crazypod_preset *preset =
+            crazypod_preset_get(index);
+
+        *detail = preset != NULL && preset->builtin
+            ? CP_TR("Built-in appearance")
+            : CP_TR("User appearance");
+    }
+    else if(state->route == DIY_ROUTE_DETAILS &&
+            index >= 0 && index < CRAZYPOD_CUSTOMIZE_DETAIL_COUNT) {
+        /* Current value inline: without the preview card
+         * these rows otherwise hide what is set. */
+        enum crazypod_appearance_field field =
+            crazypod_customize_detail_fields[index];
+
+        *detail = crazypod_customize_choice_title(
+            field, crazypod_customize_field_value(field));
+    }
+    else if(state->route == DIY_ROUTE_LAYOUT &&
+            index >= 0 && index < CRAZYPOD_CUSTOMIZE_LAYOUT_COUNT) {
+        static char radius_text[16];
+
+        snprintf(radius_text, sizeof(radius_text), CP_FMT("%d px"),
+                 crazypod_customize_field_value(
+                     crazypod_customize_layout_fields[index]));
+        *detail = radius_text;
+    }
+    else if(state->route == DIY_ROUTE_BACKGROUNDS &&
+            index >= 0 &&
+            index < CRAZYPOD_CUSTOMIZE_BACKGROUND_COUNT) {
+        enum crazypod_appearance_field field =
+            crazypod_customize_background_field(index);
+        const char *path = crazypod_customize_background_wallpaper(
+            crazypod_appearance_get(), field);
+        const char *slash = path != NULL ? strrchr(path, '/') : NULL;
+        int color = crazypod_customize_field_value(field);
+
+        if(path != NULL && path[0] != '\0')
+            *detail = slash != NULL ? slash + 1 : path;
+        else
+            *detail = color == 0
+                ? CP_TR("Default")
+                : crazypod_appearance_color_name(color - 1);
+    }
+    return true;
 }
 
 bool crazypod_customize_feature_item_title(
@@ -368,7 +465,7 @@ bool crazypod_customize_feature_activate(
         const char *character =
             state->selected >= 0 &&
             state->selected < EDITOR_CHARACTER_COUNT
-                ? editor_characters[state->selected] : NULL;
+                ? editor_character_inputs[state->selected] : NULL;
         const struct crazypod_preset_command_result preset =
             crazypod_preset_controller_select(
                 state->route, state->selected,
@@ -548,11 +645,6 @@ bool crazypod_customize_feature_render(
 void crazypod_customize_feature_reset_view(void)
 {
     crazypod_wallpaper_crop_screen_reset();
-}
-
-const char *crazypod_customize_feature_menu_symbol(int index)
-{
-    return crazypod_customize_menu_symbols[index];
 }
 
 int crazypod_customize_feature_choice_count(int field)

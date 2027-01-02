@@ -2,6 +2,9 @@
 
 #ifdef IPOD_6G
 
+#include <string.h>
+#include <stdio.h>
+
 #include "lvgl.h"
 
 #include "../../crazypod_state.h"
@@ -10,6 +13,7 @@
 #include "crazypod_notification.h"
 
 #define COLOR_WHITE 0xFFFFFF
+#define COLOR_INK 0x141418
 #define COLOR_INFO 0x58C7FA
 #define COLOR_SUCCESS 0x32D583
 #define COLOR_ERROR 0xFF5A67
@@ -29,6 +33,31 @@
 static lv_obj_t *notification;
 static lv_obj_t *flash;
 
+/* One-deep queue: a second toast used to replace the
+ * first instantly, so its message was never read. */
+static struct {
+    enum crazypod_notification_kind kind;
+    char message[96];
+    uint32_t duration_ms;
+    bool pending;
+} queued;
+static lv_timer_t *queue_timer;
+
+static void show_now(
+    enum crazypod_notification_kind kind,
+    const char *message, uint32_t duration_ms);
+
+static void queue_timer_cb(lv_timer_t *timer)
+{
+    (void)timer;
+    queue_timer = NULL;
+    if(queued.pending && notification == NULL) {
+        queued.pending = false;
+        show_now(queued.kind, queued.message,
+                 queued.duration_ms);
+    }
+}
+
 static void set_object_opacity(void *target, int32_t value)
 {
     lv_obj_set_style_opa(target, (lv_opa_t)value, 0);
@@ -47,6 +76,15 @@ static void set_flash_opacity(void *target, int32_t value)
 static uint32_t notification_color(
     enum crazypod_notification_kind kind)
 {
+    /* The bright accents wash out on the white light-mode
+     * toast; use deep variants there. */
+    if(crazypod_ui_widget_light_mode()) {
+        if(kind == CRAZYPOD_NOTIFICATION_SUCCESS)
+            return 0x1E9E4A;
+        if(kind == CRAZYPOD_NOTIFICATION_ERROR)
+            return 0xD92D20;
+        return 0x0A84C6;
+    }
     if(kind == CRAZYPOD_NOTIFICATION_SUCCESS)
         return COLOR_SUCCESS;
     if(kind == CRAZYPOD_NOTIFICATION_ERROR)
@@ -70,9 +108,33 @@ void crazypod_notification_dismiss(void)
         return;
     lv_anim_delete(notification, NULL);
     lv_obj_delete(notification);
+    notification = NULL;
+    if(queued.pending) {
+        if(queue_timer != NULL)
+            lv_timer_delete(queue_timer);
+        queue_timer = lv_timer_create(queue_timer_cb, 60, NULL);
+        lv_timer_set_repeat_count(queue_timer, 1);
+    }
 }
 
 void crazypod_notification_show_for(
+    enum crazypod_notification_kind kind,
+    const char *message, uint32_t duration_ms)
+{
+    if(message == NULL || message[0] == '\0')
+        return;
+    if(notification != NULL) {
+        queued.kind = kind;
+        snprintf(queued.message, sizeof(queued.message),
+                 "%s", message);
+        queued.duration_ms = duration_ms;
+        queued.pending = true;
+        return;
+    }
+    show_now(kind, message, duration_ms);
+}
+
+static void show_now(
     enum crazypod_notification_kind kind,
     const char *message, uint32_t duration_ms)
 {
@@ -89,6 +151,22 @@ void crazypod_notification_show_for(
         duration_ms = EXIT_DURATION_MS + 100;
     crazypod_notification_dismiss();
     accent = notification_color(kind);
+    if(crazypod_ui_widget_light_mode()) {
+        notification = crazypod_ui_widget_box(
+            lv_layer_top(), NOTIFICATION_X, NOTIFICATION_Y,
+            NOTIFICATION_WIDTH, NOTIFICATION_HEIGHT,
+            NOTIFICATION_RADIUS, COLOR_WHITE, LV_OPA_COVER);
+        lv_obj_set_style_border_width(notification, 1, 0);
+        lv_obj_set_style_border_color(
+            notification, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_border_opa(notification, 16, 0);
+        lv_obj_set_style_shadow_width(notification, 12, 0);
+        lv_obj_set_style_shadow_offset_y(notification, 4, 0);
+        lv_obj_set_style_shadow_color(
+            notification, lv_color_hex(0x000000), 0);
+        lv_obj_set_style_shadow_opa(notification, 36, 0);
+    }
+    else
     notification = crazypod_glass_slot_panel(
         CRAZYPOD_GLASS_SLOT_INFO_TOAST,
         crazypod_glass_slot_prepare_frame(
@@ -115,12 +193,29 @@ void crazypod_notification_show_for(
 
     label = crazypod_ui_widget_label(
         notification, message, &lv_font_montserrat_10,
-        COLOR_WHITE, LV_OPA_COVER);
+        crazypod_ui_widget_light_mode() ? COLOR_INK : COLOR_WHITE,
+        LV_OPA_COVER);
     font = lv_obj_get_style_text_font(label, 0);
     line_height = lv_font_get_line_height(font);
-    lv_obj_set_pos(label, 46, (NOTIFICATION_HEIGHT - line_height) / 2);
-    lv_obj_set_size(label, NOTIFICATION_WIDTH - 58, line_height);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_DOTS);
+    /* The toast is tall enough for two lines; wrapping
+     * shows roughly twice as much of a long message as
+     * single-line truncation did. Short messages stay
+     * vertically centered on one line. */
+    {
+        lv_point_t text_size = { 0, 0 };
+        int lines;
+
+        lv_text_get_size(
+            &text_size, lv_label_get_text(label), font,
+            0, 0, NOTIFICATION_WIDTH - 58, LV_TEXT_FLAG_NONE);
+        lines = text_size.y > line_height ? 2 : 1;
+        lv_obj_set_pos(
+            label, 46,
+            (NOTIFICATION_HEIGHT - lines * line_height) / 2);
+        lv_obj_set_size(label, NOTIFICATION_WIDTH - 58,
+                        lines * line_height);
+    }
+    lv_label_set_long_mode(label, LV_LABEL_LONG_MODE_WRAP);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
 
     if(crazypod_state_reduce_motion()) {
@@ -163,6 +258,11 @@ void crazypod_notification_show_for(
             &animation, lv_obj_delete_anim_completed_cb);
         lv_anim_start(&animation);
     }
+    if(queue_timer != NULL)
+        lv_timer_delete(queue_timer);
+    queue_timer = lv_timer_create(
+        queue_timer_cb, duration_ms + 60, NULL);
+    lv_timer_set_repeat_count(queue_timer, 1);
 }
 
 void crazypod_notification_show(
