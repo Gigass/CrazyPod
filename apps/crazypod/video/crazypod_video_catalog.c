@@ -27,7 +27,11 @@
 #define VIDEO_CATALOG_TMP VIDEO_CACHE_DIRECTORY "/video-catalog.tmp"
 #define MEDIA_INVALID_PATH VIDEO_CACHE_DIRECTORY "/media.invalid"
 #define VIDEO_CATALOG_MAGIC 0x43505643u
-#define VIDEO_CATALOG_VERSION 1u
+/* Version 2: MP4-family files are now listed (with an explicit
+ * not-playable message on open), so a version 1 cache that
+ * filtered them out must be rescanned once. The rescan happens
+ * on first Videos entry, not at boot. */
+#define VIDEO_CATALOG_VERSION 2u
 
 struct video_resume_file_header {
     uint32_t magic;

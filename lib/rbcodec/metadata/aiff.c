@@ -60,7 +60,11 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
 
     while (read(fd, &buf[0], 8) == 8)
     {
-        size_t size = get_long_be(&buf[4]); /* chunkSize */
+        size_t raw_size = get_long_be(&buf[4]); /* chunkSize */
+        size_t size = raw_size;
+        /* File offset of this chunk's data, for exact reseek
+         * after parsers that consume a variable amount. */
+        long chunk_data_pos = lseek(fd, 0, SEEK_CUR);
 
         if (memcmp(&buf[0], "SSND", 4) == 0)
         {
@@ -113,7 +117,15 @@ bool get_aiff_metadata(int fd, struct mp3entry* id3)
 
         else if (memcmp(&buf[0], "ID3", 3) == 0)
         {
+            /* setid3v2title() needs the tag length and leaves
+             * the fd wherever parsing stopped; reseek to the
+             * exact chunk end so the next chunk stays aligned.
+             * Without this, an ID3 chunk before SSND (the usual
+             * tagger layout) made the whole file unparseable. */
+            id3->id3v2len = raw_size;
             read_id3_tags(fd, id3);
+            if (lseek(fd, chunk_data_pos + size, SEEK_SET) < 0)
+                return false;
         }
 
 
